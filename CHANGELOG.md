@@ -10,6 +10,20 @@ All notable changes to Voyager are documented here. Format loosely follows
 - A short external trial path (`docs/TRY-SESSIONFLOW.md`) and a no-telemetry adoption baseline (`docs/ADOPTION.md`).
 - GitHub issue forms for provider compatibility reports and continuation quality reports, alongside the existing bug report and feature request forms.
 
+## [1.6.2] — 2026-11-29
+
+### Fixed
+
+- Pending WorkThread attaches are now consumed atomically with their pending records. A crash between attaching a session and resolving its pending row can no longer leave an unrecoverable open pending entry until TTL expiry.
+- Tight continuation budgets now retain explicit user constraints from prior sessions in the high-priority goal section, instead of relying on ranked evidence that is trimmed first.
+- A malformed or NUL-containing JSON-lines bridge request is returned as a JSON error instead of terminating the long-lived bridge process; one bad request no longer poisons later requests.
+- `voyager doctor` now performs a read-only schema preflight before any `Store` migration can run. Missing tables, missing columns and orphan events are reported as blocking diagnostics, while a missing index remains a normal diagnostic state and does not truncate the rest of the report.
+
+### Compatibility
+
+- No Store schema change, no Bridge schema change and no DB migration. The Bridge schema remains version `1`.
+- Plugin v1.4.0 remains compatible; no Plugin upgrade is required.
+
 ## [1.6.1] — 2026-11-26
 
 ### Added
