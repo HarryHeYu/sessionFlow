@@ -460,7 +460,7 @@ Antigravity 用启发式方式解码 protobuf blob（无公开 schema）。
 DeepSeek Harness integration: <https://github.com/HarryHeYu/dsh-sessionflow>
 
 [`dsh-sessionflow`](https://github.com/HarryHeYu/dsh-sessionflow) 是一个薄的 DSH
-插件，把搜索、当前工作、继续、合并暴露为六个 `sessionflow_*` tool，DSH Agent
+插件，把搜索、当前工作、继续、合并与证据校验暴露为七个 `sessionflow_*` tool，DSH Agent
 不必离开 harness 就能接着做 Codex / Claude Code / Grok 等 Agent 留下的工作。
 
 它是本仓库的**客户端**，不是第二套实现：核心仍是唯一事实来源，插件通过稳定的 JSON
