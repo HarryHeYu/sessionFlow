@@ -674,11 +674,12 @@ data-source paths for every tool are in [docs/RECON.md](https://github.com/Harry
 DeepSeek Harness integration: <https://github.com/HarryHeYu/dsh-sessionflow>
 
 [`dsh-sessionflow`](https://github.com/HarryHeYu/dsh-sessionflow) is a thin DSH
-plugin that exposes search, current work, continuation and merge as six
-`sessionflow_*` tools, so a DSH agent can pick up work from Codex, Claude Code,
-Grok and the rest without leaving the harness. Its current release is **plugin
-v1.2.0**, tested against **core v1.5.0** over **bridge schema 1** — the two repos
-are versioned independently, and the schema is what actually binds them.
+plugin that exposes search, current work, continuation, merge and evidence
+verification as seven `sessionflow_*` tools, so a DSH agent can pick up work
+from Codex, Claude Code, Grok and the rest without leaving the harness. Its
+current release is **plugin v1.4.0**, tested against **core v1.6.2** over
+**bridge schema 1** — the two repos are versioned independently, and the schema
+is what actually binds them.
 
 It is a *client* of this repo, not a second implementation: the core stays the
 single source of truth, and the plugin talks to it over the stable JSON surface
