@@ -10,6 +10,20 @@ All notable changes to Voyager are documented here. Format loosely follows
 - A short external trial path (`docs/TRY-SESSIONFLOW.md`) and a no-telemetry adoption baseline (`docs/ADOPTION.md`).
 - GitHub issue forms for provider compatibility reports and continuation quality reports, alongside the existing bug report and feature request forms.
 
+## [1.6.3] — 2026-12-01
+
+### Fixed
+
+- `--json` failures now emit a structured envelope (`ok:false`, `error`, `error_code`, optional `details`) instead of stderr-only text or a bare `error` string, so tools can read machine-readable failure codes. The `error` field stays a string and the existing `SystemExit` contract is preserved.
+- Read-only and locked index databases now fail with `DB_READ_ONLY` / `DB_LOCKED` and an actionable message in both human and JSON mode, instead of leaking a Python traceback.
+- A live unexpired WorkThread lease is now refused even for the same holder/provider unless `--steal` is given, so two concurrent `continue`/`switch` requests cannot both succeed and overwrite each other's pending attach.
+- JSON handoff failures (refused / invalid / error) now exit non-zero, and `voyager switch` accepts `--json` like the other handoff commands.
+
+### Compatibility
+
+- No Store schema change, no Bridge schema change and no DB migration. The Bridge schema remains version `1`; the JSON error fields are additive.
+- Plugin v1.4.1 is recommended, but Plugin v1.4.0 remains functionally compatible: it keeps the `CLI_FAILED` classification and only loses the structured failure detail on read-only / locked / lease-conflict paths.
+
 ## [1.6.2] — 2026-11-29
 
 ### Fixed
