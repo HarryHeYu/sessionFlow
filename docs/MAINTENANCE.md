@@ -21,7 +21,7 @@ known, what is supported, and what a maintainer should check.
 | 10 | **Native resume is unverified** end to end on every provider. | The command is built and wired; no resume has been observed succeeding. | `NOT_VERIFIED` — never claimed as working. Verifying it needs a paid provider session and writes into a real environment. |
 | 11 | **Model-driven tool selection has no repeatable end-to-end suite.** | It has been *observed* in recorded real-model runs — 3/3 when the prompt names the agent or asks "what was I working on", 1/3 on a bare "continue" — but that is one model, one fixture, three attempts. | `OBSERVED, NOT REPEATABLE`. Contract tests cover the seven tools for plugin v1.3.0 (six older tools plus `sessionflow_evidence_verify`); they do not cover the model choosing them. Do not quote a success rate. |
 | 12 | **`voyager evidence verify --help` did not list the five outcomes or the exit codes.** | A user writing a script had to read the README (or trigger each state) to learn them. | **FIXED.** The help lists all five outcomes, their exit codes and the `MATCH` caveat. The row is kept so the number stays stable for existing references. |
-| 13 | **Provenance classification covers only codex / claude / zcode.** | `provenance.CLASSIFIERS` has no entry for dsh, grok, cursor, kiro or antigravity, so `classify()` returns `UNKNOWN` for every one of their events. A DSH-only index reports `0.0% classified`, and `provenance enrich --apply` cannot change that. | `DESIGN GAP, NOT A BUG`: no toggle or rescan helps. The grok case is tracked as `GROK_MESSAGE_PROVENANCE_COVERAGE` in code; the DSH case was undocumented until dsh-sessionflow#2 reported it. Adding a classifier requires a structural field in the provider record — do not guess one. |
+| 13 | **Provenance classification covers only codex / claude / zcode.** | `provenance.CLASSIFIERS` has no entry for dsh, grok, cursor, kiro or antigravity, so `classify()` returns `UNKNOWN` for every one of their events. A DSH-only index reports `0.0% classified`, and `provenance enrich --apply` cannot change that. | **IMPLEMENTED / UNIT+FIXTURE VERIFIED (current state).** `voyager/provenance.py` now has `dsh_origin(...)` and `CLASSIFIERS["dsh"]`, using structural fields such as `data.source.kind` (not text heuristics). Synthetic/fixture enrichment and observed real DSH source-kind enumeration were mapped. Full real-index Adapter → Store → Enrich → Coverage acceptance remains **NOT VERIFIED** because no authorized isolated real-index copy was available. DSH classifier implementation is complete; real-index store-level coverage acceptance remains NOT VERIFIED. The grok case remains tracked as `GROK_MESSAGE_PROVENANCE_COVERAGE`. |
 | 14 | **`NOT_FOUND_IN_CURRENT_AUDIT` reads as "provider not installed".** | It is the declared state of the five machine-dependent *startup* dimensions, and `verify` reports their strongest value as the provider's `declared`. DSH has no native startup surface, so a machine with 46 indexed DSH sessions still shows `NOT_FOUND_IN_CURRENT_AUDIT` while `session_discovery` is `LIVE_VERIFIED`. | **FIXED on main after v1.5.0**: `summary()` and `doctor` now expose `capability_state` (legacy `state` value, still `NOT_FOUND` for DSH), `capability_scope = continuity_capability`, and `installation_state` (`INSTALLED` / `NOT_INSTALLED`) derived only from the source path. Per-dimension capability states and path probing are unchanged. |
 
 ## Supported Platforms
@@ -50,7 +50,7 @@ known, what is supported, and what a maintainer should check.
 | v1.2.0 | v1.1.0 | 1 | still supported; index readable by v1.3.1 with no migration |
 | v1.1.0 | v1.1.0 | 1 | upgrade path verified: no row and no schema object changes |
 
-Current plugin contract: `dsh-sessionflow` v1.3.0 exposes **seven** `sessionflow_*` tools; bridge schema is still 1. Indexing/continuation and native resume are separate capabilities; no native resume is claimed as LIVE_VERIFIED.
+Current plugin contract: `dsh-sessionflow` v1.4.1 exposes **seven** `sessionflow_*` tools; bridge schema is still 1. Indexing/continuation and native resume are separate capabilities; no native resume is claimed as LIVE_VERIFIED.
 
 Bundle compatibility: v1.2.0 bundles are readable by v1.3.1. They carry no
 fingerprint, so `evidence verify` answers `UNVERIFIABLE` and offers the digest to
@@ -213,7 +213,7 @@ index rather than pretending the install is healthy.
 Five directions, in the order they would pay off. Nothing here is in progress.
 
 1. **Easier Python distribution.** A `sessionflow` package on PyPI would replace
-   the `@ git+…@v1.3.0` pin with `pip install sessionflow`. The name is free;
+   the `@ git+…@v1.6.3` pin with `pip install sessionflow`. The name is free;
    the work is release automation and a migration note, not code.
 2. **Dashboard whole-history search.** Today the page filters its snapshot. Real
    search needs either a generated search index or a small read-only localhost
