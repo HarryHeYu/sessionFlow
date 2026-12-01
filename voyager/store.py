@@ -1206,8 +1206,11 @@ class Store:
         try:
             self.con.execute("BEGIN IMMEDIATE")
         except sqlite3.OperationalError:
-            # could not take the write lock at all: refuse, never race
-            return False, self.thread_lease_get(tid)
+            # Could not take the write lock at all: refuse, never race.  A
+            # sentinel (rather than None) keeps the caller from dereferencing
+            # a missing blocker row and lets it report DB_LOCKED precisely.
+            return False, {"holder": None, "pid": None, "heartbeat_at": None,
+                           "lease_token": None, "db_locked": True}
         try:
             now = _time.time()
             row = self.thread_lease_get(tid)
@@ -1215,12 +1218,14 @@ class Store:
             event = ("acquire" if row is None
                      else "steal" if steal else "takeover-expired")
             if st["held"] and not st["expired"] and not steal:
-                if row["holder"] == holder:
-                    # same provider re-acquiring its own lease = transfer
-                    event = "transfer"
-                else:
-                    self.con.execute("COMMIT")
-                    return False, row
+                # One live writer per WorkThread, including two concurrent
+                # requests from the same holder/provider.  A sequential
+                # same-provider native-resume transfer still opts in with
+                # steal=True; an implicit transfer here let two subprocesses
+                # both report success and silently replaced each other's
+                # pending attach (R21/I1-I3).
+                self.con.execute("COMMIT")
+                return False, row
             token = _uuid.uuid4().hex
             self.con.execute(
                 """INSERT OR REPLACE INTO thread_leases(

@@ -1519,7 +1519,8 @@ def handoff_thread(
         "target": target, "lease_token": None, "lease_holder": None,
         "bundle_path": None, "context_path": None, "context_chars": None,
         "pending_recorded": False, "warnings": [], "error": None,
-        "exit_code": None, "scope": src.get("scope"), "style": style,
+        "error_code": None, "exit_code": None,
+        "scope": src.get("scope"), "style": style,
         "source_provider": src.get("source_provider"),
         "source_session": src.get("source_session"),
         "member_count": len(src.get("members") or []),
@@ -1528,6 +1529,7 @@ def handoff_thread(
     if src.get("error"):
         res["action"] = "error"
         res["error"] = src["error"]
+        res["error_code"] = "INVALID_REFERENCE"
         res["exit_code"] = 2
         return res
 
@@ -1545,8 +1547,10 @@ def handoff_thread(
             res["error"] = ("thread has no live member sessions"
                             + (" (all {0} member(s) retained: every source "
                                "vanished)".format(len(held)) if held else ""))
+            res["error_code"] = "NO_LIVE_MEMBERS"
         else:
             res["error"] = "no source session to hand off"
+            res["error_code"] = "NO_SOURCE_SESSION"
         return res
 
     # -- git dirty warning (never stash/reset; computed once, always) ------
@@ -1562,7 +1566,18 @@ def handoff_thread(
     if tid and target:
         ok, lease = store.thread_lease_acquire(tid, target, steal=steal)
         if not ok:
+            db_locked = isinstance(lease, dict) and bool(lease.get("db_locked"))
+            if not lease or db_locked:
+                # BEGIN IMMEDIATE could not be taken.  This is a transient
+                # database condition, not a lease conflict; it used to be
+                # a raw TypeError from `lease["holder"]` (R21/D5).
+                res["action"] = "error"
+                res["error_code"] = "DB_LOCKED"
+                res["error"] = "index database is busy; retry shortly"
+                res["exit_code"] = 1
+                return res
             res["action"] = "refused"
+            res["error_code"] = "LEASE_HELD"
             res["error"] = ("thread {0} is leased to {1} pid={2}, "
                             "heartbeat {3:.0f}s ago".format(
                                 tid, lease["holder"], lease["pid"],
@@ -1631,6 +1646,7 @@ def handoff_thread(
         if tid and lease_token:
             store.thread_lease_release(tid, lease_token, reason="invalid-budget")
         res["action"] = "invalid"
+        res["error_code"] = "BAD_ARGUMENT"
         res["error"] = str(e)
         res["exit_code"] = 2
         return res
@@ -1671,6 +1687,7 @@ def handoff_thread(
     except OSError as e:
         release_lease("bundle-dir-failed")
         res["action"] = "error"
+        res["error_code"] = "BUNDLE_WRITE_FAILED"
         res["error"] = "cannot create bundle directory {0}: {1}".format(
             out.parent, e.strerror or e)
         res["exit_code"] = 2
@@ -1680,6 +1697,7 @@ def handoff_thread(
     except OSError as e:
         release_lease("bundle-write-failed")
         res["action"] = "error"
+        res["error_code"] = "BUNDLE_WRITE_FAILED"
         res["error"] = "cannot write bundle {0}: {1}".format(
             out, e.strerror or e)
         res["exit_code"] = 2

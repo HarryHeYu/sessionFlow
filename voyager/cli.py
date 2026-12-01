@@ -6,6 +6,7 @@ import argparse
 import json
 import os
 import shutil
+import sqlite3
 import subprocess
 import sys
 from pathlib import Path
@@ -52,6 +53,25 @@ def _expand_path_args(args) -> None:
         value = getattr(args, name, None)
         if isinstance(value, str) and value:
             setattr(args, name, os.path.expanduser(value))
+
+
+def _json_error_payload(code: str, message: str, details=None) -> dict:
+    """The R21 CLI failure envelope.
+
+    ``error`` deliberately stays a string: ``thread timeline --json`` and the
+    bridge already expose that field, and clients read it as text.  ``ok``,
+    ``error_code`` and ``details`` are additive machine-readable fields.  We do
+    not add ``ok`` to successful responses, so success shapes are untouched.
+    """
+    payload = {"ok": False, "error": str(message), "error_code": code}
+    if details:
+        payload["details"] = details
+    return payload
+
+
+def _emit_json_error(code: str, message: str, details=None) -> None:
+    print(json.dumps(_json_error_payload(code, message, details),
+                     ensure_ascii=False, indent=2, default=str))
 
 
 def _spawn_argv(argv):
@@ -328,9 +348,17 @@ def _repo_match(row, pattern: str) -> bool:
     return False
 
 
-def _resolve(store: Store, ref: str):
+def _resolve(store: Store, ref: str, *, json_mode: bool = False):
     row, ambiguous = store.session(ref)
     if row is None and ambiguous:
+        if json_mode:
+            _emit_json_error(
+                "AMBIGUOUS_SESSION",
+                "'{0}' matches {1} sessions — use a longer prefix".format(
+                    ref, len(ambiguous)),
+                {"ref": ref,
+                 "candidates": [r["native_id"] for r in ambiguous[:10]]})
+            raise SystemExit(2)
         print(f"error: '{ref}' matches {len(ambiguous)} sessions:", file=sys.stderr)
         for r in ambiguous[:10]:
             print(f"  [{r['provider']}] {r['native_id']}  {(r['title'] or '')[:60]}",
@@ -338,6 +366,11 @@ def _resolve(store: Store, ref: str):
         print("use a longer prefix", file=sys.stderr)
         sys.exit(2)
     if row is None:
+        if json_mode:
+            _emit_json_error("SESSION_NOT_FOUND",
+                             "session not found: {0}".format(ref),
+                             {"ref": ref})
+            raise SystemExit(2)
         print(f"error: session not found: {ref}", file=sys.stderr)
         sys.exit(2)
     return row
@@ -345,7 +378,7 @@ def _resolve(store: Store, ref: str):
 
 def cmd_show(args) -> int:
     store = open_read(args.db)
-    row = _resolve(store, args.session)
+    row = _resolve(store, args.session, json_mode=args.json)
     events = store.events(row["id"])
     if args.json:
         import json as j
@@ -429,7 +462,11 @@ def cmd_search(args) -> int:
         rows = store.search(args.query, limit=args.limit,
                             filters=_search_filters(args))
     except Exception as e:
-        print(f"search error: {e}", file=sys.stderr)
+        if args.json:
+            _emit_json_error("SEARCH_FAILED", "search error: {0}".format(e),
+                             {"query": args.query})
+        else:
+            print(f"search error: {e}", file=sys.stderr)
         return 2
     if args.json:
         print(json.dumps([dict(r) for r in rows], ensure_ascii=False, indent=2, default=str))
@@ -919,8 +956,12 @@ def cmd_preview(args) -> int:
         target=getattr(args, "to", None),
     )
     if not isinstance(out, dict) or out.get("error"):
-        print(out.get("error") if isinstance(out, dict) else "preview failed",
-              file=sys.stderr)
+        message = out.get("error") if isinstance(out, dict) else "preview failed"
+        if args.json:
+            _emit_json_error("PREVIEW_FAILED", message,
+                             {"thread_requested": getattr(args, "thread", None)})
+        else:
+            print(message, file=sys.stderr)
         return 2
 
     # `continue_context` deliberately keeps its response shape stable: it
@@ -1142,14 +1183,20 @@ def _continue_thread(store: Store, t, args) -> int:
     members = store.live_thread_members(t["id"])
     retained = len(all_members) - len(members)
     if not members:
-        print("thread " + t["id"] + " has no live member sessions"
-              + (" ({0} retained: every source vanished)".format(retained)
-                 if retained else ""), file=sys.stderr)
+        message = ("thread " + t["id"] + " has no live member sessions"
+                   + (" ({0} retained: every source vanished)".format(retained)
+                      if retained else ""))
+        if getattr(args, "json", False):
+            _emit_json_error("NO_LIVE_MEMBERS", message,
+                             {"thread_id": t["id"], "retained": retained})
+        else:
+            print(message, file=sys.stderr)
         store.close()
         return 1
-    print("thread {0}  [{1}]  {2} member(s){3}".format(
-        t["id"], t["status"], len(members),
-        ", {0} retained".format(retained) if retained else ""))
+    if not getattr(args, "json", False):
+        print("thread {0}  [{1}]  {2} member(s){3}".format(
+            t["id"], t["status"], len(members),
+            ", {0} retained".format(retained) if retained else ""))
     target = getattr(args, "to", None)
     if not target:
         resumable = [m for m in members if m["can_resume"] and m["resume_cmd"]]
@@ -1158,8 +1205,9 @@ def _continue_thread(store: Store, t, args) -> int:
                          key=lambda x: x["updated_at"] or 0)["provider"]
         else:
             target = "claude"
-            print("no natively-resumable member — compiling continuation "
-                  "bundle for claude (override with --to)")
+            if not getattr(args, "json", False):
+                print("no natively-resumable member — compiling continuation "
+                      "bundle for claude (override with --to)")
     return _handoff_via_engine(store, args, "continue", thread=t, target=target)
 
 
@@ -1208,7 +1256,14 @@ def cmd_continue(args) -> int:
     if getattr(args, "thread", None):
         t = store.thread_get(args.thread)
         if not t:
-            print("thread not found: " + args.thread, file=sys.stderr)
+            if args.json:
+                _emit_json_error("THREAD_NOT_FOUND",
+                                 "thread not found: " + args.thread,
+                                 {"thread_requested": args.thread})
+            else:
+                print("thread not found: " + args.thread, file=sys.stderr)
+                print("  run `voyager thread list` to see available WorkThreads",
+                      file=sys.stderr)
             store.close()
             return 1
     elif not args.session and not getattr(args, "from_sessions", None):
@@ -1221,11 +1276,19 @@ def cmd_continue(args) -> int:
         resolved = resolve_work_thread(store, repo=repo,
                                        repo_strict=repo_ref is None)
         if resolved["status"] == "ambiguous":
-            _print_thread_ambiguity(repo, resolved)
+            if args.json:
+                _emit_json_error(
+                    "AMBIGUOUS_THREAD",
+                    "{0} active WorkThreads for this repo — refusing to guess".format(
+                        len(resolved["candidates"])),
+                    {"repo": repo,
+                     "candidates": [c["id"] for c in resolved["candidates"]]})
+            else:
+                _print_thread_ambiguity(repo, resolved)
             store.close()
             return 2
         t = resolved["thread"]
-        if t is not None:
+        if t is not None and not args.json:
             print("active thread: {0}  ({1})".format(
                 t["id"], (t["title"] or "")[:70]))
     if t is not None:
@@ -1236,19 +1299,24 @@ def cmd_continue(args) -> int:
     if from_sessions:
         refs = [s.strip() for s in from_sessions.split(",") if s.strip()]
         if not refs:
-            print("error: --from requires at least one session id", file=sys.stderr)
+            if args.json:
+                _emit_json_error("BAD_ARGUMENT",
+                                 "--from requires at least one session id")
+            else:
+                print("error: --from requires at least one session id", file=sys.stderr)
             store.close()
             return 2
-        rows = [_resolve(store, ref) for ref in refs]
+        rows = [_resolve(store, ref, json_mode=args.json) for ref in refs]
         target = getattr(args, "to", None)
         if not target:
             target = "claude"
-            print("defaulting continuation target to 'claude' (override with --to)")
+            if not args.json:
+                print("defaulting continuation target to 'claude' (override with --to)")
         return _handoff_via_engine(store, args, "continue",
                                    sessions=rows, target=target)
 
     if args.session:
-        row = _resolve(store, args.session)
+        row = _resolve(store, args.session, json_mode=args.json)
     else:
         rows = store.sessions()
         if args.repo:
@@ -1257,12 +1325,18 @@ def cmd_continue(args) -> int:
             rows = [r for r in rows if r["provider"] == args.platform]
         rows = [r for r in rows if r["updated_at"]]
         if not rows:
-            print("no sessions to continue (run `voyager scan` first)")
+            message = "no sessions to continue (run `voyager scan` first)"
+            if args.json:
+                _emit_json_error("NO_SESSIONS", message,
+                                 {"repo": getattr(args, "repo", None)})
+            else:
+                print(message)
             store.close()
             return 1
         row = rows[0]
-        print(f"latest session: [{row['provider']}] {(row['title'] or '')[:70]} "
-              f"({_short_ts(row['updated_at'])})")
+        if not args.json:
+            print(f"latest session: [{row['provider']}] {(row['title'] or '')[:70]} "
+                  f"({_short_ts(row['updated_at'])})")
 
     target = getattr(args, "to", None)
     if not target:
@@ -1271,8 +1345,9 @@ def cmd_continue(args) -> int:
         else:
             # native resume unsupported (e.g. ZCode): hand off instead
             target = "claude"
-            print(f"native resume unsupported for '{row['provider']}' — "
-                  f"falling back to cross-agent handoff")
+            if not args.json:
+                print(f"native resume unsupported for '{row['provider']}' — "
+                      f"falling back to cross-agent handoff")
     return _handoff_via_engine(store, args, "continue", source=row, target=target)
 
 
@@ -1450,6 +1525,23 @@ def _render_handoff(store: Store, res, args, kind: str) -> int:
     return rc
 
 
+def _handoff_error_code(res: dict) -> str:
+    if res.get("error_code"):
+        return res["error_code"]
+    message = str(res.get("error") or "").lower()
+    if "leased to" in message:
+        return "LEASE_HELD"
+    if "budget" in message:
+        return "BAD_ARGUMENT"
+    if "cannot write bundle" in message or "cannot create bundle" in message:
+        return "BUNDLE_WRITE_FAILED"
+    if "thread not found" in message:
+        return "THREAD_NOT_FOUND"
+    if "session not found" in message:
+        return "SESSION_NOT_FOUND"
+    return "HANDOFF_FAILED"
+
+
 def _handoff_via_engine(store: Store, args, kind: str,
                         style: Optional[str] = None, *,
                         extra: Optional[dict] = None, **source) -> int:
@@ -1501,9 +1593,19 @@ def _handoff_via_engine(store: Store, args, kind: str,
                 payload["context"] = Path(ctx_path).read_text(encoding="utf-8")
             except Exception:
                 pass
+        if res.get("action") in ("error", "invalid", "refused"):
+            envelope = _json_error_payload(
+                _handoff_error_code(res),
+                res.get("error") or "handoff failed",
+                {"action": res.get("action"),
+                 "thread_id": res.get("thread_id"),
+                 "target": res.get("target")})
+            payload.update(envelope)
         store.close()
         print(json.dumps(payload, ensure_ascii=False, indent=2, default=str))
         code = res.get("exit_code")
+        if code is None and res.get("action") in ("error", "invalid", "refused"):
+            code = 1
         return int(code) if code is not None else 0
     store.close()
     return _render_handoff(store, res, args, kind)
@@ -1522,8 +1624,12 @@ def cmd_switch(args) -> int:
     target = args.agent
     from .continuity import PROMPT_TARGETS
     if target not in PROMPT_TARGETS:
-        print("error: switch target must be one of {0} (got '{1}')".format(
-            ", ".join(sorted(PROMPT_TARGETS)), target), file=sys.stderr)
+        message = "switch target must be one of {0} (got '{1}')".format(
+            ", ".join(sorted(PROMPT_TARGETS)), target)
+        if getattr(args, "json", False):
+            _emit_json_error("BAD_ARGUMENT", message, {"target": target})
+        else:
+            print("error: " + message, file=sys.stderr)
         store.close()
         return 2
 
@@ -1531,7 +1637,14 @@ def cmd_switch(args) -> int:
     if getattr(args, "thread", None):
         t = store.thread_get(args.thread)
         if not t:
-            print("thread not found: " + args.thread, file=sys.stderr)
+            if getattr(args, "json", False):
+                _emit_json_error("THREAD_NOT_FOUND",
+                                 "thread not found: " + args.thread,
+                                 {"thread_requested": args.thread})
+            else:
+                print("thread not found: " + args.thread, file=sys.stderr)
+                print("  run `voyager thread list` to see available WorkThreads",
+                      file=sys.stderr)
             store.close()
             return 1
     else:
@@ -1542,22 +1655,35 @@ def cmd_switch(args) -> int:
         resolved = resolve_work_thread(store, repo=repo,
                                        repo_strict=repo_ref is None)
         if resolved["status"] == "no_thread":
-            print("error: no active WorkThread for this repo ({0}).".format(repo))
-            print("Create one: voyager thread create --repo {0} --attach <ids>".format(repo))
-            print("Or continue without switching: voyager continue")
+            message = "no active WorkThread for this repo ({0}).".format(repo)
+            if getattr(args, "json", False):
+                _emit_json_error("NO_THREAD", message, {"repo": repo})
+            else:
+                print("error: " + message)
+                print("Create one: voyager thread create --repo {0} --attach <ids>".format(repo))
+                print("Or continue without switching: voyager continue")
             store.close()
             return 1
         if resolved["status"] == "ambiguous":
             # A handoff writes a package and takes a lease, so the wrong thread
             # is not a cosmetic mistake.  Refuse, and print every candidate.
-            _print_thread_ambiguity(repo, resolved)
+            if getattr(args, "json", False):
+                _emit_json_error(
+                    "AMBIGUOUS_THREAD",
+                    "{0} active WorkThreads for this repo — refusing to guess".format(
+                        len(resolved["candidates"])),
+                    {"repo": repo,
+                     "candidates": [c["id"] for c in resolved["candidates"]]})
+            else:
+                _print_thread_ambiguity(repo, resolved)
             store.close()
             return 2
         # `t` used to be leaked from a comprehension here, so `voyager switch
         # <agent>` without --thread raised UnboundLocalError before that was
         # fixed.  Now the resolver is the only thing that picks.
         t = resolved["thread"]
-        print("active thread: {0}  ({1})".format(t["id"], (t["title"] or "")[:70]))
+        if not getattr(args, "json", False):
+            print("active thread: {0}  ({1})".format(t["id"], (t["title"] or "")[:70]))
 
     return _handoff_via_engine(store, args, "switch", thread=t, target=target)
 
@@ -1625,7 +1751,7 @@ def cmd_merge(args) -> int:
         print("error: at least one session id required", file=sys.stderr)
         store.close()
         return 2
-    rows = [_resolve(store, ref) for ref in session_refs]
+    rows = [_resolve(store, ref, json_mode=args.json) for ref in session_refs]
 
     # The WorkThread comes first, so the engine can lease it and record the
     # pending attach: a merged handoff is then exactly as safe as a `switch`.
@@ -2326,6 +2452,8 @@ def main(argv=None) -> int:
                          "native session id under the lease)")
     sp.add_argument("--no-launch", action="store_true",
                     help="print what would be launched instead of launching")
+    sp.add_argument("--json", action="store_true",
+                    help="machine-readable result, including the compiled context")
     sp.add_argument("--output", "-o",
                     help="bundle file path (when compiling a continuation)")
     sp.add_argument("--bundles-dir",
@@ -2716,9 +2844,37 @@ def main(argv=None) -> int:
         # the store lands here instead of a traceback (#34). The corrupt
         # file is not modified and is not removed here -- recovery is
         # `db check` / a backup restore, by hand.
-        print("error: {0}".format(e), file=sys.stderr)
-        print("  run `voyager db check` for details and restore from a"
-              " backup (`voyager db backup`).", file=sys.stderr)
+        if getattr(args, "json", False):
+            _emit_json_error("DB_UNREADABLE", str(e),
+                             {"suggested_action": "db check; restore from backup"})
+        else:
+            print("error: {0}".format(e), file=sys.stderr)
+            print("  run `voyager db check` for details and restore from a"
+                  " backup (`voyager db backup`).", file=sys.stderr)
+        return 1
+    except sqlite3.OperationalError as e:
+        # R21: a locked or read-only index is an expected operating condition,
+        # not a programmer error.  A bare OperationalError used to reach the
+        # console as a traceback on ordinary `continue` commands.
+        text = str(e).lower()
+        if "readonly" in text or "read-only" in text:
+            code = "DB_READ_ONLY"
+            message = ("index database is read-only; restore write permission "
+                       "or use a writable --db path")
+        elif "locked" in text or "busy" in text:
+            code = "DB_LOCKED"
+            message = ("index database is busy because another sessionFlow "
+                       "operation is using it; retry shortly")
+        else:
+            code = "DB_ERROR"
+            message = "index database operation failed: {0}".format(e)
+        if getattr(args, "json", False):
+            _emit_json_error(code, message, {"sqlite_error": str(e)})
+        else:
+            print("error: " + message, file=sys.stderr)
+            if code == "DB_LOCKED":
+                print("  no state was changed; wait for the other operation "
+                      "to finish, then retry.", file=sys.stderr)
         return 1
 
 
