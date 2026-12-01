@@ -496,5 +496,28 @@ class TestMaintenanceGuide(unittest.TestCase):
         self.assertNotIn("Contract tests cover the six tools", text,
                          "the historical six-tool contract claim is still current")
 
+    def test_dsh_provenance_row_is_self_consistent(self):
+        text = self.GUIDE.read_text(encoding="utf-8")
+        row = next((line for line in text.splitlines()
+                    if line.startswith("| 13 |")), "")
+        self.assertIn("DSH provenance real-index coverage remains unverified", row)
+        self.assertNotIn("Provenance classification covers only", row)
+        self.assertNotIn("CLASSIFIERS has no entry for dsh", row)
+        self.assertNotIn("DSH provenance complete", row)
+        for token in ("dsh_origin(...)", 'CLASSIFIERS["dsh"]',
+                      "structural classification", "synthetic tests",
+                      "adapter fixture integration", "source.kind",
+                      "Adapter → Store → Enrich → Coverage", "NOT VERIFIED"):
+            self.assertIn(token, row, "maintenance #13 lost: %s" % token)
+
+    def test_macos_ci_is_partial_not_absent(self):
+        text = self.GUIDE.read_text(encoding="utf-8")
+        row = next((line for line in text.splitlines()
+                    if line.startswith("| OS |")), "")
+        self.assertIn("PARTIAL", row)
+        self.assertIn("package/install smoke on py3.13", row)
+        self.assertIn("full pytest matrix is not present on macOS", row)
+        self.assertNotIn("**not in CI**", row)
+
 if __name__ == "__main__":
     unittest.main()
