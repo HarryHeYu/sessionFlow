@@ -2,34 +2,23 @@
 
 > Voyager compiles scattered agent histories into the context the next agent actually needs.
 
-> **Current state & next stage (2026-11-11).** The historical phase record below
-> is kept as-is. The live plan is now driven by the release gate and by GitHub
-> issues, not by new phases.
+> **Current state & next stage (2026-12-01).** The historical phase record below
+> is kept as-is. The live plan is driven by the published baseline and by
+> GitHub issues, not by the old phase list.
 >
-> - **P0 / done: Core `v1.3.1` RELEASED** — tag `v1.3.1` (commit `81d7e3b`),
->   GitHub Release published 2026-11-11, wheel + sdist attached. The stdin UTF-8 defect
->   ([sessionFlow#21](https://github.com/HarryHeYu/sessionFlow/issues/21),
->   reported by @SunnyRad in dsh-sessionflow PR #5 and reproduced at byte level)
->   is **fixed and merged** as
->   [Core PR #19](https://github.com/HarryHeYu/sessionFlow/pull/19) (`15723c1`),
->   together with a separate `api serve` parser fix. The hard-coded
->   `E:/code/voyager` test paths
->   ([sessionFlow#20](https://github.com/HarryHeYu/sessionFlow/issues/20)) were
->   also fixed (`b64e964`). >   The `v1.3.0 → v1.3.1`
->   upgrade path and the Plugin `v1.2.0` pairing are verified. **Install `@v1.3.1`.**
-> - **P0 / done:** dsh-sessionflow PR #5 merged (`b3fc6b9`), author attribution
->   preserved. Plugin is still at `v1.2.0`; no new plugin version was released.
-> - **P1:** OpenCode Adapter Phase 3 (real SQLite schema review, incremental
->   scan, WAL/error recovery, tool-call mapping — synthetic tests stay labelled
->   as synthetic), Provider Capability Matrix, DSH provenance classifier,
->   Bridge/Tool contract hardening, Evidence Verification tool.
-> - **P2:** Native Resume live verification (keep `NOT_VERIFIED` until observed),
->   VSIX packaging, macOS CI, DSH canary, Windows CI.
+> - **Current released baseline:** Core `v1.6.3` / Plugin `v1.4.1`.
+> - **Recent hardening:** R20–R21 reliability fixes are released; no Store or
+>   Bridge schema change and no tool-surface change.
+> - **Current verification debt:**
+>   - real DSH provenance store-level acceptance (classifier implemented;
+>     real-index acceptance NOT VERIFIED);
+>   - real Extension Host E2E;
+>   - Native Resume live verification;
+>   - current seven-tool model-driven DSH selection.
 >
-> Order: v1.3.1 is released, so start P1 (OpenCode Adapter Phase 3, Provider
-> Capability Matrix, DSH provenance classifier, Bridge/Tool contract hardening,
-> Evidence Verification tool). **Do not open several cross-repo protocol changes
-> in parallel.**
+> Order: keep the released baseline installable and consistent. Land any future
+> cross-repo protocol change only after its Core side is installable and its
+> Plugin consumer is accepted.
 
 **Status:** Phase 1 shipped (`voyager merge`, commit `ff13096`).
 **Phase 1b shipped (`5e8271c`); Phase 2 COMPLETE — 2a WorkThread (`b580001`/`934dfd5`), 2b lease (`c41f99b`), 2c deferred items closed (MCP voyager_thread + deterministic --repo thread resolution; multi-signal auto-clustering re-scoped as a later enhancement under #3).**
