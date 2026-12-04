@@ -519,5 +519,86 @@ class TestMaintenanceGuide(unittest.TestCase):
         self.assertIn("full pytest matrix is not present on macOS", row)
         self.assertNotIn("**not in CI**", row)
 
+class TestReliabilityEightQuestionClosure(unittest.TestCase):
+    """Core #31 acceptance is a registered note, not a pile of issue comments.
+
+    The check is intentionally structural: every question must exist, every
+    question must carry the seven required fields, and the two claims most
+    likely to be over-sold (Native Resume and Extension Host) must remain
+    explicitly unverified.
+    """
+
+    NOTE = ROOT / "docs" / "audits" / "2026-12-reliability-eight-question-closure.md"
+    FIELDS = (
+        "User-visible problem",
+        "Minimal reproduction",
+        "Current behaviour",
+        "Target behaviour",
+        "Risk / compatibility",
+        "Test method",
+        "Acceptance",
+    )
+
+    def _text(self):
+        return self.NOTE.read_text(encoding="utf-8")
+
+    def _sections(self, text):
+        matches = list(re.finditer(r"^## (Q[1-8])\s+—", text, re.M))
+        sections = {}
+        for idx, match in enumerate(matches):
+            end = matches[idx + 1].start() if idx + 1 < len(matches) else len(text)
+            sections.setdefault(match.group(1), text[match.end():end])
+        return sections
+
+    def test_note_exists_and_registers_all_eight_questions(self):
+        self.assertTrue(self.NOTE.exists(), "%s is missing" % self.NOTE.name)
+        sections = self._sections(self._text())
+        self.assertEqual(
+            sorted(sections), ["Q%d" % n for n in range(1, 9)],
+            "the closure note must carry exactly Q1 through Q8")
+
+    def test_every_question_has_the_seven_required_fields(self):
+        sections = self._sections(self._text())
+        missing = []
+        for question, body in sections.items():
+            for field in self.FIELDS:
+                if field not in body:
+                    missing.append("%s: %s" % (question, field))
+        self.assertEqual(missing, [], "missing required fields: %s" % missing)
+
+    def test_existing_deep_records_are_referenced_for_q1_q5_q8(self):
+        sections = self._sections(self._text())
+        for question in ("Q1", "Q5", "Q8"):
+            self.assertIn("Existing deep record", sections[question],
+                          "%s must point at its earlier detailed record" % question)
+
+    def test_q4_keeps_the_trust_boundary(self):
+        sections = self._sections(self._text())
+        self.assertIn("MATCH != truth", sections["Q4"],
+                      "Q4 must not be weakened into a fact-checking claim")
+        for state in ("MATCH", "MISMATCH", "NOT_FOUND", "UNVERIFIABLE",
+                      "INVALID_REFERENCE"):
+            self.assertIn(state, sections["Q4"],
+                          "Q4 lost evidence status %s" % state)
+
+    def test_q6_does_not_claim_extension_host_verification(self):
+        sections = self._sections(self._text())
+        self.assertIn("Core #59", sections["Q6"])
+        self.assertIn("NOT VERIFIED", sections["Q6"])
+
+    def test_native_resume_and_extension_host_are_not_promoted(self):
+        text = self._text()
+        forbidden = (
+            "Native Resume is VERIFIED",
+            "Native Resume VERIFIED",
+            "Native Resume LIVE_VERIFIED",
+            "real Extension Host E2E verified",
+            "Extension Host verified",
+        )
+        found = [phrase for phrase in forbidden if phrase in text]
+        self.assertEqual(found, [],
+                         "the closure note over-states verification: %s" % found)
+
+
 if __name__ == "__main__":
     unittest.main()
