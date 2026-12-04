@@ -90,6 +90,7 @@ true on a date; it is not a description of the product and is not updated.
 | [audits/2026-11-20-agent-continuity-benchmark.md](audits/2026-11-20-agent-continuity-benchmark.md) | EXPERIMENT_REPORT | maintainer | historical — v1 Level 2 harness DRY-RUN; superseded in part by the v2 fairness correction below |
 | [audits/2026-11-20-level2-fairness-correction.md](audits/2026-11-20-level2-fairness-correction.md) | AUDIT | maintainer | maintained — v2 modes, private grader tree, per-baseline isolation and disabled live runner; no LIVE MODEL claim |
 | [audits/2026-11-20-runner-isolation-gate.md](audits/2026-11-20-runner-isolation-gate.md) | AUDIT | maintainer | frozen — 2026-11-20 isolation capability probe: WSL/container/VM/remote options all BLOCKED; live runner remains disabled |
+| [audits/2026-12-reliability-eight-question-closure.md](audits/2026-12-reliability-eight-question-closure.md) | DESIGN | maintainer | frozen — 2026-12-04 Core #31 closure: Q1–Q8 seven-field records, reconciliation matrix, deferred relink and verification boundaries |
 
 ## Performance evidence
 
