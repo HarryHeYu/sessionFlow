@@ -34,6 +34,7 @@ The ten providers sessionFlow integrates with, as the `provider` value used by
 | `workbuddy` | Tencent WorkBuddy desktop | CodeBuddy-style JSONL under `~/.workbuddy-ai/projects/<project>/` — one artifact, one session |
 
 `provider=codex` is coarser than source surface. The CLI/exec rollout path and the app/IDE thread store are different producers normalized into one provider; a distinct `desktop`, `remote` or `cloud` provider identity is not claimed. See [audits/2026-12-codex-surface-identity.md](audits/2026-12-codex-surface-identity.md).
+Emitted Codex sessions carry additive `raw_metadata.surface` and `surface_evidence` describing the observed producer shape. This is not a capability claim and does not change `provider=codex`, session IDs or Store schema. See [audits/2026-12-codex-surface-metadata.md](audits/2026-12-codex-surface-metadata.md).
 
 Defined once in `voyager/capability_matrix.py::PROVIDERS` and implemented as one
 module each in `voyager/adapters/`.

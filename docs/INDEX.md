@@ -92,6 +92,7 @@ true on a date; it is not a description of the product and is not updated.
 | [audits/2026-11-20-runner-isolation-gate.md](audits/2026-11-20-runner-isolation-gate.md) | AUDIT | maintainer | frozen — 2026-11-20 isolation capability probe: WSL/container/VM/remote options all BLOCKED; live runner remains disabled |
 | [audits/2026-12-reliability-eight-question-closure.md](audits/2026-12-reliability-eight-question-closure.md) | DESIGN | maintainer | frozen — 2026-12-04 Core #31 closure: Q1–Q8 seven-field records, reconciliation matrix, deferred relink and verification boundaries |
 | [audits/2026-12-codex-surface-identity.md](audits/2026-12-codex-surface-identity.md) | AUDIT | maintainer | frozen — 2026-12-05 Codex surface taxonomy, ChatGPT catalog boundary, surface-scoped evidence and no provider split |
+| [audits/2026-12-codex-surface-metadata.md](audits/2026-12-codex-surface-metadata.md) | DESIGN | maintainer | frozen — 2026-12-05 additive raw_metadata.surface contract; provider/ID/schema unchanged |
 
 ## Performance evidence
 

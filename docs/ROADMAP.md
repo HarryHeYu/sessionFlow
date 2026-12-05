@@ -16,6 +16,8 @@
 >   - Native Resume live verification;
 >   - current seven-tool model-driven DSH selection.
 >
+> - **Codex surface metadata (2026-12-05):** emitted Codex sessions carry additive `raw_metadata.surface` / `surface_evidence`; provider, session IDs and Store/Bridge schema remain unchanged. See [audits/2026-12-codex-surface-metadata.md](audits/2026-12-codex-surface-metadata.md).
+>
 > Order: keep the released baseline installable and consistent. Land any future
 > cross-repo protocol change only after its Core side is installable and its
 > Plugin consumer is accepted.
