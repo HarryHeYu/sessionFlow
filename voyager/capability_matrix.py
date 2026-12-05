@@ -100,20 +100,20 @@ def _all(state: str, note: str) -> Dict[str, Tuple[str, str]]:
 
 DECLARED: Dict[str, Dict[str, Tuple[str, str]]] = {
     "codex": {
-        "session_discovery": (LIVE_VERIFIED, _ADAPTER + "; rollout JSONL"),
-        "session_indexing": (LIVE_VERIFIED, _ADAPTER),
+        "session_discovery": (LIVE_VERIFIED, _ADAPTER + "; CLI/exec rollout JSONL + app/IDE thread store"),
+        "session_indexing": (LIVE_VERIFIED, _ADAPTER + "; CLI rollouts and app/IDE thread items"),
         "native_resume": (SUPPORTED, "`codex resume` is documented"),
-        "startup_hook": (LIVE_VERIFIED, "hooks.json SessionStart, observed firing"),
-        "dynamic_context_injection": (LIVE_VERIFIED, "hookSpecificOutput.additionalContext"),
-        "native_session_id_at_start": (LIVE_VERIFIED, "payload session_id"),
-        "native_auto_attach": (LIVE_VERIFIED, "pending-attach resolved on start"),
+        "startup_hook": (LIVE_VERIFIED, "Codex CLI hooks.json SessionStart, observed firing"),
+        "dynamic_context_injection": (LIVE_VERIFIED, "Codex CLI hookSpecificOutput.additionalContext"),
+        "native_session_id_at_start": (LIVE_VERIFIED, "Codex CLI payload session_id"),
+        "native_auto_attach": (LIVE_VERIFIED, "Codex CLI pending-attach resolved on start"),
         "live_zero_touch_continuity": (ZERO_TOUCH_LIVE_VERIFIED,
-                                       "2026-09-28: bare 继续 resumed the WorkThread"),
-        "transcript_import": (LIVE_VERIFIED, _ADAPTER),
-        "tool_event_support": (SUPPORTED, "tool events present in rollouts"),
-        "cwd_repo_discovery": (LIVE_VERIFIED, "payload cwd + rollout fallback"),
-        "context_budget": (LIVE_VERIFIED, "10,000 chars measured; window built at 7,600"),
-        "truncation_behavior": (LIVE_VERIFIED, "measured: middle elision above 10,000"),
+                                       "2026-09-28: bare 继续 resumed the WorkThread in Codex CLI"),
+        "transcript_import": (LIVE_VERIFIED, _ADAPTER + "; CLI rollouts and app/IDE thread items"),
+        "tool_event_support": (SUPPORTED, "tool events present in CLI rollouts and app/IDE items"),
+        "cwd_repo_discovery": (LIVE_VERIFIED, "Codex CLI payload cwd + rollout fallback"),
+        "context_budget": (LIVE_VERIFIED, "Codex CLI: 10,000 chars measured; window built at 7,600"),
+        "truncation_behavior": (LIVE_VERIFIED, "Codex CLI: measured middle elision above 10,000"),
     },
     "claude": {
         "session_discovery": (LIVE_VERIFIED, _ADAPTER + "; project JSONL"),
@@ -279,6 +279,9 @@ HOOK_CONFIG_PATHS: Dict[str, str] = {
 
 #: Where each provider's own session data lives, for source-path checks.
 SOURCE_PATHS: Dict[str, str] = {
+    # CLI/exec rollouts only.  App/IDE thread stores are indexed by the adapter
+    # but are not part of this installation probe; see
+    # docs/audits/2026-12-codex-surface-identity.md.
     "codex": "~/.codex/sessions",
     "claude": "~/.claude/projects",
     "grok": "~/.grok",

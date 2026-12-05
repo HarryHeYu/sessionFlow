@@ -2,6 +2,8 @@
 
 > 2026-09-13 · 全部结论基于本机真实数据验证，非文档推断。
 > 调查范围：9 个平台 + 未安装清点。
+>
+> 2026-12-05 surface-scope correction: the rollout-centric Codex path below is the CLI/exec shape. VS Code/Desktop app threads are now known to live in `thread_history_*.sqlite` with catalog metadata in `state_*.sqlite` and `sqlite/codex-dev.db`; see [audits/2026-12-codex-surface-identity.md](audits/2026-12-codex-surface-identity.md). The original rows are kept as historical recon evidence, not as the current storage contract.
 
 ## 0. 平台清点结果
 
