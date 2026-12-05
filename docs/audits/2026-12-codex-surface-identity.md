@@ -2,6 +2,8 @@
 
 Date: 2026-12-05
 Status: audit artifact. No schema, Bridge or provider split is proposed here.
+Implementation note: R23C adds additive `raw_metadata.surface` and
+`surface_evidence`; see [2026-12-codex-surface-metadata.md](2026-12-codex-surface-metadata.md).
 Scope: current Core main `f7177e1e992464bece500a8658bb0dcda69177db` / tree `3140c648ff183a1b942ea3d0475da6c67165426e`.
 
 ## JYY/JYY1 REVIEW FRAME

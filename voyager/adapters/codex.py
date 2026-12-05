@@ -65,6 +65,46 @@ THREAD_HISTORY_DB = HOME / ".codex" / "thread_history_1.sqlite"
 CODEX_DEV_DB = HOME / ".codex" / "sqlite" / "codex-dev.db"
 STATE_DB = HOME / ".codex" / "state_5.sqlite"
 
+def _normalise_surface(value: Any) -> Optional[str]:
+    """Map an explicit producer label to an observed surface value.
+
+    Unknown strings stay unknown; this helper never guesses Desktop/Cloud.
+    """
+    if value is None:
+        return None
+    text = str(value).strip().lower()
+    if text in ("vscode", "codex_vscode", "vs_code"):
+        return "vscode"
+    if text in ("cli", "codex_cli"):
+        return "cli"
+    if text in ("exec", "codex_exec"):
+        return "cli_or_exec"
+    if text == "app":
+        return "app"
+    return None
+
+
+def _rollout_surface(raw_metadata: Dict[str, Any]) -> tuple:
+    """Rollout shape alone does not prove CLI; prefer explicit producer."""
+    for key, evidence in (("source", "session_meta.source"),
+                          ("originator", "session_meta.originator")):
+        value = raw_metadata.get(key)
+        if value is not None:
+            return _normalise_surface(value) or "unknown", evidence
+    return "rollout", "rollout_artifact"
+
+
+def _app_surface(meta: Dict[str, Any]) -> tuple:
+    """App/IDE surface from the catalog/state field that actually produced it."""
+    kind = meta.get("source_kind")
+    evidence = meta.get("source_evidence") or "thread_history_artifact"
+    if kind is not None:
+        surface = _normalise_surface(kind)
+        if surface is None:
+            return "unknown", evidence + "(unrecognized)"
+        return surface, evidence
+    return "app", "thread_history_artifact"
+
 
 def _normalise_cwd(value):
     """`state_5` stores Windows paths with a long-path prefix."""
@@ -153,6 +193,21 @@ class CodexAdapter(Adapter):
     can_resume = True
     can_fork = True
 
+    def _annotate_rollout_conflict(self, session: dict, native: str,
+                                   catalog: Dict[str, Dict[str, Any]]) -> None:
+        """Record catalog disagreement without changing rollout-derived content."""
+        meta = catalog.get(native) or {}
+        catalog_surface = _normalise_surface(meta.get("source_kind"))
+        if catalog_surface is None:
+            return
+        rollout_surface = session.get("raw_metadata", {}).get("surface")
+        if catalog_surface != rollout_surface:
+            session["raw_metadata"]["surface_conflict"] = {
+                "rollout_surface": rollout_surface,
+                "catalog_surface": catalog_surface,
+                "catalog_evidence": meta.get("source_evidence"),
+            }
+
     def discover(self) -> List[Path]:
         """Rollouts, plus the app store -- which is a multi-session artifact.
 
@@ -202,6 +257,7 @@ class CodexAdapter(Adapter):
                 continue          # a multi-session store, handled below
             groups.setdefault(self._session_id_of(f), []).append(f)
         out: List[dict] = []
+        catalog = self._catalog() if self._store_paths() else {}
         for native, files in sorted(groups.items()):
             files.sort(key=lambda p: p.name)  # rollouts are named by start time
             try:
@@ -237,6 +293,7 @@ class CodexAdapter(Adapter):
                     merged["extra_sources"].append(f)
             if merged:
                 s = merged["session"]
+                self._annotate_rollout_conflict(s, native, catalog)
                 merged["source_path"] = files[0]   # this group's own anchor file
                 for e in merged["events"]:
                     e["sid"] = sid
@@ -282,6 +339,7 @@ class CodexAdapter(Adapter):
                         "title": r["title"], "cwd": _normalise_cwd(r["cwd"]),
                         "source_kind": r["source"], "rollout_path": r["rollout_path"],
                         "updated_at": r["updated_at"],
+                        "source_evidence": "state.source",
                     }
             except Exception:
                 pass
@@ -300,6 +358,7 @@ class CodexAdapter(Adapter):
                         "cwd": _normalise_cwd(r["cwd"]),
                         "source_kind": r["source_kind"],
                         "rollout_path": None,
+                        "source_evidence": "catalog.source_kind",
                     })
             except Exception:
                 pass
@@ -467,6 +526,7 @@ class CodexAdapter(Adapter):
             for t in threads:
                 tid = t["thread_id"]
                 meta = catalog.get(tid, {})
+                surface, surface_evidence = _app_surface(meta)
                 # A cloud conversation has a catalog entry and no local items; it
                 # is not indexed as a session, because there is nothing to index.
                 if not t["n"]:
@@ -489,6 +549,8 @@ class CodexAdapter(Adapter):
                     repo_root=cwd, cwd=cwd,
                     raw_metadata={"source": "codex_app",
                                   "source_kind": meta.get("source_kind"),
+                                  "surface": surface,
+                                  "surface_evidence": surface_evidence,
                                   "git_branch": meta.get("git_branch"),
                                   "model_provider": meta.get("model_provider"),
                                   "source_file": store_path.name})
@@ -661,6 +723,9 @@ class CodexAdapter(Adapter):
         session["can_resume"] = True
         session["can_fork"] = True
         session["resume_cmd"] = f"codex resume {native}"
+        surface, surface_evidence = _rollout_surface(session["raw_metadata"])
+        session["raw_metadata"]["surface"] = surface
+        session["raw_metadata"]["surface_evidence"] = surface_evidence
         session["metadata"] = {
             "usage_totals": usage_total or None,
             "originator": session["raw_metadata"].get("originator"),

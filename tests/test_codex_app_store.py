@@ -415,3 +415,98 @@ def test_force_restores_a_session_whose_fingerprint_is_current(tmp_path, monkeyp
         assert any("remember me" in (r["content"] or "") for r in text)
     finally:
         store.close()
+
+
+def test_t2_app_only_thread_carries_observed_vscode_surface(appstore):
+    rows = _scan(cx.CodexAdapter())
+    row = next(r for r in rows if r["session"]["id"] == "codex:app-only-1")
+    raw = row["session"]["raw_metadata"]
+    assert raw["surface"] == "vscode"
+    assert raw["surface_evidence"] == "state.source"
+
+
+def test_t3_chatgpt_metadata_never_becomes_a_surface(appstore):
+    rows = _scan(cx.CodexAdapter())
+    assert not any(r["session"]["id"] == "codex:cloud-1" for r in rows)
+    assert not any(r["session"]["raw_metadata"].get("surface") == "chatgpt"
+                   for r in rows)
+
+
+def test_t4_unknown_app_source_is_unknown_not_guessed(appstore, monkeypatch):
+    sub = appstore / "case-unknown-surface"
+    sub.mkdir()
+    hist, state, dev = _make_dbs(
+        sub,
+        threads=[{"id": "unknown-1", "title": "u", "cwd": "E:/r",
+                  "source": "new_future_surface", "rollout_path": "x"}],
+        items=[{"thread_id": "unknown-1",
+                "item": {"type": "userMessage",
+                         "content": [{"type": "text", "text": "hello"}]}}])
+    monkeypatch.setattr(cx, "THREAD_HISTORY_DB", hist)
+    monkeypatch.setattr(cx, "STATE_DB", state)
+    monkeypatch.setattr(cx, "CODEX_DEV_DB", dev)
+    rows = _scan(cx.CodexAdapter())
+    raw = rows[0]["session"]["raw_metadata"]
+    assert raw["surface"] == "unknown"
+    assert raw["surface_evidence"] == "state.source(unrecognized)"
+
+
+def test_t5_duplicate_keeps_rollout_content_and_records_conflict(appstore, monkeypatch):
+    native = "66666666-6666-6666-6666-666666666666"
+    rollout = appstore / "sessions" / ("rollout-%s_w1.jsonl" % native)
+    rollout.write_text(
+        "".join(json.dumps(r) + "\n" for r in [
+            {"type": "session_meta", "payload": {
+                "session_id": native, "id": native, "cwd": "E:/repo",
+                "source": "cli"}},
+            {"type": "response_item", "payload": {
+                "type": "message", "role": "user",
+                "content": [{"type": "input_text", "text": "rollout content"}]}},
+        ]), encoding="utf-8")
+
+    sub = appstore / "case-surface-conflict"
+    sub.mkdir()
+    hist, state, dev = _make_dbs(
+        sub,
+        threads=[{"id": native, "title": "catalog says vscode", "cwd": "E:/repo",
+                  "source": "vscode", "rollout_path": str(rollout)}],
+        items=[{"thread_id": native,
+                "item": {"type": "userMessage",
+                         "content": [{"type": "text", "text": "app content"}]}}],
+        catalog=[{"thread_id": native, "display_title": "catalog says vscode",
+                  "cwd": "E:/repo", "source_kind": "vscode"}])
+    monkeypatch.setattr(cx, "THREAD_HISTORY_DB", hist)
+    monkeypatch.setattr(cx, "STATE_DB", state)
+    monkeypatch.setattr(cx, "CODEX_DEV_DB", dev)
+
+    rows = cx.CodexAdapter().scan(lambda provider, path: True)
+    matches = [r for r in rows if r["session"]["id"] == "codex:" + native]
+    assert len(matches) == 1
+    raw = matches[0]["session"]["raw_metadata"]
+    assert raw["surface"] == "cli"
+    assert raw["surface_evidence"] == "session_meta.source"
+    assert raw["surface_conflict"]["catalog_surface"] == "vscode"
+    assert raw["surface_conflict"]["rollout_surface"] == "cli"
+    blob = json.dumps(matches[0]["events"])
+    assert "rollout content" in blob
+    assert "app content" not in blob
+
+
+def test_c4_duplicate_across_stores_keeps_one_surface(tmp_path, monkeypatch):
+    home = tmp_path / ".codex"
+    home.mkdir()
+    for name in ("thread_history_1.sqlite", "thread_history_2.sqlite"):
+        hist, state, dev = _make_dbs(home, hist_name=name,
+                  threads=[{"id": "dup-surface", "title": "dup", "cwd": "E:/r",
+                            "source": "vscode", "rollout_path": "x"}],
+                  items=[{"thread_id": "dup-surface",
+                          "item": {"type": "userMessage",
+                                   "content": [{"type": "text", "text": "one"}]}}])
+    monkeypatch.setattr(cx, "HOME", tmp_path)
+    monkeypatch.setattr(cx, "SESSIONS_DIR", home / "sessions")
+    monkeypatch.setattr(cx, "THREAD_HISTORY_DB", hist)
+    monkeypatch.setattr(cx, "STATE_DB", state)
+    monkeypatch.setattr(cx, "CODEX_DEV_DB", dev)
+    rows = cx.CodexAdapter()._scan_thread_history(lambda provider, path: True)
+    assert [r["session"]["id"] for r in rows] == ["codex:dup-surface"]
+    assert rows[0]["session"]["raw_metadata"]["surface"] == "vscode"
