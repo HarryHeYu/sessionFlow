@@ -22,7 +22,7 @@ The ten providers sessionFlow integrates with, as the `provider` value used by
 
 | Provider | Agent | Source shape |
 |---|---|---|
-| `codex` | Codex (CLI / VSCode / Desktop) | rollout JSONL under `~/.codex/sessions/YYYY/MM/DD/` |
+| `codex` | Codex CLI / IDE extension / desktop app surfaces | CLI/exec rollout JSONL under `~/.codex/sessions/YYYY/MM/DD/` plus app/IDE thread items in `thread_history_*.sqlite`; rollout JSONL alone does not describe every Codex surface |
 | `claude` | Claude Code | project JSONL under `~/.claude/projects/<munged>/` + file-history |
 | `grok` | Grok CLI | `chat_history.jsonl` + `summary.json` |
 | `zcode` | ZCode | SQLite (`~/.zcode/cli/db`) — one artifact, many sessions |
@@ -32,6 +32,8 @@ The ten providers sessionFlow integrates with, as the `provider` value used by
 | `dsh` | DSH | zstd JSONL under `~/.dsh/sessions` |
 | `opencode` | OpenCode | read-only SQLite (`session_v2` / inline / legacy) — one artifact, many sessions |
 | `workbuddy` | Tencent WorkBuddy desktop | CodeBuddy-style JSONL under `~/.workbuddy-ai/projects/<project>/` — one artifact, one session |
+
+`provider=codex` is coarser than source surface. The CLI/exec rollout path and the app/IDE thread store are different producers normalized into one provider; a distinct `desktop`, `remote` or `cloud` provider identity is not claimed. See [audits/2026-12-codex-surface-identity.md](audits/2026-12-codex-surface-identity.md).
 
 Defined once in `voyager/capability_matrix.py::PROVIDERS` and implemented as one
 module each in `voyager/adapters/`.

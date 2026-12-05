@@ -374,20 +374,20 @@ explicitly instead of pretending.
 ## Startup Continuity — product status
 
 **Core functionality**: Complete and operational.  
-**Runtime auto-trigger**: Claude Code, Grok and Codex have native `SessionStart` hooks, and Voyager registers them. Claude Code firing its hook is **live-verified as of 2026-09-24**, Grok as of 2026-09-25, and **Codex as of 2026-09-28**: a normally launched Codex session in the same repo received the `tiered-v1` context before its first turn and continued the current WorkThread on a bare `继续`.
+**Runtime auto-trigger**: Claude Code, Grok CLI and Codex CLI have native `SessionStart` hooks, and Voyager registers them. Claude Code firing its hook is **live-verified as of 2026-09-24**, Grok as of 2026-09-25, and **Codex CLI as of 2026-09-28**: a normally launched Codex CLI session in the same repo received the `tiered-v1` context before its first turn and continued the current WorkThread on a bare `继续`. This is surface-scoped; IDE, Desktop, Remote, Cloud and ordinary ChatGPT Chat are not covered by that run.
 
 The `startup_continuity()` function correctly discovers WorkThreads, auto-attaches sessions, and compiles continuation context. What varies per provider is whether a session start can reach that function *without the user doing anything*.
 
 **Provider classification**:
 
-Codex is now on the native-hook path: `voyager integrate install codex` writes
+Codex CLI is now on the native-hook path: `voyager integrate install codex` writes
 `~/.codex/hooks.json`, and the fail-open handler emits the shared
 `hookSpecificOutput.additionalContext` envelope with `tiered-v1` context before
 the first turn. Its handler, identity propagation, and idempotent lifecycle
 are covered by integration tests, and a live provider firing is **verified**
 (2026-09-28): hook delivery, native auto-attach, and zero-touch continuation.
 
-**Codex zero-touch continuity — live-verified 2026-09-28**:
+**Codex CLI zero-touch continuity — live-verified 2026-09-28 (Codex CLI surface only)**:
 
 | Capability | Status |
 |---|---|
@@ -396,7 +396,7 @@ are covered by integration tests, and a live provider firing is **verified**
 | zero-touch cross-agent continuity | PASS |
 | native auto-attach | PASS |
 
-Open Codex normally in the same repo and type nothing but `继续`: it continues
+Open Codex CLI normally in the same repo and type nothing but `继续`: it continues
 the current WorkThread without calling `voyager_startup`, `voyager_continue`,
 or any retrieval command.
 
@@ -408,7 +408,7 @@ of the previous session's hidden tool state.
 | Provider | Skill | MCP | Status                | What it means                          |
 |----------|-------|-----|-----------------------|----------------------------------------|
 | Claude   | Y     | R   | `H` — hook registered | Native `SessionStart` hook installed; the provider **has** been observed firing it live (2026-09-24). `H` is a static capability reading, not live evidence |
-| Codex    | Y     | R   | `H` — hook registered | Native `SessionStart` hook installed; the provider **has** been observed firing it live (2026-09-28) and a bare `继续` continued the WorkThread with no Voyager command |
+| Codex CLI | Y     | R   | `H` — hook registered | Native `SessionStart` hook installed; **Codex CLI** was observed firing it live (2026-09-28) and a bare `继续` continued the WorkThread with no Voyager command. Other Codex surfaces are not covered. |
 | Grok CLI | Y     | N   | `H` — hook registered | Native `SessionStart` hook installed; the provider **has** been observed firing it live (2026-09-25). `H` is a static capability reading, not live evidence |
 | DSH      | Y     | N   | `N` — no mechanism    | Best effort                            |
 
@@ -518,7 +518,7 @@ voyager db compact [--json]          # VACUUM (maintenance, deliberately not "re
 |---|---|---|
 | Claude Code | native `SessionStart` | **ZERO_TOUCH_LIVE_VERIFIED** (2026-09-24) |
 | Grok CLI | native `SessionStart` | **ZERO_TOUCH_LIVE_VERIFIED** (2026-09-25) |
-| Codex | native `SessionStart` (`~/.codex/hooks.json`) | **ZERO_TOUCH_LIVE_VERIFIED** (2026-09-28, session `01a0e7a2-6b1f-7011-ad65-103e17fb1094`: the tiered-v1 developer message arrived before the first `继续`, and that turn made zero `voyager_*` calls; the run's trace is in `~/.voyager/logs/codex-hooks.jsonl`) |
+| Codex CLI | native `SessionStart` (`~/.codex/hooks.json`) | **ZERO_TOUCH_LIVE_VERIFIED** on Codex CLI (2026-09-28, one dated CLI run; the tiered-v1 developer message arrived before the first `继续`, and that turn made zero `voyager_*` calls). Not evidence for IDE, Desktop, Remote, Cloud or ChatGPT Chat. |
 | ZCode | native hooks (`~/.zcode/cli/config.json`, `hooks.events.SessionStart`) | **UNIT_VERIFIED** — configured, and the handler was driven end to end with a real payload; a provider-fired run is still pending |
 | Cursor | native hooks (`~/.cursor/hooks.json`, `sessionStart`) | **UNIT_VERIFIED** — same |
 | Kiro | native hooks (`SessionStart` / `AgentSpawn`, `.kiro/hooks/*.json`) | **UNIT_VERIFIED** — handler written and driven end to end; hooks are project-scoped, so installing is a per-project choice |
@@ -585,7 +585,7 @@ Recommended workflows:
 3. **MCP-assisted**: in-agent tool call `voyager_startup(provider="codex", cwd="$PWD")`
 4. **Skill guidance**: read `SKILL.md` in the agent's skill directory
 
-**`A` (startup-assisted) means**: the runtime will not reach Voyager on its own, so you must invoke it via one of the workflows above. For Codex this no longer applies once `voyager integrate install codex` has registered the native `SessionStart` hook (live-verified 2026-09-28): the hook reaches Voyager before the first turn, so `voyager_startup` is not needed and should not be called — startup context is the hook's job, and the skill is retrieval-only.
+**`A` (startup-assisted) means**: the runtime will not reach Voyager on its own, so you must invoke it via one of the workflows above. For Codex CLI this no longer applies once `voyager integrate install codex` has registered the native `SessionStart` hook (live-verified on Codex CLI, 2026-09-28): the hook reaches Voyager before the first turn, so `voyager_startup` is not needed and should not be called — startup context is the hook's job, and the skill is retrieval-only.
 
 ```sh
 voyager integrate install claude   # skill + MCP + native SessionStart hook

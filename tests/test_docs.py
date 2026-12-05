@@ -16,6 +16,8 @@ false positives, and a check people learn to ignore is worse than no check.
 
 from __future__ import annotations
 
+import json
+import os
 import re
 import unittest
 from pathlib import Path
@@ -598,6 +600,65 @@ class TestReliabilityEightQuestionClosure(unittest.TestCase):
         found = [phrase for phrase in forbidden if phrase in text]
         self.assertEqual(found, [],
                          "the closure note over-states verification: %s" % found)
+
+
+class TestCodexSurfaceEvidenceScope(unittest.TestCase):
+    """R23B: 'Codex' must stay surface-scoped in docs and capability notes."""
+
+    PATHS = {
+        "audit": ROOT / "docs" / "audits" / "2026-12-codex-surface-identity.md",
+        "concept": ROOT / "docs" / "CONCEPT_MODEL.md",
+        "matrix": ROOT / "docs" / "verification-matrix.md",
+        "capability": ROOT / "voyager" / "capability_matrix.py",
+    }
+
+    @classmethod
+    def setUpClass(cls):
+        raw = os.environ.get("VOYAGER_R23B_DOC_OVERRIDES", "")
+        cls.overrides = json.loads(raw) if raw else {}
+
+    def _text(self, key):
+        path = Path(self.overrides.get(key, self.PATHS[key]))
+        return path.read_text(encoding="utf-8")
+
+    def test_audit_doc_exists_and_is_registered(self):
+        self.assertTrue(self.PATHS["audit"].exists(),
+                        "%s is missing" % self.PATHS["audit"].name)
+        index = (ROOT / "docs" / "INDEX.md").read_text(encoding="utf-8")
+        self.assertIn("audits/2026-12-codex-surface-identity.md", index)
+
+    def test_audit_keeps_the_chatgpt_catalog_boundary(self):
+        text = self._text("audit")
+        self.assertIn("CHATGPT CLOUD METADATA OBSERVED BY CODEX ADAPTER", text)
+        self.assertIn("BUT NOT IMPORTED AS CHATGPT TURNS", text)
+        self.assertIn("CODEX CORE SUPPORT IS REAL", text)
+        self.assertIn("SURFACE IDENTITY IS UNDER-SPECIFIED", text)
+        self.assertIn("JYY/JYY1 REVIEW FRAME", text)
+
+    def test_concept_model_does_not_claim_one_rollout_shape_for_all_surfaces(self):
+        text = self._text("concept")
+        self.assertIn("app/IDE thread items", text)
+        self.assertNotIn(
+            "| `codex` | Codex (CLI / VSCode / Desktop) | rollout JSONL under",
+            text,
+            "CONCEPT_MODEL regressed to rollout-only for every Codex surface")
+
+    def test_verification_matrix_is_surface_scoped(self):
+        text = self._text("matrix")
+        self.assertIn("Codex CLI only", text)
+        self.assertNotIn(
+            "| Claude Code / Grok / Codex startup hook zero-touch",
+            text,
+            "the matrix must not generalise a CLI run to every Codex surface")
+
+    def test_capability_notes_name_the_cli_surface(self):
+        text = self._text("capability")
+        self.assertIn("Codex CLI hooks.json SessionStart", text)
+        self.assertIn("bare 继续 resumed the WorkThread in Codex CLI", text)
+        self.assertNotIn(
+            '"2026-09-28: bare 继续 resumed the WorkThread"',
+            text,
+            "an unqualified zero-touch note overstates the observed surface")
 
 
 if __name__ == "__main__":
