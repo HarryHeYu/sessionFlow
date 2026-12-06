@@ -661,5 +661,29 @@ class TestCodexSurfaceEvidenceScope(unittest.TestCase):
             "an unqualified zero-touch note overstates the observed surface")
 
 
+class TestCodexSurfaceConsumerVisibility(unittest.TestCase):
+    """R23D: surface visibility is audited, not propagated by symmetry."""
+
+    AUDIT = ROOT / "docs" / "audits" / "2026-12-codex-surface-consumer-visibility.md"
+
+    def test_audit_doc_exists_and_is_registered(self):
+        self.assertTrue(self.AUDIT.exists(), "%s is missing" % self.AUDIT.name)
+        index = (ROOT / "docs" / "INDEX.md").read_text(encoding="utf-8")
+        self.assertIn("audits/2026-12-codex-surface-consumer-visibility.md", index)
+
+    def test_audit_states_minimum_necessary_visibility(self):
+        text = self.AUDIT.read_text(encoding="utf-8")
+        for phrase in (
+            "JYY/JYY1 CONSUMER-BOUNDARY REVIEW",
+            "MINIMUM NECESSARY VISIBILITY",
+            "NO CONTRACT EXPANSION NEEDED",
+            "KEEP SURFACE HIDDEN FROM MCP",
+            "DO NOT CHANGE BRIDGE SCHEMA",
+            "RESUME SURFACE CONTRACT UNKNOWN",
+            "Core #96",
+        ):
+            self.assertIn(phrase, text)
+
+
 if __name__ == "__main__":
     unittest.main()
