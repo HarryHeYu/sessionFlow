@@ -521,6 +521,93 @@ class TestMaintenanceGuide(unittest.TestCase):
         self.assertIn("full pytest matrix is not present on macOS", row)
         self.assertNotIn("**not in CI**", row)
 
+class TestCoreV164ReleaseCandidate(unittest.TestCase):
+    """R25: the candidate tree must tell one coherent 1.6.4 story.
+
+    These checks deliberately stay true in both states of the two-phase
+    release: before the tag the maintained pins still name v1.6.3, and after
+    the final pin patch they name v1.6.4. They pin the facts that must not
+    drift while the release is being prepared.
+    """
+
+    VERSION = "1.6.4"
+    PREVIOUS = "1.6.3"
+
+    def test_package_version_is_the_candidate(self):
+        text = (ROOT / "pyproject.toml").read_text(encoding="utf-8")
+        found = re.search(r'^version\s*=\s*"([^"]+)"', text, re.M)
+        self.assertIsNotNone(found, "pyproject.toml has no [project] version")
+        self.assertEqual(found.group(1), self.VERSION)
+
+    def test_changelog_has_exactly_one_candidate_heading(self):
+        text = (ROOT / "CHANGELOG.md").read_text(encoding="utf-8")
+        headings = re.findall(r"^## \[([^\]]+)\]", text, re.M)
+        self.assertEqual(
+            headings.count(self.VERSION), 1,
+            "1.6.4 must appear as exactly one CHANGELOG section")
+        released = [h for h in headings if h.lower() != "unreleased"]
+        self.assertTrue(released, "no released heading in CHANGELOG")
+        self.assertEqual(released[0], self.VERSION,
+                         "the newest released section must be 1.6.4")
+
+    def test_release_notes_name_the_candidate_and_its_boundaries(self):
+        notes = ROOT / "docs" / "releases" / ("v%s.md" % self.VERSION)
+        self.assertTrue(notes.is_file(), "%s is missing" % notes.name)
+        text = notes.read_text(encoding="utf-8")
+        for phrase in (
+            "# Release v1.6.4",
+            "surface-scoped Codex resume patch",
+            "raw_metadata.surface",
+            "Bridge schema remains `1`",
+            "No Store schema change",
+            "Plugin v1.4.1",
+        ):
+            self.assertIn(phrase, text, "release notes lost: %s" % phrase)
+
+    def test_maintained_pins_and_compatibility_row_agree(self):
+        guide = (ROOT / "docs" / "MAINTENANCE.md").read_text(encoding="utf-8")
+        section = guide.split("## Compatibility Matrix", 1)[1].split("\n## ", 1)[0]
+        published = None
+        for line in section.splitlines():
+            cells = [c.strip() for c in line.strip().strip("|").split("|")]
+            if len(cells) >= 3 and re.fullmatch(r"v\d+\.\d+\.\d+", cells[0]):
+                published = cells[0][1:]
+                break
+        self.assertIn(published, {self.PREVIOUS, self.VERSION},
+                      "the first compatibility row must name prep or final pin")
+        pins = set()
+        for name in ("README.md", "README.zh-CN.md", "docs/QUICKSTART.md"):
+            text = (ROOT / name).read_text(encoding="utf-8")
+            pins.update(re.findall(r"sessionFlow\.git@v(\d+\.\d+\.\d+)", text))
+        self.assertEqual(pins, {published},
+                         "all maintained install pins must agree with the "
+                         "compatibility matrix")
+        if published == self.VERSION:
+            self.assertIn("| v1.6.4 | v1.4.1 | 1 |", guide)
+        else:
+            self.assertIn("| v1.6.3 | v1.4.1 | 1 |", guide)
+
+    def test_bridge_schema_is_still_one(self):
+        core = (ROOT / "voyager" / "api.py").read_text(encoding="utf-8")
+        self.assertIn("BRIDGE_SCHEMA_VERSION = 1", core)
+        plugin_root = Path(os.environ.get(
+            "VOYAGER_PLUGIN_ROOT", str(ROOT.parent / "dsh-sessionflow")))
+        bridge = plugin_root / "src" / "bridge.ts"
+        if bridge.is_file():
+            self.assertIn("REQUIRED_SCHEMA_VERSION = 1",
+                          bridge.read_text(encoding="utf-8"))
+
+    def test_surface_is_metadata_not_a_store_column(self):
+        store = (ROOT / "voyager" / "store.py").read_text(encoding="utf-8")
+        match = re.search(r"CREATE TABLE IF NOT EXISTS sessions \((.*?)\)",
+                          store, re.S | re.I)
+        self.assertIsNotNone(match, "the sessions table definition changed shape")
+        schema = match.group(1)
+        self.assertIn("raw_metadata_json", schema)
+        self.assertIsNone(re.search(r"^\s*surface\b", schema, re.M),
+                          "surface must not become a Store column")
+
+
 class TestReliabilityEightQuestionClosure(unittest.TestCase):
     """Core #31 acceptance is a registered note, not a pile of issue comments.
 

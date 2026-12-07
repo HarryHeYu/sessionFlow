@@ -10,6 +10,22 @@ All notable changes to Voyager are documented here. Format loosely follows
 - A short external trial path (`docs/TRY-SESSIONFLOW.md`) and a no-telemetry adoption baseline (`docs/ADOPTION.md`).
 - GitHub issue forms for provider compatibility reports and continuation quality reports, alongside the existing bug report and feature request forms.
 
+## [1.6.4] — 2026-12-07
+
+### Added
+
+- Codex sessions now carry additive `raw_metadata.surface` and `surface_evidence` describing the observed producer shape (CLI/exec, VS Code, app/IDE, unlabeled rollout, unknown). Provider identity (`codex`), session IDs and the Store schema are unchanged; these fields are observed-producer metadata, not capability claims or a new provider split.
+
+### Fixed
+
+- Codex native resume is now surface-scoped. Only an explicit CLI producer receives `can_resume=true` and `resume_cmd="codex resume <id>"`; exec, VS Code, app, unlabeled rollout, unknown surfaces and producer conflicts stay non-resumable. Rescanning an existing index clears stale `resume_cmd` values by writing SQL NULL, and API / `show` readers observe the cleared value.
+- App/IDE thread-store sessions record the surface from the catalog/state field that actually produced them, instead of assuming a single rollout shape for every Codex surface.
+
+### Compatibility
+
+- No Store schema change, no Bridge schema change and no DB migration. The Bridge schema remains version `1`; no CLI command, positional argument or JSON field was removed.
+- Plugin v1.4.1 remains the recommended companion and needs no upgrade.
+
 ## [1.6.3] — 2026-12-01
 
 ### Fixed
