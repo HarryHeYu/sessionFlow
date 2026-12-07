@@ -20,7 +20,11 @@ def test_codex_parse(adapter_of, patch_paths, codex_fixture):
     assert s["cwd"] == "E:/proj/demo"
     assert s["git_branch"] == "main" and s["git_commit"] == "abc1234"
     assert s["git_remote"] == "git@github.com:u/demo.git"
-    assert s["resume_cmd"] == "codex resume 11111111-2222-3333-4444-555555555555"
+    # The shipped fixture has originator=codex_vscode; under the surface-scoped
+    # resume contract a VS Code rollout is not claimed resumable via CLI.
+    assert s["can_resume"] is False
+    assert s["resume_cmd"] is None
+    assert s["raw_metadata"]["surface"] == "vscode"
     kinds = [e["kind"] for e in evs]
     assert kinds.count("user") == 1 and kinds.count("assistant") == 1
     assert kinds.count("tool_call") == 1 and kinds.count("tool_result") == 1

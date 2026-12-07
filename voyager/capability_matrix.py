@@ -102,7 +102,7 @@ DECLARED: Dict[str, Dict[str, Tuple[str, str]]] = {
     "codex": {
         "session_discovery": (LIVE_VERIFIED, _ADAPTER + "; CLI/exec rollout JSONL + app/IDE thread store"),
         "session_indexing": (LIVE_VERIFIED, _ADAPTER + "; CLI rollouts and app/IDE thread items"),
-        "native_resume": (SUPPORTED, "`codex resume` is documented"),
+        "native_resume": (SUPPORTED, "Codex CLI `codex resume` supported; per-session can_resume is surface-scoped"),
         "startup_hook": (LIVE_VERIFIED, "Codex CLI hooks.json SessionStart, observed firing"),
         "dynamic_context_injection": (LIVE_VERIFIED, "Codex CLI hookSpecificOutput.additionalContext"),
         "native_session_id_at_start": (LIVE_VERIFIED, "Codex CLI payload session_id"),
