@@ -1,4 +1,4 @@
-# Maintenance Guide — sessionFlow v1.6.3
+# Maintenance Guide — sessionFlow v1.6.4
 
 Post-release reference. Nothing here starts new development; it records what is
 known, what is supported, and what a maintainer should check.
@@ -31,13 +31,14 @@ known, what is supported, and what a maintainer should check.
 | Python | 3.10 – 3.13 (CI covers all four on both OS families) |
 | OS | Windows, Linux, macOS. Core CI has **PARTIAL** macOS coverage: package/install smoke on py3.13 is green; the full pytest matrix is not present on macOS. |
 | Agents indexed | Codex, Claude Code, DSH, Grok CLI, ZCode, Kiro, Cursor, Antigravity, OpenCode, WorkBuddy |
-| Distribution | GitHub tag install (`@v1.6.3`). **Not on PyPI** — the name `voyager` there is an unrelated library. |
+| Distribution | GitHub tag install (`@v1.6.4`). **Not on PyPI** — the name `voyager` there is an unrelated library. |
 
 ## Compatibility Matrix
 
 | Core | Plugin | Bridge schema | Notes |
 |---|---|---|---|
-| v1.6.3 | v1.4.1 | 1 | **current released pairing** (tag `v1.6.3`); plugin v1.4.1 has seven tools; backward-compatible patch with structured JSON CLI errors, clear read-only/locked DB failures, same-holder lease hardening and `switch --json`; no Store/Bridge schema change; Plugin v1.4.0 remains functionally compatible |
+| v1.6.4 | v1.4.1 | 1 | **current released pairing** (tag `v1.6.4`); plugin v1.4.1 has seven tools; backward-compatible patch with additive Codex surface metadata and surface-scoped native resume; no Store/Bridge schema change; Plugin v1.4.0 remains functionally compatible |
+| v1.6.3 | v1.4.1 | 1 | previous released pairing (tag `v1.6.3`); plugin v1.4.1 has seven tools; backward-compatible patch with structured JSON CLI errors, clear read-only/locked DB failures, same-holder lease hardening and `switch --json`; no Store/Bridge schema change; Plugin v1.4.0 remains functionally compatible |
 | v1.6.2 | v1.4.0 | 1 | previous released pairing (tag `v1.6.2`); plugin v1.4.0 has seven tools; backward-compatible patch with atomic pending attaches, tight-budget constraint retention, bridge NUL survival and read-only doctor schema preflight; no Store/Bridge schema change; Plugin v1.4.0 needs no upgrade |
 | v1.6.1 | v1.4.0 | 1 | previous released pairing (tag `v1.6.1`); plugin v1.4.0 has seven tools; backward-compatible patch with failed-handoff lease cleanup and `demo --db` isolation; no Store/Bridge schema change; Plugin v1.4.0 needs no upgrade |
 | v1.6.0 | v1.4.0 | 1 | previous released pairing (tag `v1.6.0`); plugin v1.4.0 has seven tools; additive `merge --repo`, read-only `preview`, WorkBuddy provider and VS Code Selector; no Store/Bridge schema change |
@@ -96,7 +97,7 @@ git archive <previous-tag> | tar -x -C "$SCRATCH/prev"
 `PYTHONPATH`: with it in place, bulk `unlink()` raises and tests fail for a reason
 that has nothing to do with the code.
 
-Core 1.6.3 is **tagged and published** as `v1.6.3`; the published install commands below pin that immutable tag. The steps that follow describe how a *future* release is prepared from a candidate branch — they are the maintained procedure, not a statement that 1.6.0 is unpublished.
+Core 1.6.4 is **tagged and published** as `v1.6.4`; the published install commands below pin that immutable tag. The steps that follow describe how a *future* release is prepared from a candidate branch — they are the maintained procedure, not a statement that 1.6.0 is unpublished.
 
 Release mechanics — the `release` workflow is **automatic**:
 
@@ -180,8 +181,8 @@ kind of operation and `continue` is a write.
 
 ```sh
 # --- stage 1: synthetic only, nothing real is opened ---
-pipx install "voyager[all] @ git+https://github.com/HarryHeYu/sessionFlow.git@v1.6.3"
-voyager --version        # must print 1.6.3
+pipx install "voyager[all] @ git+https://github.com/HarryHeYu/sessionFlow.git@v1.6.4"
+voyager --version        # must print 1.6.4
 voyager demo             # seeds ~/.voyager/demo.db, separate from the real index
 voyager --db ~/.voyager/demo.db search "authentication"
 voyager --db ~/.voyager/demo.db show codex:demo-auth-01
