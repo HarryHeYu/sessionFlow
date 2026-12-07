@@ -106,6 +106,21 @@ def _app_surface(meta: Dict[str, Any]) -> tuple:
     return "app", "thread_history_artifact"
 
 
+def _resume_contract(surface: Optional[str], native_id: str, *, conflict: bool = False) -> tuple:
+    """Return ``(can_resume, resume_cmd)`` for one observed Codex surface.
+
+    ``codex resume <id>`` is a documented interactive CLI command. It is not
+    established for exec, VS Code, app, unlabeled rollout or unknown surfaces,
+    so only an explicit ``cli`` producer is resumable. A producer conflict is
+    never enough evidence for an actionable resume claim.
+    """
+    if conflict:
+        return False, None
+    if surface == "cli":
+        return True, f"codex resume {native_id}"
+    return False, None
+
+
 def _normalise_cwd(value):
     """`state_5` stores Windows paths with a long-path prefix."""
     if not value:
@@ -207,6 +222,13 @@ class CodexAdapter(Adapter):
                 "catalog_surface": catalog_surface,
                 "catalog_evidence": meta.get("source_evidence"),
             }
+            # A producer conflict is not clean enough for an actionable resume
+            # claim; re-run the single resume contract with conflict=True.
+            can_resume, resume_cmd = _resume_contract(
+                rollout_surface, session.get("native_session_id") or native,
+                conflict=True)
+            session["can_resume"] = can_resume
+            session["resume_cmd"] = resume_cmd
 
     def discover(self) -> List[Path]:
         """Rollouts, plus the app store -- which is a multi-session artifact.
@@ -536,6 +558,7 @@ class CodexAdapter(Adapter):
                     continue
                 native = tid
                 sid = f"codex:{native}"
+                can_resume, resume_cmd = _resume_contract(surface, native)
                 started = (t["first_ms"] or 0) / 1000.0 or None
                 updated = (t["last_ms"] or 0) / 1000.0 or started
                 events = self._thread_turns(con, tid, sid)
@@ -546,6 +569,7 @@ class CodexAdapter(Adapter):
                     id=sid, provider=self.provider, native_session_id=native,
                     title=meta.get("title") or self._last_title or None,
                     started_at=started, updated_at=updated,
+                    can_resume=can_resume, resume_cmd=resume_cmd,
                     repo_root=cwd, cwd=cwd,
                     raw_metadata={"source": "codex_app",
                                   "source_kind": meta.get("source_kind"),
@@ -720,12 +744,13 @@ class CodexAdapter(Adapter):
         session["tool_count"] = sum(
             1 for e in events if e["kind"] == "tool_call"
         )
-        session["can_resume"] = True
-        session["can_fork"] = True
-        session["resume_cmd"] = f"codex resume {native}"
         surface, surface_evidence = _rollout_surface(session["raw_metadata"])
         session["raw_metadata"]["surface"] = surface
         session["raw_metadata"]["surface_evidence"] = surface_evidence
+        can_resume, resume_cmd = _resume_contract(surface, native)
+        session["can_resume"] = can_resume
+        session["resume_cmd"] = resume_cmd
+        session["can_fork"] = True
         session["metadata"] = {
             "usage_totals": usage_total or None,
             "originator": session["raw_metadata"].get("originator"),
