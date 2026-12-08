@@ -258,16 +258,32 @@ def _checkpoints(store, thread_id: str) -> List[Dict[str, Any]]:
             "SELECT * FROM checkpoints WHERE thread_id=?"
             " ORDER BY created_at, id", (thread_id,)):
         cid = r["id"]
+        counts = None
+        try:
+            if "state_json" in r.keys():
+                st = json.loads(r["state_json"] or "{}") or {}
+                counts = (len(st.get("decisions") or []),
+                          len(st.get("todo") or []),
+                          len(st.get("blockers") or []))
+        except (ValueError, TypeError):
+            counts = None
+        summary = "checkpoint: %s%s" % (
+            r["phase"] or "?", " — %s" % r["goal"] if r["goal"] else "")
+        if counts is not None:
+            summary += " — %d decisions, %d TODO, %d blocker%s" % (
+                counts[0], counts[1], counts[2], "" if counts[2] == 1 else "s")
+        metadata = {"checkpoint_id": cid, "phase": r["phase"],
+                    "goal": r["goal"],
+                    "milestones": _json_list(r["milestones_json"]),
+                    "next_actions": _json_list(r["next_actions"])}
+        if counts is not None:
+            metadata["counts"] = {"decisions": counts[0], "todo": counts[1],
+                                  "blockers": counts[2]}
         out.append(_ev(
             CHECKPOINT_CREATED, r["created_at"],
             eid="chk:%s" % cid, thread_id=thread_id,
             source=SOURCE_CHECKPOINTS, order=cid,
-            summary="checkpoint: %s%s" % (r["phase"] or "?",
-                                          " — %s" % r["goal"] if r["goal"] else ""),
-            metadata={"checkpoint_id": cid, "phase": r["phase"],
-                      "goal": r["goal"],
-                      "milestones": _json_list(r["milestones_json"]),
-                      "next_actions": _json_list(r["next_actions"])}))
+            summary=summary, metadata=metadata))
 
         for i, b in enumerate(_json_list(r["blockers_json"])):
             if not b:

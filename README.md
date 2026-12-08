@@ -446,10 +446,17 @@ indexed text (milliseconds when they hit; a full scan of 469k events costs
 voyager thread list|show|create|attach        # the basics
 voyager thread activity <thread> [--json]     # who contributed what
 voyager thread summarize <thread> [--json]    # one brief across every agent
+voyager thread checkpoint <thread> [--decision D] [--constraint C] [--todo T]
+voyager thread status <thread> [--json]       # current structured state
 voyager thread checkpoint <create|list|show|update|export|restore>
 voyager thread close|reopen|archive <thread>  # explicit lifecycle
 voyager thread stale [--days N] [--json]      # active but idle
 ```
+
+Save and inspect the current task state before handing work to another agent.
+A checkpoint is explicit, immutable WorkThread state; the next bundle starts
+from it instead of making the next agent re-read the whole history. This is a
+`main`-branch capability, not part of the published v1.6.4 install.
 
 A brief is a derivation over the canonical WorkThread -- deterministic, offline,
 and independent of any model: the authoritative fields come from the thread

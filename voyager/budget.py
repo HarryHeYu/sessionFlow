@@ -102,7 +102,9 @@ def resolve_auto_budget(target: Optional[str]) -> int:
 # This list is a *keep* order.  It does not decide the order sections are
 # printed in; that stays whatever the compiler wrote.
 SECTION_PRIORITY = [
+    # R26: goal stays the single highest band; explicit current state is next.
     "## Goal",
+    "## Current Task State",
     "## User goal / instructions",
     # --- backed by evidence ------------------------------------------------
     "## Current repository state (live snapshot)",
