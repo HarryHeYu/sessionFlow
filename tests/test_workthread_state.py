@@ -182,17 +182,23 @@ def test_t6_bundle_starts_with_current_task_state(tmp_path, capsys):
 def test_t7_compact_budget_keeps_explicit_constraint(tmp_path, capsys):
     db = tmp_path / "index.db"
     tid = _make_thread(db, tmp_path)
-    main(["--db", str(db), "thread", "checkpoint", tid,
-          "--constraint", "DO NOT DROP THIS CONSTRAINT", "--json"])
+    explicit = []
+    for i in range(40):
+        explicit.extend(["--decision", "decision-{0:02d} ".format(i) + "x" * 80])
+    explicit.extend(["--constraint", "DO NOT DROP THIS CONSTRAINT"])
+    rc = main(["--db", str(db), "thread", "checkpoint", tid] + explicit
+              + ["--json"])
     capsys.readouterr()
+    assert rc == 0
     from voyager.budget import apply_budget, parse_budget
     from voyager.continuity import build_continuation_bundle
     store = Store(db)
     bundle = build_continuation_bundle(store, [], thread=tid)
     store.close()
-    # Force real compact-budget pressure. A tiny bundle keeps every section
-    # even when the checkpoint band has been deprioritized, which would make
-    # this regression blind to M3.
+    # Force real compact-budget pressure, and place the constraint after the
+    # decisions inside the checkpoint section. A tiny bundle or a constraint
+    # near the section heading would keep it even when the whole checkpoint
+    # band has been deprioritized, making this regression blind to M3.
     padding = "\n## Goal-ranked evidence\n\n" + "\n".join(
         "padding " + ("x" * 200) for _ in range(120)) + "\n"
     packed, info = apply_budget(bundle + padding, parse_budget("compact"))
