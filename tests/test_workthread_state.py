@@ -108,6 +108,8 @@ def test_t2_multiple_checkpoints_are_append_only_and_latest_wins(tmp_path, capsy
     rows = checkpoint_list(store, thread_id=tid, limit=10)
     store.close()
     ids = [cid for cid, _ in rows]
+    assert first != second, "an append-only checkpoint must get a new id"
+    assert len(ids) == 2, "both checkpoint rows must survive"
     assert first in ids and second in ids
     assert ids[0] == second
 
@@ -188,9 +190,14 @@ def test_t7_compact_budget_keeps_explicit_constraint(tmp_path, capsys):
     store = Store(db)
     bundle = build_continuation_bundle(store, [], thread=tid)
     store.close()
-    packed, info = apply_budget(bundle, parse_budget("compact"))
+    # Force real compact-budget pressure. A tiny bundle keeps every section
+    # even when the checkpoint band has been deprioritized, which would make
+    # this regression blind to M3.
+    padding = "\n## Goal-ranked evidence\n\n" + "\n".join(
+        "padding " + ("x" * 200) for _ in range(120)) + "\n"
+    packed, info = apply_budget(bundle + padding, parse_budget("compact"))
     assert "DO NOT DROP THIS CONSTRAINT" in packed
-    assert info["dropped"] is not None
+    assert info["dropped"] or info["trimmed"]
 
 
 # --- T8–T10: migration / closed thread / invalid prefix ---------------------

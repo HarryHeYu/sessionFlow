@@ -103,7 +103,11 @@ MUTATIONS: List[Dict[str, object]] = [
         "description": "additive migration mutates existing thread data",
         "replacements": [
             ("voyager/checkpoint.py",
+             '    Called only from write paths: a read must never run persistent DDL (#42).\n'
+             '    """\n'
              '    add_checkpoint_schema(store.con)\n',
+             '    Called only from write paths: a read must never run persistent DDL (#42).\n'
+             '    """\n'
              '    store.con.execute("UPDATE threads SET goal=\'MUTATED\'")\n'
              '    add_checkpoint_schema(store.con)\n', 1),
         ],
