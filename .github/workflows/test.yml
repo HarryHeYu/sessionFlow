@@ -140,6 +140,55 @@ jobs:
           fi
           exit $rc
 
+  r26-acceptance:
+    # R26 needs an explicit gate: a full-suite pass alone does not prove that
+    # checkpoint state, append-only semantics, compact-budget retention and the
+    # additive migration are all covered on the same commit.
+    name: R26 targeted + mutation on py3.12 linux
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: pip
+
+      - name: Install (all extras + test deps)
+        run: |
+          python -m pip install --upgrade pip
+          python -m pip install -e ".[all,dev]"
+
+      - name: R26 targeted tests
+        shell: bash
+        run: |
+          python -m pytest \
+            tests/test_workthread_state.py \
+            tests/test_threads.py \
+            tests/test_continuity.py \
+            tests/test_budget.py \
+            tests/test_timeline.py \
+            tests/test_api.py \
+            tests/test_doctor.py \
+            tests/test_store.py \
+            -q --tb=short -rf
+          echo "R26 targeted: PASS"
+
+      - name: R26 docs consistency
+        shell: bash
+        run: |
+          python scripts/check_consistency.py
+          python -m pytest \
+            tests/test_workthread_state.py::test_r26_docs_and_budget_contract_are_consistent \
+            -q --tb=short
+          echo "R26 docs consistency: PASS"
+
+      - name: R26 mutation gate M1-M6
+        run: python scripts/check_r26_mutations.py
+
   macos-smoke:
     # A platform-independent wheel is not proof of macOS execution. This job
     # verifies package install, CLI smoke and demo isolation on macOS without

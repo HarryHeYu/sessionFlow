@@ -22,6 +22,8 @@ as a small Python API. This page documents both.
 | `voyager verify [provider] [--all] [-v] [--json] [--matrix]` | read-only verification status: declared vs observed vs effective (O5, D18) |
 | `voyager thread list\|show\|create\|attach\|close\|unlock` | manage WorkThreads (unlock releases a lease) |
 | `voyager thread timeline <id> [--json] [--limit N] [--kind …] [--provider P] [--live-only\|--retained-only]` | lifecycle/milestone timeline (O3, D16) |
+| `voyager thread checkpoint <thread> [--decision D] [--constraint C] [--todo T] [--blocker B] [--note N] [--json]` | write an immutable structured current-state checkpoint |
+| `voyager thread status <thread> [--json]` | read the latest checkpoint plus lightweight runtime state |
 | `voyager brief [--hours N] [--repo] [--limit N]` | recent-activity digest |
 | `voyager files <id>` / `voyager diff <id>` | file history (Claude version chain) |
 | `voyager watch [--interval S]` | keep the index in sync automatically |
@@ -52,6 +54,13 @@ store.close()
 ```
 
 `Store` is a context manager: `with Store() as store: ...`.
+
+### Thread state (`voyager.checkpoint_state`, `voyager.api`)
+
+`thread_status(db, thread_id)` is an additive read projection: latest
+checkpoint state, its watermark and current runtime facts. It never scans
+providers or takes a lease. The stdio bridge exposes it as `thread_status`;
+Bridge schema remains `1`.
 
 ### Writing (used by adapters / tools)
 

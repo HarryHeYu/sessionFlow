@@ -1877,7 +1877,7 @@ def cmd_thread(args) -> int:
     # create an empty index.db in a fresh home). Only the mutating subcommands
     # open the read-write constructor.
     read_only = action in ("list", "show", "activity", "summarize", "timeline",
-                           "stale")
+                           "stale", "status")
     store = open_read(args.db) if read_only else Store(args.db)
     if action == "list":
         status = getattr(args, "status", "active")
@@ -1949,6 +1949,32 @@ def cmd_thread(args) -> int:
                              default=str))
             return 0
         print(render(brief))
+        return 0
+    if action == "status":
+        from . import checkpoint_state as cs
+        t = store.thread_get(args.thread)
+        if not t:
+            if getattr(args, "json", False):
+                _emit_json_error("THREAD_NOT_FOUND",
+                                 "thread not found: " + args.thread)
+            else:
+                print("thread not found: " + args.thread, file=sys.stderr)
+            return 1
+        tid = t["id"]
+        cid, state, meta = cs.latest_checkpoint_state(store, tid)
+        runtime = cs.derive_runtime_state(store, tid)
+        if getattr(args, "json", False):
+            print(json.dumps({
+                "thread": {"id": tid, "title": t["title"], "goal": t["goal"],
+                           "status": t["status"]},
+                "checkpoint": None if cid is None else {
+                    "id": cid, "created_at": meta.get("created_at"),
+                    "through": meta.get("through")},
+                "state": state,
+                "runtime": runtime,
+            }, indent=2, ensure_ascii=False, default=str))
+            return 0
+        print(cs.render_status(dict(t), state, meta, runtime))
         return 0
     if action == "show":
         t = store.thread_get(args.thread)
@@ -2121,6 +2147,7 @@ def cmd_checkpoint(args) -> int:
         checkpoint_get, checkpoint_update, checkpoint_export, checkpoint_import,
         get_latest_checkpoint, checkpoint_summary,
     )
+    from . import checkpoint_state as cs
 
     action = args.checkpoint_cmd
     # Read paths honour the same guarantee as every other read (issue #42,
@@ -2137,10 +2164,16 @@ def cmd_checkpoint(args) -> int:
     else:
         init_checkpoint_schema(store)
 
-    # Auto-detect thread from cwd if not specified
-    thread_id = None
-    if hasattr(args, 'thread') and args.thread:
-        thread_id = args.thread
+    # Explicit positional/flag thread first, then cwd auto-detection.
+    thread_id = (getattr(args, "thread", None)
+                 or getattr(args, "thread_flag", None))
+    if thread_id is not None and store.thread_get(thread_id) is None:
+        if getattr(args, "json", False):
+            _emit_json_error("THREAD_NOT_FOUND",
+                             "thread not found: " + thread_id)
+        else:
+            print("thread not found: " + thread_id, file=sys.stderr)
+        return 1
 
     # If no thread specified, try to detect from current continuity state
     if not thread_id:
@@ -2153,15 +2186,54 @@ def cmd_checkpoint(args) -> int:
 
     if action == "create":
         if not thread_id:
-            print("error: need WORKING DIRECTORY or --thread flag", file=sys.stderr)
+            if getattr(args, "json", False):
+                _emit_json_error("THREAD_NOT_FOUND",
+                                 "need WORKING DIRECTORY or --thread flag")
+            else:
+                print("error: need WORKING DIRECTORY or --thread flag",
+                      file=sys.stderr)
             return 1
+        try:
+            state = cs.build_current_state(
+                store, thread_id,
+                goal=getattr(args, "goal", None),
+                decisions=getattr(args, "decision", None) or (),
+                constraints=getattr(args, "constraint", None) or (),
+                todo=getattr(args, "todo", None) or (),
+                blockers=getattr(args, "blocker", None) or (),
+                notes=getattr(args, "note", None) or (),
+            )
+        except cs.StateTooLargeError as e:
+            if getattr(args, "json", False):
+                _emit_json_error("STATE_TOO_LARGE", str(e))
+            else:
+                print("error: " + str(e), file=sys.stderr)
+            return 1
+        except ValueError as e:
+            code = ("THREAD_NOT_FOUND" if str(e).startswith("thread_not_found")
+                    else "INVALID_CHECKPOINT_STATE")
+            if getattr(args, "json", False):
+                _emit_json_error(code, str(e))
+            else:
+                print("error: " + str(e), file=sys.stderr)
+            return 1
+        tid = store.thread_get(thread_id)["id"]
         cid = checkpoint_create(
             store,
-            thread_id=thread_id,
-            goal=args.goal,
+            thread_id=tid,
+            goal=state.get("goal") or "",
             phase=getattr(args, "phase", "analysis"),
+            state=state,
+            through_ts=state.get("through_ts"),
         )
-        print("checkpoint created:", cid)
+        if getattr(args, "json", False):
+            print(json.dumps({
+                "ok": True, "checkpoint_id": cid, "thread_id": tid,
+                "created_at": state.get("through_ts"),
+                "through": state.get("through_ts"), "state": state,
+            }, indent=2, ensure_ascii=False, default=str))
+        else:
+            print("checkpoint created:", cid)
         return 0
 
     if action == "list":
@@ -2253,12 +2325,39 @@ def cmd_checkpoint(args) -> int:
 
 # ---------------------------------------------------------------------------
 
+_CHECKPOINT_SUBCOMMANDS = {
+    "create", "list", "show", "update", "export", "restore",
+}
+
+
+def _normalise_thread_checkpoint_argv(argv):
+    """Rewrite ``thread checkpoint <thread>`` to the legacy create grammar.
+
+    The existing checkpoint parser keeps its required subcommand so all six
+    documented forms stay unambiguous. This narrow rewrite only fires when the
+    token after ``checkpoint`` is neither an option nor a known subcommand.
+    """
+    if argv is None:
+        argv = sys.argv[1:]
+    args = list(argv)
+    for i, token in enumerate(args[:-2]):
+        if token != "thread" or args[i + 1] != "checkpoint":
+            continue
+        candidate = args[i + 2]
+        if candidate.startswith("-") or candidate in _CHECKPOINT_SUBCOMMANDS:
+            return args
+        return (args[:i + 2] + ["create", "--thread", candidate]
+                + args[i + 3:])
+    return args
+
+
 def main(argv=None) -> int:
     # Every subcommand inherits this.  On Windows the default stdout encoding
     # is the ANSI code page, while the DSH bridge and the VS Code client decode
     # as UTF-8 -- without this, every non-ASCII title arrives as U+FFFD and the
     # user blames the index.  Single entry point, no environment variable.
     force_utf8_stdio()
+    argv = _normalise_thread_checkpoint_argv(argv)
     p = argparse.ArgumentParser(
         prog="voyager",
         description="Unified local session manager for AI coding agents",
@@ -2494,6 +2593,11 @@ def main(argv=None) -> int:
     tsp.add_argument("--json", action="store_true",
                      help="the stable contract the UIs consume")
     tsp.set_defaults(func=cmd_thread)
+    tsp = tsub.add_parser("status", parents=[common],
+                          help="show the current structured state of one WorkThread")
+    tsp.add_argument("thread")
+    tsp.add_argument("--json", action="store_true")
+    tsp.set_defaults(func=cmd_thread)
     tsp = tsub.add_parser("show", parents=[common], help="show one thread and its members")
     tsp.add_argument("thread")
     tsp.set_defaults(func=cmd_thread)
@@ -2516,12 +2620,20 @@ def main(argv=None) -> int:
 
     tsp = tcsub.add_parser("create", parents=[common],
                            help="create a new checkpoint for this WorkThread")
-    tsp.add_argument("--goal", required=True, help="primary objective")
+    tsp.add_argument("thread", nargs="?", help="thread ID (default: auto-detect)")
+    tsp.add_argument("--thread", dest="thread_flag",
+                     help="thread ID (alternative to the positional form)")
+    tsp.add_argument("--goal", help="primary objective for this checkpoint only")
     tsp.add_argument("--phase", choices=["analysis", "design", "implementation",
                                         "testing", "review", "complete"],
                      default="analysis", help="development phase")
     tsp.add_argument("--from-session", dest="from_session",
                      help="copy milestones/blockers from this session ID prefix")
+    for flag in ("decision", "constraint", "todo", "blocker", "note"):
+        tsp.add_argument("--" + flag, action="append", default=None,
+                         help="repeatable explicit {0} state".format(flag))
+    tsp.add_argument("--json", action="store_true",
+                     help="emit the normalized checkpoint response")
     tsp.set_defaults(func=cmd_checkpoint)
 
     tsp = tcsub.add_parser("list", parents=[common],

@@ -111,6 +111,11 @@ class Checkpoint:
     created_at: float = field(default_factory=time.time)
     updated_at: float = field(default_factory=time.time)
 
+    # R26 structured current state.  Old rows keep NULL and are rendered by
+    # the legacy projection in checkpoint_state.py.
+    state_json: Optional[str] = None
+    through_ts: Optional[float] = None
+
     def to_dict(self) -> Dict[str, Any]:
         """Convert to dict for serialization."""
         return {
@@ -128,6 +133,8 @@ class Checkpoint:
             "next_actions": self.next_actions,
             "created_at": self.created_at,
             "updated_at": self.updated_at,
+            "state_json": self.state_json,
+            "through_ts": self.through_ts,
         }
 
     @classmethod
@@ -148,6 +155,8 @@ class Checkpoint:
             next_actions=data.get("next_actions", []),
             created_at=data.get("created_at", time.time()),
             updated_at=data.get("updated_at", time.time()),
+            state_json=data.get("state_json"),
+            through_ts=data.get("through_ts"),
         )
 
 
@@ -170,6 +179,8 @@ CREATE TABLE IF NOT EXISTS checkpoints (
     next_actions    TEXT,                   -- JSON array of action strings
     created_at      REAL NOT NULL,
     updated_at      REAL NOT NULL,
+    state_json      TEXT,
+    through_ts      REAL,
     FOREIGN KEY(thread_id) REFERENCES threads(id)
 );
 
@@ -200,6 +211,9 @@ def checkpoint_create(
     tests: Optional[List[str]] = None,
     branches: Optional[List[str]] = None,
     head_commit: Optional[str] = None,
+    *,
+    state: Optional[Dict[str, Any]] = None,
+    through_ts: Optional[float] = None,
 ) -> str:
     """Create a new checkpoint for a WorkThread.
 
@@ -229,6 +243,9 @@ def checkpoint_create(
         tests_passed=list(tests or []),
         created_at=now,
         updated_at=now,
+        state_json=json.dumps(state, ensure_ascii=False, separators=(",", ":"))
+        if state is not None else None,
+        through_ts=through_ts,
     )
 
     conn = store.con
@@ -237,8 +254,9 @@ def checkpoint_create(
         INSERT INTO checkpoints (id, thread_id, goal, phase, milestones_json,
                                  next_actions, blockers_json, decisions_json,
                                  changed_files, commands_json, tests_json,
-                                 branches_json, head_commit, created_at, updated_at)
-        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                                 branches_json, head_commit, created_at, updated_at,
+                                 state_json, through_ts)
+        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
     """, (
         checkpoint_id,
         thread_id,
@@ -255,6 +273,8 @@ def checkpoint_create(
         head_commit,
         now,
         now,
+        check.state_json,
+        check.through_ts,
     ))
     conn.commit()
 
@@ -325,7 +345,9 @@ def checkpoint_list(
         query += " AND phase = ?"
         params.append(phase)
 
-    query += " ORDER BY updated_at DESC LIMIT ?"
+    # An immutable checkpoint is ordered by creation, not by mutable update
+    # time (old rows may still carry a changed updated_at).
+    query += " ORDER BY created_at DESC, id DESC LIMIT ?"
     params.append(limit)
 
     rows = conn.execute(query, params).fetchall()
@@ -370,6 +392,17 @@ def checkpoint_update(
         ))
     if add_next_action:
         existing.next_actions.append(add_next_action)
+        if existing.state_json:
+            try:
+                st = json.loads(existing.state_json)
+                st.setdefault("todo", []).append({
+                    "text": add_next_action, "source": "explicit",
+                    "source_session_id": None, "source_event_id": None,
+                    "source_event_seq": None, "source_digest": None})
+                existing.state_json = json.dumps(st, ensure_ascii=False,
+                                                 separators=(",", ":"))
+            except (TypeError, ValueError):
+                pass
 
     # Optionally record git state
     if record_git_state:
@@ -394,7 +427,13 @@ def checkpoint_update(
 def checkpoint_store(store: Store, checkpoint: Checkpoint) -> str:
     """Store checkpoint (used internally after updates)."""
     now = time.time()
-    checkpoint_id = f"chk_{checkpoint.thread_id}:{now}"
+    # Keep the readable prefix and make concurrent/append-only inserts unique.
+    checkpoint_id = (f"chk_{checkpoint.thread_id}:{now}:"
+                     f"{uuid.uuid4().hex[:8]}")
+    # A stored checkpoint is a new immutable row. Its inherited created_at may
+    # belong to the checkpoint it was derived from, which would make the latest
+    # selector depend on a random id suffix instead of creation order.
+    checkpoint.created_at = now
 
     conn = store.con
     cursor = conn.cursor()
@@ -402,8 +441,9 @@ def checkpoint_store(store: Store, checkpoint: Checkpoint) -> str:
         INSERT INTO checkpoints (id, thread_id, goal, phase, milestones_json,
                                  blockers_json, decisions_json, changed_files,
                                  commands_json, tests_json, branches_json,
-                                 head_commit, next_actions, created_at, updated_at)
-        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                                 head_commit, next_actions, created_at, updated_at,
+                                 state_json, through_ts)
+        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
     """, (
         checkpoint_id,
         checkpoint.thread_id,
@@ -420,6 +460,8 @@ def checkpoint_store(store: Store, checkpoint: Checkpoint) -> str:
         json.dumps(checkpoint.next_actions),
         checkpoint.created_at,
         now,
+        checkpoint.state_json,
+        checkpoint.through_ts,
     ))
     conn.commit()
 
@@ -459,30 +501,44 @@ def checkpoint_import(store: Store, input_path: Path, target_thread_id: Optional
 
 
 def _row_to_checkpoint(row) -> Checkpoint:
-    """Convert DB row to Checkpoint object."""
+    """Convert DB row to Checkpoint object, tolerating pre-R26 columns."""
+    keys = set(row.keys())
+    def value(name, default=None):
+        return row[name] if name in keys else default
     return Checkpoint(
-        thread_id=row[1],
-        goal=row[2],
-        phase=row[3],
-        milestones=[CheckpointMilestone(**m) for m in json.loads(row[4])] if row[4] else [],
-        blockers=[CheckpointBlocker(**b) for b in json.loads(row[5])] if row[5] else [],
-        decisions=[CheckpointDecision(**d) for d in json.loads(row[6])] if row[6] else [],
-        changed_files=json.loads(row[7]) if row[7] else [],
-        commands_executed=json.loads(row[8]) if row[8] else [],
-        tests_passed=json.loads(row[9]) if row[9] else [],
-        branches_active=json.loads(row[10]) if row[10] else [],
-        head_commit=row[11],
-        next_actions=json.loads(row[12]) if row[12] else [],
-        created_at=row[13],
-        updated_at=row[14],
+        thread_id=value("thread_id"),
+        goal=value("goal"),
+        phase=value("phase", "analysis"),
+        milestones=[CheckpointMilestone(**m) for m in json.loads(value("milestones_json") or "[]")],
+        blockers=[CheckpointBlocker(**b) for b in json.loads(value("blockers_json") or "[]")],
+        decisions=[CheckpointDecision(**d) for d in json.loads(value("decisions_json") or "[]")],
+        changed_files=json.loads(value("changed_files") or "[]"),
+        commands_executed=json.loads(value("commands_json") or "[]"),
+        tests_passed=json.loads(value("tests_json") or "[]"),
+        branches_active=json.loads(value("branches_json") or "[]"),
+        head_commit=value("head_commit"),
+        next_actions=json.loads(value("next_actions") or "[]"),
+        created_at=value("created_at", time.time()),
+        updated_at=value("updated_at", time.time()),
+        state_json=value("state_json"),
+        through_ts=value("through_ts"),
     )
 
 
 # --- Integration with Store -----------------------------------------------
 
 def init_checkpoint_schema(store: Store):
-    """Initialize checkpoint schema if not present."""
+    """Initialize checkpoint schema and additively migrate old tables.
+
+    Called only from write paths: a read must never run persistent DDL (#42).
+    """
     add_checkpoint_schema(store.con)
+    cols = {r[1] for r in store.con.execute("PRAGMA table_info(checkpoints)")}
+    for col, decl in (("state_json", "TEXT"), ("through_ts", "REAL")):
+        if col not in cols:
+            store.con.execute(
+                "ALTER TABLE checkpoints ADD COLUMN {0} {1}".format(col, decl))
+    store.con.commit()
 
 
 # --- Utility Functions ---------------------------------------------------

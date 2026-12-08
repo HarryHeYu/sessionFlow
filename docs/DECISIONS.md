@@ -589,6 +589,45 @@ flat/tiered 一致、标题是交接末端而非最新文件、bundle 说明选�
 把 flat 的排序改回时钟、或让 `_l0_latest_member` 忽略 `order`，
 对应测试立即失败（见 P8 报告）。
 
+## D21 — WorkThread checkpoint is explicit current state, not inferred history
+
+**Decision**: A WorkThread checkpoint is an immutable, WorkThread-scoped
+snapshot of the current task state. The canonical state body has eight
+dimensions: goal, decisions, constraints, todo, blockers, last verification,
+files and notes. R26 reuses the existing append-only `checkpoints` table and
+extends it additively with `state_json` and `through_ts`; it does not create a
+second store or hide state in `raw_metadata`.
+
+**Source rule**: derived state comes from indexed events, git and tool results;
+explicit state comes from user flags. Every item records `source =
+derived | explicit`. Derived items may cite session/event provenance; explicit
+items leave those fields null. Core never asks an LLM to decide what is a
+decision, blocker or completed TODO (D10).
+
+**Watermark**: `through_ts` is the newest timestamp covered by the checkpoint.
+It is the boundary for a future delta continuation; R26 records it but does not
+implement delta compilation.
+
+**Retention**: `status` is a lightweight read with no provider scan. Explicit
+constraints, blockers and goal are top-priority bundle bands and survive
+compact budgets.
+
+**Reason**: history tells us what happened; a checkpoint tells the next agent
+what remains true now. Flattening old and new claims into the same bundle
+reopens settled decisions. Keyword-based TODO completion and LLM inference both
+turn guesses into apparent facts, violating D10 and I3.
+
+**Alternatives**: mutable JSON on the thread row (loses history); a new table
+with no reuse of the existing checkpoint abstraction (two stores); raw_metadata
+or session-title encoding (no Store identity); LLM summarization (non-deterministic
+and network-dependent).
+
+**Consequences**: old indexes migrate additively; old checkpoint rows remain
+readable; checkpoint creation appends a compact `CHECKPOINT_CREATED` timeline
+event; Bridge schema remains `1` and Plugin stays at seven tools. The full
+contract is in [WORKTHREAD_STATE.md](WORKTHREAD_STATE.md).
+
+
 
 **Addendum (2026-11-15) — 标题必须说出选择规则**：本决定第 2 条把标题描述为
 "Where work stopped"，但实际输出的二级标题是 `## Latest assistant conclusion`。

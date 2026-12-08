@@ -6,9 +6,9 @@
 > is kept as-is. The live plan is driven by the published baseline and by
 > GitHub issues, not by the old phase list.
 >
-> - **Current released baseline:** Core `v1.6.3` / Plugin `v1.4.1`.
-> - **Recent hardening:** R20–R21 reliability fixes are released; no Store or
->   Bridge schema change and no tool-surface change.
+> - **Current released baseline:** Core `v1.6.4` / Plugin `v1.4.1`.
+> - **Recent hardening:** R20–R25 reliability and Codex surface fixes are
+>   released. R26 adds an additive checkpoint-state migration; Bridge stays 1.
 > - **Current verification debt:**
 >   - real DSH provenance store-level acceptance (classifier implemented;
 >     real-index acceptance NOT VERIFIED);
@@ -17,6 +17,14 @@
 >   - current seven-tool model-driven DSH selection.
 >
 > - **Codex surface metadata (2026-12-05):** emitted Codex sessions carry additive `raw_metadata.surface` / `surface_evidence`; provider, session IDs and Store/Bridge schema remain unchanged. See [audits/2026-12-codex-surface-metadata.md](audits/2026-12-codex-surface-metadata.md).
+>
+> - **R26 — WorkThread Checkpoint / Structured Current State (2026-12-07):** a
+>   WorkThread now carries an explicit, immutable checkpoint with goal,
+>   decisions, constraints, TODO, blockers, last verification, files and notes.
+>   Continuation Bundles consume the latest checkpoint first. Additive Store
+>   migration; Bridge schema stays `1`; Plugin tools stay at seven. Next product
+>   task: **Delta Continuation / Incremental Handoff** consuming the checkpoint
+>   watermark (R27; not implemented here).
 >
 > Order: keep the released baseline installable and consistent. Land any future
 > cross-repo protocol change only after its Core side is installable and its

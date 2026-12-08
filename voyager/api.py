@@ -130,6 +130,32 @@ def thread_detail(db: Optional[Path] = None, thread_id: str = "") -> Dict[str, A
             "pending": pending}
 
 
+def thread_status(db: Optional[Path] = None,
+                  thread_id: str = "") -> Dict[str, Any]:
+    """Additive read projection: latest checkpoint + lightweight runtime."""
+    from .checkpoint_state import (
+        derive_runtime_state, latest_checkpoint_state,
+    )
+    store = open_read(db)
+    t = store.thread_get(thread_id)
+    if not t:
+        store.close()
+        return {"error": "thread not found: {0}".format(thread_id),
+                "error_code": "THREAD_NOT_FOUND"}
+    tid = t["id"]
+    cp_id, state, meta = latest_checkpoint_state(store, tid)
+    runtime = derive_runtime_state(store, tid)
+    store.close()
+    return {
+        "thread": {k: t[k] for k in ("id", "title", "goal", "status")},
+        "checkpoint": None if cp_id is None else {
+            "id": cp_id, "created_at": meta.get("created_at"),
+            "through": meta.get("through")},
+        "state": state,
+        "runtime": runtime,
+    }
+
+
 def sessions(db: Optional[Path] = None, repo: Optional[str] = None,
              platform: Optional[str] = None, limit: int = 50) -> List[Dict[str, Any]]:
     store = open_read(db)
@@ -562,6 +588,7 @@ def integration_info() -> Dict[str, Any]:
 _OPS = {
     "overview": overview,
     "thread_detail": thread_detail,
+    "thread_status": thread_status,
     "sessions": sessions,
     "bundle_preview": bundle_preview,
     "thread_timeline": thread_timeline,

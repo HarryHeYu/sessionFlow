@@ -163,6 +163,7 @@ Native Resume ──uses──▶ Provider capability + an intact Source   (not 
 | Session contains Event | `events`, `event_fts` | `tests/test_store.py`, `tests/test_search.py` |
 | WorkThread groups Sessions | `threads`, `thread_sessions` | `tests/test_threads.py` |
 | WorkThread is resolved, never guessed | `auto.resolve_work_thread` | `tests/test_auto.py` |
+| WorkThread carries explicit current state | `checkpoints.state_json`, `voyager/checkpoint_state.py` | `tests/test_workthread_state.py` |
 | Bundle synthesises session evidence | `continuity.handoff_thread` | `tests/test_continuity.py` |
 | Handoff transfers context | `continuity.handoff_thread` (one engine) | `tests/test_continuity.py` |
 | Native resume needs capability **and** source | `adapters/base.py`, `capability_matrix` | `tests/test_capability_truth.py` |
@@ -218,6 +219,14 @@ Every entry point — scan, continue, status, the MCP tools, the DSH bridge — 
 be able to open the database while another process is writing. `Store.__init__`
 performs no unconditional writes.
 Code: `store.py::__init__` · Test: `tests/test_concurrent_open.py`
+
+**I9 — Current state is explicit, not inferred from chat.**
+A checkpoint is an immutable current-state snapshot. Derived items carry event
+provenance; explicit items are marked explicit. Core never asks a model to
+decide what is a decision, blocker or completed TODO. Continuation Bundles
+consume the latest checkpoint first, and explicit constraints outrank older
+evidence under tight budgets.
+Code: `checkpoint_state.py`, `continuity.py`, `budget.py` · Test: `tests/test_workthread_state.py`
 
 **I8 — The lease is not a scan lock.**
 A lease is scoped to one WorkThread and its holder's lifetime. The scanner takes

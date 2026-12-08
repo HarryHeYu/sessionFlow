@@ -9,6 +9,17 @@
 > against this and here is the evidence" is worth more than a blank line.
 > Anything still live below is genuinely **not started**.
 
+## 0. Structured WorkThread State (R26) — **IMPLEMENTED**
+
+A WorkThread now has an explicit, immutable checkpoint with goal, decisions,
+constraints, TODO, blockers, last verification, files and notes. `voyager
+thread checkpoint <thread>` writes it; `voyager thread status <thread>` reads
+it; Continuation Bundles consume the latest checkpoint before older evidence.
+The Store migration is additive, Bridge schema stays `1` and Plugin keeps seven
+tools. Contract: [WORKTHREAD_STATE.md](WORKTHREAD_STATE.md). This is a `main`
+capability, not part of the v1.6.4 release. Next product task: Delta
+Continuation / Incremental Handoff consuming the checkpoint watermark.
+
 ## 1. VS Code Context Composer (issue #8, remainder)
 
 **Shipped 2026-10-02**: the Context Composer webview — checkbox session

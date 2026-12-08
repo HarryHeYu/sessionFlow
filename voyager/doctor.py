@@ -257,6 +257,9 @@ def check_schema_integrity(db_path: Optional[Path] = None) -> Dict[str, Any]:
     """Inspect schema shape with a read-only connection; never writes."""
     out: Dict[str, Any] = {"ok": True, "path": None, "missing_tables": [],
                            "missing_columns": [], "orphan_events": 0,
+                           "checkpoint_columns": {"ok": True, "missing": [],
+                                                  "table": False},
+                           "checkpoint_orphans": 0,
                            "error": None, "db_missing": False}
     path = _store_path(db_path)
     out["path"] = str(path) if path else None
@@ -287,12 +290,25 @@ def check_schema_integrity(db_path: Optional[Path] = None) -> Dict[str, Any]:
             out["orphan_events"] = con.execute(
                 "SELECT COUNT(*) FROM events e LEFT JOIN sessions s "
                 "ON s.id=e.sid WHERE s.id IS NULL").fetchone()[0]
+        if "checkpoints" in tables:
+            present = {r[1] for r in con.execute(
+                "PRAGMA table_info(checkpoints)")}
+            missing = [c for c in ("state_json", "through_ts")
+                       if c not in present]
+            out["checkpoint_columns"] = {"ok": not missing,
+                                         "missing": missing, "table": True}
+            if "threads" in tables and not missing:
+                out["checkpoint_orphans"] = con.execute(
+                    "SELECT COUNT(*) FROM checkpoints c LEFT JOIN threads t "
+                    "ON t.id=c.thread_id WHERE t.id IS NULL").fetchone()[0]
     except sqlite3.Error as e:
         out["ok"] = False
         out["error"] = str(e)
     finally:
         con.close()
     out["ok"] = not (out["missing_tables"] or out["missing_columns"]
+                     or out["checkpoint_columns"].get("missing")
+                     or out["checkpoint_orphans"]
                      or out["error"])
     return out
 
@@ -313,6 +329,26 @@ def _schema_issues(schema: Dict[str, Any]) -> List[Issue]:
             evidence=str(schema.get("path") or "(no path)"),
             suggested_action="do not let a normal command migrate this index "
                              "silently; restore or rebuild deliberately",
+            repair_kind=USER_DECISION_REQUIRED))
+    checkpoint_missing = (schema.get("checkpoint_columns") or {}).get("missing")
+    if checkpoint_missing:
+        issues.append(Issue(
+            code="CHECKPOINT_SCHEMA_INCOMPLETE", severity=CRITICAL,
+            category="store",
+            message="checkpoint columns are missing: {0}".format(
+                ", ".join(checkpoint_missing)),
+            evidence="checkpoints table exists but was not migrated",
+            suggested_action="run a checkpoint write to apply the additive "
+                             "migration, or restore the index deliberately",
+            repair_kind=USER_DECISION_REQUIRED))
+    if schema.get("checkpoint_orphans"):
+        issues.append(Issue(
+            code="ORPHAN_CHECKPOINTS", severity=WARNING, category="store",
+            message="{0} checkpoint(s) reference a thread that is not indexed"
+                    .format(schema["checkpoint_orphans"]),
+            evidence="left join checkpoints.thread_id -> threads.id",
+            suggested_action="do not delete history automatically; inspect "
+                             "the affected thread rows",
             repair_kind=USER_DECISION_REQUIRED))
     if schema.get("orphan_events"):
         issues.append(Issue(

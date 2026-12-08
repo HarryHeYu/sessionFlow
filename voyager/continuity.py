@@ -803,6 +803,7 @@ def build_continuation_bundle(
     goal: Optional[str] = None,
     live_git: bool = True,
     thread: Any = None,
+    checkpoint_state: Optional[Dict[str, Any]] = None,
 ) -> str:
     """Synthesize N session rows into a structured Continuation Bundle (Markdown).
 
@@ -812,8 +813,42 @@ def build_continuation_bundle(
     Either way the order is stated in the output, so the two renderers cannot
     quietly tell a different story about the same thread.
     """
+    from .checkpoint_state import (
+        latest_checkpoint_state, render_bundle_section,
+    )
+
+    tid = None
+    if thread is not None:
+        tid = thread["id"] if hasattr(thread, "keys") else str(thread)
+    cp_section = ""
+    if checkpoint_state is not None:
+        cp_section = render_bundle_section(checkpoint_state, "explicit").strip()
+    elif tid is not None:
+        cp_id, cp_state, cp_meta = latest_checkpoint_state(store, tid)
+        if cp_state is not None:
+            cp_section = render_bundle_section(cp_state, cp_id, cp_meta).strip()
+
+    def header_lines() -> List[str]:
+        return ["# Continuation Bundle", ""]
+
+    def state_lines() -> List[str]:
+        if not cp_section:
+            return []
+        return cp_section.split("\n") + [""]
+
     if not session_rows:
-        return "# Continuation Bundle\n\n(no sessions provided)\n"
+        lines = header_lines()
+        lines.extend([
+            "## Goal", "",
+            "**Primary user goal:** {0}".format(goal or "None."), "",
+        ])
+        lines.extend(state_lines())
+        lines.extend([
+            "(no sessions provided)", "",
+            "## Evidence & Provenance", "",
+            "Compiled from 0 session(s): (none)", "",
+        ])
+        return "\n".join(lines)
 
     sorted_rows, order_basis = canonical_session_order(store, session_rows, thread)
     # The headline follows the canonical order, not the clock.  A session that
@@ -827,9 +862,7 @@ def build_continuation_bundle(
     for r in sorted_rows:
         sess_events[r["id"]] = store.events(r["id"])
 
-    L: List[str] = []
-    L.append("# Continuation Bundle")
-    L.append("")
+    L: List[str] = header_lines()
 
     # ---- 1. Goal --------------------------------------------------------
     L.append("## Goal")
@@ -885,6 +918,11 @@ def build_continuation_bundle(
         else:
             L.append("(no user instructions captured)")
             L.append("")
+
+    # ---- 1a. Current Task State (R26) -----------------------------------
+    # Goal stays the first section; the explicit checkpoint follows it before
+    # any ranked evidence or historical conclusion.
+    L.extend(state_lines())
 
     # ---- 1b. Goal-ranked evidence (Phase 3 / #4) ------------------------
     # Only when a goal is given: same extract+rank pipeline as handoff.
@@ -1186,6 +1224,7 @@ def build_tiered_bundle(
     max_field_chars: int = L0_FIELD_MAX_CHARS,
     l1_hard_max: int = L1_DEFAULT_HARD_MAX_BYTES,
     exclude_session_id: Optional[str] = None,
+    checkpoint_state: Optional[Dict[str, Any]] = None,
 ) -> str:
     """Compose tiered-v1: L0 + Runtime State + retrieval hint + bounded L1.
 
@@ -1266,9 +1305,27 @@ def build_tiered_bundle(
     # boundaries, whole-turn preference and the byte bound are unchanged.
     l1 = build_l1_banded(store, l1_rows, hard_max=l1_hard_max)
 
-    return "\n".join([
+    from .checkpoint_state import (
+        latest_checkpoint_state, render_bundle_section,
+    )
+
+    tid = thread["id"] if hasattr(thread, "keys") else str(thread)
+    cp_section = ""
+    if checkpoint_state is not None:
+        cp_section = render_bundle_section(checkpoint_state, "explicit").strip()
+    else:
+        cp_id, cp_state, cp_meta = latest_checkpoint_state(store, tid)
+        if cp_state is not None:
+            cp_section = render_bundle_section(cp_state, cp_id, cp_meta).strip()
+
+    parts = [
         "format: %s" % CONTEXT_FORMAT_TIERED,
         "",
+    ]
+    if cp_section:
+        parts.extend(cp_section.split("\n"))
+        parts.append("")
+    parts.extend([
         "[L0 Thread State]",
         l0.rstrip("\n"),
         "",
@@ -1278,6 +1335,7 @@ def build_tiered_bundle(
         "",
         l1,
     ])
+    return "\n".join(parts)
 
 
 def default_bundle_name(session_rows: List[Any]) -> str:
