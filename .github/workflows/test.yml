@@ -189,6 +189,55 @@ jobs:
       - name: R26 mutation gate M1-M6
         run: python scripts/check_r26_mutations.py
 
+  r27-acceptance:
+    # R27 needs an explicit gate: a full-suite pass alone does not prove that
+    # the canonical frontier, safe fallbacks, compact retention and provenance
+    # are all covered on the same commit. The ordinary full lanes remain intact.
+    name: R27 targeted + mutation on py3.12 linux
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: pip
+
+      - name: Install (all extras + test deps)
+        run: |
+          python -m pip install --upgrade pip
+          python -m pip install -e ".[all,dev]"
+
+      - name: R27 targeted tests
+        shell: bash
+        run: |
+          python -m pytest \
+            tests/test_delta_continuation.py \
+            tests/test_workthread_state.py \
+            tests/test_threads.py \
+            tests/test_continuity.py \
+            tests/test_budget.py \
+            tests/test_api.py \
+            tests/test_doctor.py \
+            tests/test_store.py \
+            -q --tb=short -rf
+          echo "R27 targeted: PASS"
+
+      - name: R27 docs consistency
+        shell: bash
+        run: |
+          python scripts/check_consistency.py
+          python -m pytest \
+            tests/test_delta_continuation.py::test_r27_docs_and_contract_are_consistent \
+            -q --tb=short
+          echo "R27 docs consistency: PASS"
+
+      - name: R27 mutation gate M1-M7
+        run: python scripts/check_r27_mutations.py
+
   macos-smoke:
     # A platform-independent wheel is not proof of macOS execution. This job
     # verifies package install, CLI smoke and demo isolation on macOS without

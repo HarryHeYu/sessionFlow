@@ -1338,6 +1338,72 @@ def build_tiered_bundle(
     return "\n".join(parts)
 
 
+def build_delta_bundle(
+    store: Store,
+    members: Any,
+    thread: Any,
+    *,
+    checkpoint_id: str,
+    state: Dict[str, Any],
+    delta_events: List[Dict[str, Any]],
+    goal: Optional[str] = None,
+) -> str:
+    """Compile a checkpoint-based Delta Continuation Bundle.
+
+    The checkpoint stays authoritative and comes before new evidence. Runtime
+    state is re-read at compile time so a snapshot never presents stale lease,
+    pending attach or git state as current.
+    """
+    from .checkpoint_state import derive_runtime_state, render_bundle_section
+    from .delta import render_delta_section
+
+    tid = thread["id"] if hasattr(thread, "keys") else str(thread)
+    effective_goal = goal or (state.get("goal") if isinstance(state, dict) else None)
+    lines = [
+        "# Continuation Bundle",
+        "",
+        "Context mode: delta",
+        "Base checkpoint: {0}".format(checkpoint_id),
+        "",
+        "## Goal",
+        "",
+        "**Primary user goal:** {0}".format(effective_goal or "None."),
+        "",
+    ]
+    cp_section = render_bundle_section(state, checkpoint_id).strip()
+    if cp_section:
+        lines.extend(cp_section.split("\n"))
+        lines.append("")
+    lines.extend(render_delta_section(delta_events, checkpoint_id).split("\n"))
+    lines.append("")
+
+    repo_hint = None
+    if hasattr(thread, "keys"):
+        repo_hint = _l0_get(thread, "repo_root")
+    if not repo_hint:
+        for m in members or ():
+            repo_hint = _l0_get(m, "repo_root") or _l0_get(m, "cwd")
+            if repo_hint:
+                break
+    lines.extend(_runtime_state(repo_hint, L0_FIELD_MAX_CHARS).split("\n"))
+
+    runtime = derive_runtime_state(store, tid)
+    lease = runtime.get("lease") or {}
+    pending = runtime.get("pending_attach") or []
+    latest = runtime.get("latest_session") or {}
+    lines.extend([
+        "lease: {0}".format(
+            "held by {0}".format(lease.get("holder"))
+            if lease.get("held") else "free"),
+        "pending attach: {0}".format(
+            ", ".join(p.get("provider", "?") for p in pending) if pending
+            else "none"),
+        "latest session: {0}".format(latest.get("session_id") or "none"),
+        "",
+    ])
+    return "\n".join(lines)
+
+
 def default_bundle_name(session_rows: List[Any]) -> str:
     """Generate a clean, filesystem-safe filename for a bundle.
 
@@ -1536,6 +1602,7 @@ def handoff_thread(
     style: str = "continuation",
     force_bundle: bool = False,
     bundles_dir: Optional[str] = None,
+    context_mode: str = "full",
 ) -> Dict[str, Any]:
     """ONE unified orchestration for handing work to another agent.
 
@@ -1583,7 +1650,23 @@ def handoff_thread(
         "source_session": src.get("source_session"),
         "member_count": len(src.get("members") or []),
         "launch_supported": None, "budget_info": None,
+        # R27 additive context-mode contract. A caller that never asks for
+        # delta sees full/full and no fallback reason.
+        "requested_context_mode": context_mode,
+        "effective_context_mode": context_mode,
+        "checkpoint_id": None,
+        "delta_event_count": 0,
+        "delta_available": None,
+        "fallback_reason": None,
     }
+    if context_mode not in ("full", "delta"):
+        res.update({
+            "action": "invalid",
+            "error_code": "BAD_ARGUMENT",
+            "error": "context_mode must be full or delta",
+            "exit_code": 2,
+        })
+        return res
     if src.get("error"):
         res["action"] = "error"
         res["error"] = src["error"]
@@ -1661,7 +1744,8 @@ def handoff_thread(
                  # O2: never native-resume a session whose source is gone —
                  # the provider has nothing to resume.
                  and is_live(m)]
-    if resumable and mode == "bundle" and not force_bundle:
+    if (resumable and mode == "bundle" and not force_bundle
+            and context_mode != "delta"):
         cand = max(resumable, key=lambda x: x["updated_at"] or 0)
         if tid:
             _, lease = store.thread_lease_acquire(
@@ -1711,27 +1795,66 @@ def handoff_thread(
     if tokens is None and budget and budget.strip().lower() == "auto":
         tokens = resolve_auto_budget(target)
 
-    if style == "package" and len(members) == 1:
-        # A single session has a Context Package; a WorkThread or a merge has
-        # a Continuation Bundle.  Asking for "package" with several members
-        # degrades to the bundle, and the effective style is reported so the
-        # caller's wording follows the file it actually got.
-        from .handoff import build_context_package, default_package_name
-        text = build_context_package(store, members[0], goal=goal)
-        # The CLI's documented default for an export is the *current
-        # directory* (a package is something you paste); MCP, which has no
-        # meaningful cwd, passes an explicit `output` in the bundles dir.
-        # `bundles_dir` redirects the cwd default too, so one flag isolates a
-        # whole run rather than only its multi-session half.
-        default_out = (_bundle_default_output(default_package_name(members[0]),
-                                              bundles_dir)
-                       if bundles_dir else Path(default_package_name(members[0])))
-        res["style"] = "package"
+    # R27: one engine, one context_mode switch. Delta never creates a second
+    # handoff path; when unavailable it compiles the legacy full context and
+    # reports why the requested mode could not be honoured.
+    delta_info = None
+    use_delta = False
+    if context_mode == "delta":
+        from .delta import latest_delta_context
+        delta_info = latest_delta_context(store, tid)
+        res["delta_available"] = delta_info["available"]
+        use_delta = delta_info["available"]
+        if use_delta:
+            res.update({
+                "effective_context_mode": "delta",
+                "checkpoint_id": delta_info["checkpoint_id"],
+                "delta_event_count": len(delta_info["events"]),
+                "fallback_reason": None,
+                "style": "continuation",
+            })
+            text = build_delta_bundle(
+                store, members, tid,
+                checkpoint_id=delta_info["checkpoint_id"],
+                state=delta_info["state"],
+                delta_events=delta_info["events"],
+                goal=goal)
+            default_out = _bundle_default_output(default_bundle_name(members),
+                                                 bundles_dir)
+        else:
+            res.update({
+                "effective_context_mode": "full",
+                "checkpoint_id": delta_info.get("checkpoint_id"),
+                "delta_event_count": 0,
+                "fallback_reason": delta_info.get("fallback_reason"),
+            })
     else:
-        text = build_continuation_bundle(store, members, goal=goal, thread=tid)
-        default_out = _bundle_default_output(default_bundle_name(members),
-                                             bundles_dir)
-        res["style"] = "continuation"
+        res.update({
+            "effective_context_mode": "full",
+            "delta_available": None,
+        })
+
+    if not use_delta:
+        if style == "package" and len(members) == 1:
+            # A single session has a Context Package; a WorkThread or a merge
+            # has a Continuation Bundle. Asking for "package" with several
+            # members degrades to the bundle, and the effective style is
+            # reported so the caller's wording follows the file it got.
+            from .handoff import build_context_package, default_package_name
+            text = build_context_package(store, members[0], goal=goal)
+            default_out = (_bundle_default_output(default_package_name(members[0]),
+                                                  bundles_dir)
+                           if bundles_dir else Path(default_package_name(members[0])))
+            res["style"] = "package"
+        else:
+            text = build_continuation_bundle(store, members, goal=goal, thread=tid)
+            default_out = _bundle_default_output(default_bundle_name(members),
+                                                 bundles_dir)
+            res["style"] = "continuation"
+        if context_mode == "delta":
+            reason = str(res.get("fallback_reason") or "unavailable").replace("_", " ")
+            text = ("Context mode: full\n"
+                    "Delta unavailable: {0}\n\n".format(reason) + text)
 
     packed, info = apply_budget(text, tokens, target=target)
     res["budget_info"] = info

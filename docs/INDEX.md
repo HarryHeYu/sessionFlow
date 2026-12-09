@@ -52,6 +52,7 @@ one is a compatibility decision, not an edit.
 |---|---|---|---|
 | [architecture.md](architecture.md) | ARCHITECTURE | maintainer | maintained |
 | [WORKTHREAD_STATE.md](WORKTHREAD_STATE.md) | ARCHITECTURE | maintainer | maintained — WorkThread checkpoint / structured current state contract |
+| [DELTA_CONTINUATION.md](DELTA_CONTINUATION.md) | ARCHITECTURE | maintainer | maintained — checkpoint-based incremental continuation contract |
 | [CONCEPT_MODEL.md](CONCEPT_MODEL.md) | ARCHITECTURE | maintainer | maintained |
 | [DECISIONS.md](DECISIONS.md) | DECISION_RECORD | maintainer | maintained — append-only; D-numbers are cited from code comments and tests |
 | [../CONTRIBUTING.md](../CONTRIBUTING.md) | DEVELOPER_GUIDE | contributor | maintained — carries the O1–O6 invariants |

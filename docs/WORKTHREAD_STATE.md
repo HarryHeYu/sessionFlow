@@ -135,14 +135,13 @@ Each checkpoint has:
 
 `through_ts` is computed deterministically as the newest timestamp among the
 thread's member sessions, their events, and thread lifecycle events at creation
-time. It is the boundary R27 will use for:
+time. It is a **human-facing watermark**, not a safe selector.
 
-```text
-checkpoint state + events after through_ts = delta continuation
-```
-
-R26 does not implement delta continuation. It only guarantees that the boundary
-is recorded.
+R27 proved that equal timestamps, coarse provider clocks and canonical
+`(seq, id)` ordering make a timestamp cutoff insufficient. Delta continuation
+therefore uses the immutable `frontier_json` introduced in R27; see
+[DELTA_CONTINUATION.md](DELTA_CONTINUATION.md). R26 checkpoints without a frontier
+remain readable and fall back to full continuation.
 
 ## 5. Chosen abstraction boundary
 

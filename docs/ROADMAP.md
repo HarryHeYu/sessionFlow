@@ -8,7 +8,8 @@
 >
 > - **Current released baseline:** Core `v1.6.4` / Plugin `v1.4.1`.
 > - **Recent hardening:** R20–R25 reliability and Codex surface fixes are
->   released. R26 adds an additive checkpoint-state migration; Bridge stays 1.
+>   released. R26/R27 add checkpoint state and checkpoint-based delta
+>   continuation on `main`; neither is part of the v1.6.4 release. Bridge stays 1.
 > - **Current verification debt:**
 >   - real DSH provenance store-level acceptance (classifier implemented;
 >     real-index acceptance NOT VERIFIED);
@@ -22,9 +23,14 @@
 >   WorkThread now carries an explicit, immutable checkpoint with goal,
 >   decisions, constraints, TODO, blockers, last verification, files and notes.
 >   Continuation Bundles consume the latest checkpoint first. Additive Store
->   migration; Bridge schema stays `1`; Plugin tools stay at seven. Next product
->   task: **Delta Continuation / Incremental Handoff** consuming the checkpoint
->   watermark (R27; not implemented here).
+>   migration; Bridge schema stays `1`; Plugin tools stay at seven.
+>
+> - **R27 — Delta Continuation / Incremental Handoff (2026-12-09):** explicit
+>   `--delta` mode compiles the latest checkpoint plus canonical new evidence
+>   after an immutable frontier. Full mode remains the default; legacy R26
+>   checkpoints and no-checkpoint threads fall back to full with an observable
+>   reason. Bridge schema stays `1`; Plugin tools stay at seven; no release is
+>   part of R27.
 >
 > Order: keep the released baseline installable and consistent. Land any future
 > cross-repo protocol change only after its Core side is installable and its
