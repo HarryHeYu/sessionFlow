@@ -459,9 +459,8 @@ R26 = new structured WorkThread state model
 R27 = new incremental continuation mode
 ```
 
-Together they justify a future Core minor release, but R27 itself performs no
-release action. README must continue to state that `v1.6.4` does not include
-checkpoint or delta functionality.
+Together they ship as Core `v1.7.0`. README names `v1.7.0` as the current
+release and includes checkpoint and delta functionality.
 
 ## 16. Product language
 

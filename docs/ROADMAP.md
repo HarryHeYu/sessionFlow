@@ -6,10 +6,10 @@
 > is kept as-is. The live plan is driven by the published baseline and by
 > GitHub issues, not by the old phase list.
 >
-> - **Current released baseline:** Core `v1.6.4` / Plugin `v1.4.1`.
+> - **Current released baseline:** Core `v1.7.0` / Plugin `v1.4.1`.
 > - **Recent hardening:** R20–R25 reliability and Codex surface fixes are
 >   released. R26/R27 add checkpoint state and checkpoint-based delta
->   continuation on `main`; neither is part of the v1.6.4 release. Bridge stays 1.
+>   continuation, released together in Core `v1.7.0`. Bridge stays 1.
 > - **Current verification debt:**
 >   - real DSH provenance store-level acceptance (classifier implemented;
 >     real-index acceptance NOT VERIFIED);
@@ -29,8 +29,8 @@
 >   `--delta` mode compiles the latest checkpoint plus canonical new evidence
 >   after an immutable frontier. Full mode remains the default; legacy R26
 >   checkpoints and no-checkpoint threads fall back to full with an observable
->   reason. Bridge schema stays `1`; Plugin tools stay at seven; no release is
->   part of R27.
+>   reason. Bridge schema stays `1`; Plugin tools stay at seven; R26 and R27
+>   ship together in Core `v1.7.0`.
 >
 > Order: keep the released baseline installable and consistent. Land any future
 > cross-repo protocol change only after its Core side is installable and its

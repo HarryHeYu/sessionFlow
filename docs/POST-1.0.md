@@ -16,8 +16,8 @@ constraints, TODO, blockers, last verification, files and notes. `voyager
 thread checkpoint <thread>` writes it; `voyager thread status <thread>` reads
 it; Continuation Bundles consume the latest checkpoint before older evidence.
 The Store migration is additive, Bridge schema stays `1` and Plugin keeps seven
-tools. Contract: [WORKTHREAD_STATE.md](WORKTHREAD_STATE.md). This is a `main`
-capability, not part of the v1.6.4 release.
+tools. Contract: [WORKTHREAD_STATE.md](WORKTHREAD_STATE.md). This capability is
+released in Core `v1.7.0`.
 
 ### Delta Continuation (R27) — **IMPLEMENTED**
 
@@ -26,7 +26,7 @@ after its immutable frontier, and fresh runtime state. `voyager continue`,
 `voyager switch` and `voyager handoff` share `continuity.handoff_thread()`; full
 mode remains the default and legacy/no-checkpoint threads fall back to full with
 an observable reason. Contract: [DELTA_CONTINUATION.md](DELTA_CONTINUATION.md).
-This is a `main` capability, not part of the v1.6.4 release.
+This capability is released in Core `v1.7.0`.
 
 ## 1. VS Code Context Composer (issue #8, remainder)
 
