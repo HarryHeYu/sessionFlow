@@ -10,6 +10,29 @@ All notable changes to Voyager are documented here. Format loosely follows
 - A short external trial path (`docs/TRY-SESSIONFLOW.md`) and a no-telemetry adoption baseline (`docs/ADOPTION.md`).
 - GitHub issue forms for provider compatibility reports and continuation quality reports, alongside the existing bug report and feature request forms.
 
+## [1.7.0] — 2026-12-09
+
+### Added
+
+- WorkThread checkpoints and structured current task state. A checkpoint records the goal, decisions, constraints, TODO, blockers, last verification, files and notes that are true now, independently of how much prior history exists.
+- `voyager thread checkpoint` for explicit checkpoint creation and `voyager thread status` for read-only current-state inspection.
+- Checkpoint-aware Continuation Bundles: the latest checkpoint's Goal and Current Task State are compiled before historical evidence.
+- Checkpoint-based Delta Continuation with an immutable canonical frontier stored additively on the checkpoint.
+- `--delta` for `voyager continue`, `voyager switch` and `voyager handoff`; full continuation remains the default.
+
+### Improved
+
+- Compact bundles retain checkpoint constraints and blockers under tight budgets.
+- Delta mode excludes checkpoint-covered history and includes only canonical new evidence after the frontier.
+- Canonical frontier ordering by session membership and event identity avoids event loss at equal or out-of-order timestamps.
+- Delta events retain session, sequence and digest provenance; no-checkpoint and legacy-checkpoint cases fall back to full continuation with an explicit reason.
+
+### Compatibility
+
+- Store changes are additive: existing `checkpoints` rows gain `state_json`, `through_ts` and `frontier_json`; sessions, events, threads and thread memberships are not rewritten. Old databases remain readable and are migrated on the first required write.
+- Bridge schema remains `1`. Plugin v1.4.1 remains compatible; the seven-tool surface is unchanged.
+- No CLI command, provider identity, session ID or JSON field was removed; no destructive migration or new delivery cursor was introduced.
+
 ## [1.6.4] — 2026-12-07
 
 ### Added

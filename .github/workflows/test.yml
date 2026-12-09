@@ -226,6 +226,12 @@ jobs:
             -q --tb=short -rf
           echo "R27 targeted: PASS"
 
+      - name: v1.7.0 combined release gate
+        shell: bash
+        run: |
+          python -m pytest tests/test_v170_release.py -q --tb=short -rf
+          echo "v1.7.0 combined release gate: PASS"
+
       - name: R27 docs consistency
         shell: bash
         run: |
