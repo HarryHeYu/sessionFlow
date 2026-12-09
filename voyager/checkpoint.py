@@ -115,6 +115,9 @@ class Checkpoint:
     # the legacy projection in checkpoint_state.py.
     state_json: Optional[str] = None
     through_ts: Optional[float] = None
+    # R27 canonical delta boundary. Old rows keep NULL and are treated as
+    # legacy checkpoints, never as a strong frontier.
+    frontier_json: Optional[str] = None
 
     def to_dict(self) -> Dict[str, Any]:
         """Convert to dict for serialization."""
@@ -135,6 +138,7 @@ class Checkpoint:
             "updated_at": self.updated_at,
             "state_json": self.state_json,
             "through_ts": self.through_ts,
+            "frontier_json": self.frontier_json,
         }
 
     @classmethod
@@ -157,6 +161,7 @@ class Checkpoint:
             updated_at=data.get("updated_at", time.time()),
             state_json=data.get("state_json"),
             through_ts=data.get("through_ts"),
+            frontier_json=data.get("frontier_json"),
         )
 
 
@@ -181,6 +186,7 @@ CREATE TABLE IF NOT EXISTS checkpoints (
     updated_at      REAL NOT NULL,
     state_json      TEXT,
     through_ts      REAL,
+    frontier_json   TEXT,
     FOREIGN KEY(thread_id) REFERENCES threads(id)
 );
 
@@ -214,6 +220,7 @@ def checkpoint_create(
     *,
     state: Optional[Dict[str, Any]] = None,
     through_ts: Optional[float] = None,
+    frontier: Optional[Dict[str, Any]] = None,
 ) -> str:
     """Create a new checkpoint for a WorkThread.
 
@@ -246,6 +253,9 @@ def checkpoint_create(
         state_json=json.dumps(state, ensure_ascii=False, separators=(",", ":"))
         if state is not None else None,
         through_ts=through_ts,
+        frontier_json=json.dumps(frontier, ensure_ascii=False,
+                                 separators=(",", ":"))
+        if frontier is not None else None,
     )
 
     conn = store.con
@@ -255,8 +265,8 @@ def checkpoint_create(
                                  next_actions, blockers_json, decisions_json,
                                  changed_files, commands_json, tests_json,
                                  branches_json, head_commit, created_at, updated_at,
-                                 state_json, through_ts)
-        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                                 state_json, through_ts, frontier_json)
+        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
     """, (
         checkpoint_id,
         thread_id,
@@ -275,6 +285,7 @@ def checkpoint_create(
         now,
         check.state_json,
         check.through_ts,
+        check.frontier_json,
     ))
     conn.commit()
 
@@ -420,6 +431,14 @@ def checkpoint_update(
 
     existing.updated_at = time.time()
 
+    # R27: a derived checkpoint gets a fresh canonical frontier. Legacy rows
+    # without a frontier stay legacy; guessing one from old prose is forbidden.
+    if existing.frontier_json:
+        from .delta import build_frontier
+        existing.frontier_json = json.dumps(
+            build_frontier(store, existing.thread_id), ensure_ascii=False,
+            separators=(",", ":"))
+
     # Save as new checkpoint (append-only history)
     return checkpoint_store(store, existing)
 
@@ -442,8 +461,8 @@ def checkpoint_store(store: Store, checkpoint: Checkpoint) -> str:
                                  blockers_json, decisions_json, changed_files,
                                  commands_json, tests_json, branches_json,
                                  head_commit, next_actions, created_at, updated_at,
-                                 state_json, through_ts)
-        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                                 state_json, through_ts, frontier_json)
+        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
     """, (
         checkpoint_id,
         checkpoint.thread_id,
@@ -462,6 +481,7 @@ def checkpoint_store(store: Store, checkpoint: Checkpoint) -> str:
         now,
         checkpoint.state_json,
         checkpoint.through_ts,
+        checkpoint.frontier_json,
     ))
     conn.commit()
 
@@ -522,6 +542,7 @@ def _row_to_checkpoint(row) -> Checkpoint:
         updated_at=value("updated_at", time.time()),
         state_json=value("state_json"),
         through_ts=value("through_ts"),
+        frontier_json=value("frontier_json"),
     )
 
 
@@ -534,7 +555,8 @@ def init_checkpoint_schema(store: Store):
     """
     add_checkpoint_schema(store.con)
     cols = {r[1] for r in store.con.execute("PRAGMA table_info(checkpoints)")}
-    for col, decl in (("state_json", "TEXT"), ("through_ts", "REAL")):
+    for col, decl in (("state_json", "TEXT"), ("through_ts", "REAL"),
+                      ("frontier_json", "TEXT")):
         if col not in cols:
             store.con.execute(
                 "ALTER TABLE checkpoints ADD COLUMN {0} {1}".format(col, decl))

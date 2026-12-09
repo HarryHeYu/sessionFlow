@@ -333,6 +333,8 @@ def latest_checkpoint_state(store: Store, thread_id: str
         "created_at": row["created_at"],
         "through": row["through_ts"] if "through_ts" in keys else None,
         "phase": row["phase"] if "phase" in keys else None,
+        "frontier": _json_load(row["frontier_json"], None)
+        if "frontier_json" in keys else None,
     }
     return row["id"], state, meta
 

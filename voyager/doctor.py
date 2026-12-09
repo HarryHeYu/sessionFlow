@@ -293,7 +293,7 @@ def check_schema_integrity(db_path: Optional[Path] = None) -> Dict[str, Any]:
         if "checkpoints" in tables:
             present = {r[1] for r in con.execute(
                 "PRAGMA table_info(checkpoints)")}
-            missing = [c for c in ("state_json", "through_ts")
+            missing = [c for c in ("state_json", "through_ts", "frontier_json")
                        if c not in present]
             out["checkpoint_columns"] = {"ok": not missing,
                                          "missing": missing, "table": True}

@@ -1443,6 +1443,13 @@ def _render_handoff(store: Store, res, args, kind: str) -> int:
     """Render a continuity.handoff_thread() result for a CLI entry point."""
     d = _HANDOFF_DIALECTS.get(kind, _HANDOFF_DIALECTS["continue"])
     lines: list = ["warning: {0}".format(w) for w in res.get("warnings", [])]
+    if res.get("requested_context_mode") == "delta":
+        lines.append("requested context mode: delta")
+        lines.append("effective context mode: {0}".format(
+            res.get("effective_context_mode") or "full"))
+        if res.get("fallback_reason"):
+            lines.append("delta unavailable: {0}".format(
+                str(res["fallback_reason"]).replace("_", " ")))
     action = res["action"]
 
     if action in ("error", "invalid"):
@@ -1579,6 +1586,7 @@ def _handoff_via_engine(store: Store, args, kind: str,
         style=style,
         force_bundle=(kind == "handoff"
                       or getattr(args, "bundle", False)),
+        context_mode=("delta" if getattr(args, "delta", False) else "full"),
         **source)
     if getattr(args, "json", False):
         # Machine-readable handoff: the engine already returns a dict, and the
@@ -1963,6 +1971,14 @@ def cmd_thread(args) -> int:
         tid = t["id"]
         cid, state, meta = cs.latest_checkpoint_state(store, tid)
         runtime = cs.derive_runtime_state(store, tid)
+        from .delta import latest_delta_context
+        delta = latest_delta_context(store, tid)
+        delta_info = {
+            "available": delta["available"],
+            "events": len(delta["events"]),
+            "sessions": len({e.get("sid") for e in delta["events"] if e.get("sid")}),
+            "fallback_reason": delta["fallback_reason"],
+        }
         if getattr(args, "json", False):
             print(json.dumps({
                 "thread": {"id": tid, "title": t["title"], "goal": t["goal"],
@@ -1972,9 +1988,18 @@ def cmd_thread(args) -> int:
                     "through": meta.get("through")},
                 "state": state,
                 "runtime": runtime,
+                "delta_since_checkpoint": delta_info,
             }, indent=2, ensure_ascii=False, default=str))
             return 0
-        print(cs.render_status(dict(t), state, meta, runtime))
+        status_text = cs.render_status(dict(t), state, meta, runtime)
+        status_text += "\nDELTA SINCE CHECKPOINT\n"
+        status_text += "  available: {0}\n".format(delta_info["available"])
+        status_text += "  events: {0}\n".format(delta_info["events"])
+        status_text += "  sessions: {0}\n".format(delta_info["sessions"])
+        if delta_info["fallback_reason"]:
+            status_text += "  fallback reason: {0}\n".format(
+                delta_info["fallback_reason"])
+        print(status_text)
         return 0
     if action == "show":
         t = store.thread_get(args.thread)
@@ -2218,6 +2243,8 @@ def cmd_checkpoint(args) -> int:
                 print("error: " + str(e), file=sys.stderr)
             return 1
         tid = store.thread_get(thread_id)["id"]
+        from .delta import build_frontier
+        frontier = build_frontier(store, tid)
         cid = checkpoint_create(
             store,
             thread_id=tid,
@@ -2225,12 +2252,14 @@ def cmd_checkpoint(args) -> int:
             phase=getattr(args, "phase", "analysis"),
             state=state,
             through_ts=state.get("through_ts"),
+            frontier=frontier,
         )
         if getattr(args, "json", False):
             print(json.dumps({
                 "ok": True, "checkpoint_id": cid, "thread_id": tid,
                 "created_at": state.get("through_ts"),
                 "through": state.get("through_ts"), "state": state,
+                "frontier": frontier,
             }, indent=2, ensure_ascii=False, default=str))
         else:
             print("checkpoint created:", cid)
@@ -2505,6 +2534,8 @@ def main(argv=None) -> int:
                     help="directory for the default output instead of "
                          "~/.voyager/bundles/ (an explicit --output wins)")
     sp.add_argument("--budget", help="context budget: compact|balanced|full|auto|Nk|<int>")
+    sp.add_argument("--delta", action="store_true",
+                    help="use checkpoint-based incremental context (falls back to full if unavailable)")
     sp.add_argument("--launch", action="store_true", help="launch the target agent with the package")
     sp.set_defaults(func=cmd_handoff)
 
@@ -2541,6 +2572,8 @@ def main(argv=None) -> int:
     sp.add_argument("--repo", help="resolve the thread by repo")
     sp.add_argument("--goal", help="primary goal for the continuation bundle")
     sp.add_argument("--budget", help="context budget: compact|balanced|full|auto|Nk|<int>")
+    sp.add_argument("--delta", action="store_true",
+                    help="use checkpoint-based incremental context (falls back to full if unavailable)")
     sp.add_argument("--bundle", action="store_true",
                     help="force a continuation bundle even for same-provider members")
     sp.add_argument("--steal", action="store_true",
@@ -2722,6 +2755,8 @@ def main(argv=None) -> int:
                     help="directory for the default bundle instead of "
                          "~/.voyager/bundles/ (an explicit --output wins)")
     sp.add_argument("--budget", help="context budget: compact|balanced|full|auto|Nk|<int>")
+    sp.add_argument("--delta", action="store_true",
+                    help="use checkpoint-based incremental context (falls back to full if unavailable)")
     sp.add_argument("--launch", action="store_true", help="launch immediately (default: print)")
     sp.add_argument("--no-launch", action="store_true",
                     help="print what would be launched instead of launching")

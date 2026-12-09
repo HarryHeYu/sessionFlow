@@ -627,6 +627,27 @@ readable; checkpoint creation appends a compact `CHECKPOINT_CREATED` timeline
 event; Bridge schema remains `1` and Plugin stays at seven tools. The full
 contract is in [WORKTHREAD_STATE.md](WORKTHREAD_STATE.md).
 
+## D22 — Delta boundaries use canonical event frontiers, not timestamps
+
+**Decision**: Delta Continuation selects new canonical evidence with an
+immutable frontier stored on the checkpoint (`frontier_json`), ordered by
+session membership and `(seq, event_id)`. A wall-clock `through_ts` value is
+only a human watermark and is never the sole delta selector.
+
+**Reason**: provider timestamps can collide, be coarse or arrive out of order,
+while canonical Store order is deterministic. `WHERE e.ts > through_ts` would
+silently lose events at the boundary. A new session attached after checkpoint
+creation has no prior boundary, so all of its relevant events are delta.
+
+**Compatibility**: full mode stays the default. A thread with no checkpoint or
+an R26 checkpoint without a frontier falls back to full and reports
+`requested_context_mode = delta`, `effective_context_mode = full` and a
+`fallback_reason`. Legacy rows are never rewritten or guessed into a frontier.
+
+**Consequences**: checkpoints gain an additive `frontier_json` column; old DBs
+and old checkpoints remain readable; explicit checkpoint state stays
+authoritative and delta only carries new evidence; Bridge schema remains `1`.
+The full contract is in [DELTA_CONTINUATION.md](DELTA_CONTINUATION.md).
 
 
 **Addendum (2026-11-15) — 标题必须说出选择规则**：本决定第 2 条把标题描述为

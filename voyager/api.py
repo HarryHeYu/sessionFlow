@@ -145,7 +145,15 @@ def thread_status(db: Optional[Path] = None,
     tid = t["id"]
     cp_id, state, meta = latest_checkpoint_state(store, tid)
     runtime = derive_runtime_state(store, tid)
+    from .delta import latest_delta_context
+    delta = latest_delta_context(store, tid)
     store.close()
+    delta_info = {
+        "available": delta["available"],
+        "events": len(delta["events"]),
+        "sessions": len({e.get("sid") for e in delta["events"] if e.get("sid")}),
+        "fallback_reason": delta["fallback_reason"],
+    }
     return {
         "thread": {k: t[k] for k in ("id", "title", "goal", "status")},
         "checkpoint": None if cp_id is None else {
@@ -153,6 +161,7 @@ def thread_status(db: Optional[Path] = None,
             "through": meta.get("through")},
         "state": state,
         "runtime": runtime,
+        "delta_since_checkpoint": delta_info,
     }
 
 

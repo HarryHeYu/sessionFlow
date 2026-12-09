@@ -14,10 +14,10 @@ as a small Python API. This page documents both.
 | `voyager repo <pattern>` | cross-agent timeline grouped by repository |
 | `voyager export <id> [--format md\|json] [-o FILE]` | export one session |
 | `voyager resume <id> [--print]` | launch the native agent on that session |
-| `voyager handoff <id> --to <agent> [--goal G] [--budget B] [--launch]` | context package for another agent |
+| `voyager handoff <id> --to <agent> [--goal G] [--budget B] [--delta] [--launch]` | context package for another agent |
 | `voyager merge <ids...> [--goal G] [--budget B] [--to <agent>]` | multi-session continuation bundle + WorkThread |
-| `voyager continue [id] [--repo] [--thread T] [--from ids] [--goal G] [--budget B] [--to] [--launch] [--no-launch]` | pick work back up (native resume or bundle) |
-| `voyager switch <agent> [--thread T] [--repo] [--goal G] [--budget B] [--steal] [--no-launch]` | switch the active WorkThread to another agent (D13 lease) |
+| `voyager continue [id] [--repo] [--thread T] [--from ids] [--goal G] [--budget B] [--delta] [--to] [--launch] [--no-launch]` | pick work back up (native resume or bundle) |
+| `voyager switch <agent> [--thread T] [--repo] [--goal G] [--budget B] [--delta] [--steal] [--no-launch]` | switch the active WorkThread to another agent (D13 lease) |
 | `voyager doctor [--json] [--fix] [--dry-run]` | installation health check; `--fix` runs only SAFE_DERIVED_REPAIR (O4, D17) |
 | `voyager verify [provider] [--all] [-v] [--json] [--matrix]` | read-only verification status: declared vs observed vs effective (O5, D18) |
 | `voyager thread list\|show\|create\|attach\|close\|unlock` | manage WorkThreads (unlock releases a lease) |
@@ -58,9 +58,16 @@ store.close()
 ### Thread state (`voyager.checkpoint_state`, `voyager.api`)
 
 `thread_status(db, thread_id)` is an additive read projection: latest
-checkpoint state, its watermark and current runtime facts. It never scans
-providers or takes a lease. The stdio bridge exposes it as `thread_status`;
-Bridge schema remains `1`.
+checkpoint state, its watermark, current runtime facts and a lightweight
+`delta_since_checkpoint` summary. It never scans providers or takes a lease.
+The stdio bridge exposes it as `thread_status`; Bridge schema remains `1`.
+
+Handoff results include additive context-mode fields:
+`requested_context_mode`, `effective_context_mode`, `checkpoint_id`,
+`delta_event_count`, `delta_available` and `fallback_reason`. Raw frontier
+internals are not public API. Delta mode is explicit (`--delta`); full mode is
+the default and no-checkpoint/legacy-checkpoint threads fall back to full with
+an observable reason.
 
 ### Writing (used by adapters / tools)
 
