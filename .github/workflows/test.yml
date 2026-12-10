@@ -244,6 +244,50 @@ jobs:
       - name: R27 mutation gate M1-M7
         run: python scripts/check_r27_mutations.py
 
+  r28-acceptance:
+    # R28 adds a decision layer. A full-suite pass alone does not prove that
+    # preview is read-only, explicit action intent is respected, hard gates
+    # are distinct from soft evidence, and planner/execution agree.
+    name: R28 planner targeted + mutation on py3.12 linux
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: pip
+
+      - name: Install (all extras + test deps)
+        run: |
+          python -m pip install --upgrade pip
+          python -m pip install -e ".[all,dev]"
+
+      - name: R28 planner targeted tests
+        shell: bash
+        run: |
+          python -m pytest \
+            tests/test_switch_planner.py \
+            tests/test_handoff_convergence.py \
+            tests/test_delta_continuation.py \
+            tests/test_v170_release.py \
+            tests/test_api.py \
+            tests/test_docs.py \
+            -q --tb=short -rf
+          echo "R28 planner targeted: PASS"
+
+      - name: R28 docs consistency
+        shell: bash
+        run: |
+          python scripts/check_consistency.py
+          echo "R28 docs consistency: PASS"
+
+      - name: R28 mutation gate M1-M10
+        run: python scripts/check_r28_mutations.py
+
   macos-smoke:
     # A platform-independent wheel is not proof of macOS execution. This job
     # verifies package install, CLI smoke and demo isolation on macOS without

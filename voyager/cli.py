@@ -1240,9 +1240,11 @@ def cmd_continue(args) -> int:
     session scope (--from / one session / the newest session).
     """
     store = Store(args.db)
-    # Phase 1b: the index is only as fresh as the last scan
-    _ensure_fresh(args, store,
-                  providers=[args.platform] if getattr(args, "platform", None) else None)
+    # Phase 1b: the index is only as fresh as the last scan. R28 --plan is an
+    # observation: it never scans to make the snapshot fresher.
+    if not getattr(args, "plan", False):
+        _ensure_fresh(args, store,
+                      providers=[args.platform] if getattr(args, "platform", None) else None)
 
     # -- WorkThread scope --------------------------------------------------
     # Deterministic only: an explicit thread wins.  Otherwise the repo's active
@@ -1549,6 +1551,106 @@ def _handoff_error_code(res: dict) -> str:
     return "HANDOFF_FAILED"
 
 
+def _planner_requested_action(args, kind: str) -> str:
+    """Normalize the CLI's action intent without changing old flags."""
+    strategy = getattr(args, "strategy", "auto") or "auto"
+    if strategy != "auto":
+        return strategy
+    if getattr(args, "bundle", False) or kind == "handoff":
+        return "bundle"
+    if getattr(args, "mode", "bundle") == "transcript":
+        return "transcript"
+    return "auto"
+
+
+def _planner_mode(args, strategy: str) -> str:
+    if strategy == "transcript":
+        return "transcript"
+    if strategy in ("native-resume", "bundle"):
+        return "bundle"
+    return getattr(args, "mode", "bundle")
+
+
+def _planner_force_bundle(args, kind: str, strategy: str) -> bool:
+    return bool(getattr(args, "bundle", False)
+                or strategy == "bundle"
+                or (kind == "handoff" and strategy == "auto"))
+
+
+def _planner_request(args, kind: str, **source):
+    from .planner import PlanRequest
+
+    target = source.get("target")
+    thread = source.get("thread")
+    if thread is None:
+        thread_id = None
+    else:
+        try:
+            thread_id = thread["id"]
+        except (TypeError, IndexError, KeyError):
+            thread_id = thread if isinstance(thread, str) else None
+
+    strategy = getattr(args, "strategy", "auto") or "auto"
+    requested = _planner_requested_action(args, kind)
+    return PlanRequest(
+        target_provider=target,
+        thread_id=thread_id,
+        requested_action=requested,
+        requested_context_mode=("delta" if getattr(args, "delta", False) else "full"),
+        preview=True,
+        launch=_wants_launch(kind, args),
+        steal=getattr(args, "steal", False),
+        scan_scope=getattr(args, "platform", None),
+        source=source.get("source"),
+        sessions=tuple(source.get("sessions") or ()),
+        mode=_planner_mode(args, strategy),
+        force_bundle=_planner_force_bundle(args, kind, strategy),
+        output=getattr(args, "output", None),
+        budget=getattr(args, "budget", None),
+    )
+
+
+def _render_plan(plan, json_mode: bool = False) -> int:
+    """Human or JSON rendering of a read-only SwitchPlan."""
+    data = plan.as_dict()
+    if json_mode:
+        print(json.dumps(data, ensure_ascii=False, indent=2, default=str))
+        return 1 if data["effective_action"] == "refused" else 0
+    lines = [
+        "Plan",
+        "----",
+        "Thread:  {0}".format(data["thread_id"] or "(session scope)"),
+        "Target:  {0}".format(data["target_provider"] or "(none)"),
+        "Action:  {0}".format(data["effective_action"]),
+        "Context: {0}".format(data["effective_context_mode"]),
+        "Why:     {0}".format(data["reason_code"] or data["refusal_reason"] or "unknown"),
+        "",
+        "Before execution:",
+        "  scan: {0}{1}".format(
+            "yes" if data["scan_required"] else "no",
+            " ({0})".format(data["scan_scope"]) if data["scan_scope"] else ""),
+        "  lease: {0}".format("acquire" if data["lease_required"] else "none"),
+        "  pending attach: {0}".format(
+            "write" if data["pending_attach_would_be_written"] else "none"),
+        "  bundle: {0}".format(
+            "write" if data["side_effects"]["bundle_write"] else "none"),
+        "  transcript: {0}".format(
+            "write" if data["side_effects"]["transcript_write"] else "none"),
+        "  provider write: {0}".format(
+            "yes" if data["provider_write"] else "no"),
+        "  launch: {0}".format("yes" if data["side_effects"]["launch"] else "no"),
+        "",
+        "Preview is advisory; execution recomputes from current state.",
+    ]
+    if data["warnings"]:
+        lines.append("")
+        lines.append("Warnings:")
+        for warning in data["warnings"]:
+            lines.append("  {0}: {1}".format(warning["code"], warning["message"]))
+    print("\n".join(lines))
+    return 1 if data["effective_action"] == "refused" else 0
+
+
 def _handoff_via_engine(store: Store, args, kind: str,
                         style: Optional[str] = None, *,
                         extra: Optional[dict] = None, **source) -> int:
@@ -1574,19 +1676,31 @@ def _handoff_via_engine(store: Store, args, kind: str,
     from .continuity import handoff_thread
     if style is None:
         style = "continuation" if kind in ("switch", "merge") else "package"
+    source = dict(source)
+    strategy = getattr(args, "strategy", "auto") or "auto"
+    requested = _planner_requested_action(args, kind)
+    mode = _planner_mode(args, strategy)
+    force_bundle = _planner_force_bundle(args, kind, strategy)
+
+    if getattr(args, "plan", False):
+        from .planner import plan_continuation
+        plan = plan_continuation(store, _planner_request(args, kind, **source))
+        store.close()
+        return _render_plan(plan, bool(getattr(args, "json", False)))
+
     res = handoff_thread(
         store=store,
         target=source.pop("target", None),
         goal=getattr(args, "goal", None),
         budget=getattr(args, "budget", None),
-        mode=getattr(args, "mode", "bundle"),
+        mode=mode,
         steal=getattr(args, "steal", False),
         output=getattr(args, "output", None) or None,
         bundles_dir=getattr(args, "bundles_dir", None) or None,
         style=style,
-        force_bundle=(kind == "handoff"
-                      or getattr(args, "bundle", False)),
+        force_bundle=force_bundle,
         context_mode=("delta" if getattr(args, "delta", False) else "full"),
+        requested_action=requested,
         **source)
     if getattr(args, "json", False):
         # Machine-readable handoff: the engine already returns a dict, and the
@@ -1627,7 +1741,8 @@ def cmd_switch(args) -> int:
     on error/abort.
     """
     store = Store(args.db)
-    _ensure_fresh(args, store)
+    if not getattr(args, "plan", False):
+        _ensure_fresh(args, store)
 
     target = args.agent
     from .continuity import PROMPT_TARGETS
@@ -1742,8 +1857,9 @@ def cmd_handoff(args) -> int:
     implicitly — `voyager merge` is how you get one.
     """
     store = Store(args.db)
-    _ensure_fresh(args, store,
-                  providers=_scan_scope_for_sessions(store, [args.session]))
+    if not getattr(args, "plan", False):
+        _ensure_fresh(args, store,
+                      providers=_scan_scope_for_sessions(store, [args.session]))
     row = _resolve(store, args.session)
     return _handoff_via_engine(store, args, "handoff",
                                source=row, target=getattr(args, "to", None))
@@ -2536,6 +2652,12 @@ def main(argv=None) -> int:
     sp.add_argument("--budget", help="context budget: compact|balanced|full|auto|Nk|<int>")
     sp.add_argument("--delta", action="store_true",
                     help="use checkpoint-based incremental context (falls back to full if unavailable)")
+    sp.add_argument("--strategy", choices=["auto", "native-resume", "transcript", "bundle"],
+                    default="auto", help="planner action intent (default: auto)")
+    sp.add_argument("--plan", action="store_true",
+                    help="read-only preview of the planner decision; no scan/write/launch")
+    sp.add_argument("--json", action="store_true",
+                    help="machine-readable result, including the compiled context")
     sp.add_argument("--launch", action="store_true", help="launch the target agent with the package")
     sp.set_defaults(func=cmd_handoff)
 
@@ -2584,6 +2706,10 @@ def main(argv=None) -> int:
                          "native session id under the lease)")
     sp.add_argument("--no-launch", action="store_true",
                     help="print what would be launched instead of launching")
+    sp.add_argument("--strategy", choices=["auto", "native-resume", "transcript", "bundle"],
+                    default="auto", help="planner action intent (default: auto)")
+    sp.add_argument("--plan", action="store_true",
+                    help="read-only preview of the planner decision; no scan/write/launch")
     sp.add_argument("--json", action="store_true",
                     help="machine-readable result, including the compiled context")
     sp.add_argument("--output", "-o",
@@ -2760,6 +2886,10 @@ def main(argv=None) -> int:
     sp.add_argument("--launch", action="store_true", help="launch immediately (default: print)")
     sp.add_argument("--no-launch", action="store_true",
                     help="print what would be launched instead of launching")
+    sp.add_argument("--strategy", choices=["auto", "native-resume", "transcript", "bundle"],
+                    default="auto", help="planner action intent (default: auto)")
+    sp.add_argument("--plan", action="store_true",
+                    help="read-only preview of the planner decision; no scan/write/launch")
     sp.add_argument("--json", action="store_true",
                     help="machine-readable result, including the compiled context")
     sp.set_defaults(func=cmd_continue)

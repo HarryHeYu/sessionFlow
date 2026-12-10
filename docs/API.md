@@ -253,6 +253,21 @@ resolution → the handoff engine → render. The lease is consumed via
 forces the Continuation Bundle even for a same-provider member, and
 `--steal` takes over a live lease explicitly.
 
+### Plan (`voyager ... --plan`)
+
+```python
+from voyager.planner import plan_continuation
+
+plan = plan_continuation(store, request)
+plan.as_dict()  # normalized JSON-safe dict; no writes, no scan, no launch
+```
+
+`--plan` is the read-only spelling of the same decision. It reports the planned
+action, context mode, reason/warning codes, predicted side effects and a stable
+fingerprint. Execution recomputes from current state; a preview is advisory and
+is not persisted. `plan_version` is independent of Bridge/Store versions. See
+[SWITCH_PLANNER.md](SWITCH_PLANNER.md) for the full contract.
+
 ### Handoff (`voyager.handoff`)
 
 `voyager handoff <id> --to <agent>` is the *export* spelling of the same

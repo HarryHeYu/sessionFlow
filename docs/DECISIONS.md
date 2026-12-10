@@ -661,3 +661,31 @@ The full contract is in [DELTA_CONTINUATION.md](DELTA_CONTINUATION.md).
 它们对旧标题全部失败；其中一个不是查排名而是**查截断**——同一份正文、
 只换标题，在 300 token 下已登记标题存活、未登记标题被丢弃。变异实验：
 把任一标题从 `SECTION_PRIORITY` 删掉，排名断言与截断断言**同时**失败。
+
+## D23 — Continuation planning is a pure decision layer
+
+**Decision**: R28 adds a deterministic Capability-aware Switch Planner that
+produces a normalized `SwitchPlan` before an action is taken. The Planner is not
+an execution engine: `continuity.handoff_thread()` remains the one path that
+acquires leases, writes pending/bundles/transcripts and launches agents.
+
+**Reason**: `switch`, `continue` and `handoff` need one explainable place to
+reconcile explicit user intent with current capability and state. Duplicating
+that decision in CLI adapters or creating a parallel execution path would make
+preview unreliable and risk silent transport changes.
+
+**Contract**: an explicit action (`native-resume`, `transcript`, `bundle`) is a
+hard intent: if its gate fails the result is `refused`, never a silent change of
+transport. `--delta` is a context-mode request, not an action; R27's observable
+fallback from `delta` to `full` remains legal. Hard gates come from concrete
+session state, adapter/writer contracts, thread resolution, lease and budget.
+Capability-matrix evidence is a warning source only.
+
+**Compatibility**: `plan_version` is additive and independent of Bridge, Store
+and release versions. `--plan` is strictly read-only: no scan, no writes, no
+lease, no launch. No Store schema, Bridge schema, Plugin tool or MCP surface
+changes. `BRIDGE_SCHEMA_VERSION` stays `1`.
+
+**Consequences**: execution results gain additive plan fields while all R27
+fields keep their names and meanings. The full contract is in
+[SWITCH_PLANNER.md](SWITCH_PLANNER.md).

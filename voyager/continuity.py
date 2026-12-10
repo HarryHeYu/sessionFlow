@@ -1603,6 +1603,7 @@ def handoff_thread(
     force_bundle: bool = False,
     bundles_dir: Optional[str] = None,
     context_mode: str = "full",
+    requested_action: str = "auto",
 ) -> Dict[str, Any]:
     """ONE unified orchestration for handing work to another agent.
 
@@ -1658,10 +1659,19 @@ def handoff_thread(
         "delta_event_count": 0,
         "delta_available": None,
         "fallback_reason": None,
+        # R28 additive planner fields. The engine remains the only executor;
+        # these report the deterministic decision it consumed.
+        "plan_version": None,
+        "requested_action": requested_action,
+        "effective_action": None,
+        "plan_fingerprint": None,
+        "planner_warnings": [],
+        "plan_reason_code": None,
     }
     if context_mode not in ("full", "delta"):
         res.update({
             "action": "invalid",
+            "effective_action": "invalid",
             "error_code": "BAD_ARGUMENT",
             "error": "context_mode must be full or delta",
             "exit_code": 2,
@@ -1669,6 +1679,7 @@ def handoff_thread(
         return res
     if src.get("error"):
         res["action"] = "error"
+        res["effective_action"] = "error"
         res["error"] = src["error"]
         res["error_code"] = "INVALID_REFERENCE"
         res["exit_code"] = 2
@@ -1678,6 +1689,7 @@ def handoff_thread(
     members = src["members"]
     if not members:
         res["action"] = "refused"
+        res["effective_action"] = "refused"
         if tid:
             # Say *why* there is nothing to continue: a thread whose members
             # are all retained is a different situation from an empty one.
@@ -1702,6 +1714,72 @@ def handoff_thread(
             "working tree has {0} uncommitted change(s) in {1}".format(
                 snap["dirty_count"], repo_hint))
 
+    # -- R28 planner: pure decision before any side effect -----------------
+    # The Planner says what should happen; this function remains the ONE engine
+    # that leases, writes bundles/transcripts, records pending and returns argv.
+    from .planner import PlanRequest, plan_continuation
+    planner_request = PlanRequest(
+        target_provider=target,
+        thread_id=tid,
+        requested_action=requested_action,
+        requested_context_mode=context_mode,
+        preview=False,
+        launch=bool(target),
+        steal=steal,
+        source=None,
+        sessions=tuple(members) if not tid else (),
+        mode=mode,
+        force_bundle=force_bundle,
+        output=str(output) if output else None,
+        budget=budget,
+    )
+    plan = plan_continuation(store, planner_request)
+    res.update({
+        "plan_version": plan.plan_version,
+        "requested_action": plan.requested_action,
+        "effective_action": plan.effective_action,
+        "plan_fingerprint": plan.fingerprint,
+        "planner_warnings": [w.code for w in plan.warnings],
+        "plan_reason_code": plan.reason_code,
+    })
+    for warning in plan.warnings:
+        if warning.message not in res["warnings"]:
+            res["warnings"].append(warning.message)
+
+    if plan.refusal_reason and plan.refusal_reason != "lease_conflict":
+        reason = plan.refusal_reason
+        if reason in ("bad_argument", "bad_context_mode", "invalid_budget"):
+            res.update({
+                "action": "invalid", "effective_action": "invalid",
+                "error_code": "BAD_ARGUMENT", "error": reason.replace("_", " "),
+                "exit_code": 2,
+            })
+        elif reason in ("thread_not_found", "thread_ambiguous"):
+            res.update({
+                "action": "error", "effective_action": "error",
+                "error_code": reason.upper(), "error": reason.replace("_", " "),
+                "exit_code": 2,
+            })
+        else:
+            res.update({
+                "action": "refused", "effective_action": "refused",
+                "error_code": reason.upper(),
+                "error": reason.replace("_", " "),
+                "exit_code": 1,
+            })
+        return res
+
+    try:
+        tokens = parse_budget(budget)
+    except ValueError as e:
+        res.update({
+            "action": "invalid", "effective_action": "invalid",
+            "error_code": "BAD_ARGUMENT", "error": str(e), "exit_code": 2,
+        })
+        return res
+    if tokens is None and budget and budget.strip().lower() == "auto":
+        tokens = resolve_auto_budget(target)
+
     # -- single-writer lease (D13): only when work changes hands in a thread
     lease_token: Optional[str] = None
     if tid and target:
@@ -1713,11 +1791,13 @@ def handoff_thread(
                 # database condition, not a lease conflict; it used to be
                 # a raw TypeError from `lease["holder"]` (R21/D5).
                 res["action"] = "error"
+                res["effective_action"] = "error"
                 res["error_code"] = "DB_LOCKED"
                 res["error"] = "index database is busy; retry shortly"
                 res["exit_code"] = 1
                 return res
             res["action"] = "refused"
+            res["effective_action"] = "refused"
             res["error_code"] = "LEASE_HELD"
             res["error"] = ("thread {0} is leased to {1} pid={2}, "
                             "heartbeat {3:.0f}s ago".format(
@@ -1745,7 +1825,7 @@ def handoff_thread(
                  # the provider has nothing to resume.
                  and is_live(m)]
     if (resumable and mode == "bundle" and not force_bundle
-            and context_mode != "delta"):
+            and plan.effective_action == "native-resume"):
         cand = max(resumable, key=lambda x: x["updated_at"] or 0)
         if tid:
             _, lease = store.thread_lease_acquire(
@@ -1753,12 +1833,13 @@ def handoff_thread(
                 pid=os.getpid(), steal=True)   # transfer rotates the token
             res["lease_token"] = lease["lease_token"]
         res["action"] = "native-resume"
+        res["effective_action"] = "native-resume"
         res["argv"] = cand["resume_cmd"].split()
         res["launch_supported"] = True
         return res
 
     # -- opt-in transcript transplant (#10, gated) -------------------------
-    if mode == "transcript":
+    if mode == "transcript" and plan.effective_action == "transcript":
         from .writers import write_transcript, writer_supported
         if not writer_supported(target):
             reason = UNSUPPORTED_REASON_SHORT.get(target, "unverified")
@@ -1766,34 +1847,27 @@ def handoff_thread(
                 store.thread_lease_release(tid, lease_token,
                                            reason="transcript-unsupported")
             res["action"] = "refused"
+            res["effective_action"] = "refused"
             res["error"] = ("transcript transplant unsupported for "
                             "{0}: {1}".format(target, reason))
             return res
         if not tid:
             res["action"] = "refused"
+            res["effective_action"] = "refused"
             res["error"] = ("transcript transplant needs a WorkThread — pass "
                             "--thread, or `voyager merge` the sessions first")
             return res
         w = write_transcript(store, tid, target)
         res["action"] = "transcript"
+        res["effective_action"] = "transcript"
         res["argv"] = w["resume_cmd"].split()
         res["native_session_id"] = w["native_session_id"]
         res["launch_supported"] = True
         return res
 
     # -- canonical context (D11 Continuation Bundle / handoff package) -----
-    try:
-        tokens = parse_budget(budget)
-    except ValueError as e:
-        if tid and lease_token:
-            store.thread_lease_release(tid, lease_token, reason="invalid-budget")
-        res["action"] = "invalid"
-        res["error_code"] = "BAD_ARGUMENT"
-        res["error"] = str(e)
-        res["exit_code"] = 2
-        return res
-    if tokens is None and budget and budget.strip().lower() == "auto":
-        tokens = resolve_auto_budget(target)
+    # Budget validation moved above the lease in R28, so an invalid request
+    # never acquires a lease that it then has to release.
 
     # R27: one engine, one context_mode switch. Delta never creates a second
     # handoff path; when unavailable it compiles the legacy full context and
@@ -1868,6 +1942,7 @@ def handoff_thread(
     except OSError as e:
         release_lease("bundle-dir-failed")
         res["action"] = "error"
+        res["effective_action"] = "error"
         res["error_code"] = "BUNDLE_WRITE_FAILED"
         res["error"] = "cannot create bundle directory {0}: {1}".format(
             out.parent, e.strerror or e)
@@ -1878,6 +1953,7 @@ def handoff_thread(
     except OSError as e:
         release_lease("bundle-write-failed")
         res["action"] = "error"
+        res["effective_action"] = "error"
         res["error_code"] = "BUNDLE_WRITE_FAILED"
         res["error"] = "cannot write bundle {0}: {1}".format(
             out, e.strerror or e)
@@ -1918,6 +1994,7 @@ def handoff_thread(
             "no direct launch path for '{0}' — lease released".format(target))
 
     res["action"] = "bundle"
+    res["effective_action"] = "bundle"
     return res
 
 
