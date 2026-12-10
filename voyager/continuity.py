@@ -1746,7 +1746,11 @@ def handoff_thread(
         if warning.message not in res["warnings"]:
             res["warnings"].append(warning.message)
 
-    if plan.refusal_reason and plan.refusal_reason != "lease_conflict":
+    # `transcript_unavailable` is deliberately not short-circuited here: the
+    # existing transcript branch below produces the detailed unsupported reason
+    # and still refuses without falling back to a bundle.
+    if plan.refusal_reason and plan.refusal_reason not in (
+            "lease_conflict", "transcript_unavailable"):
         reason = plan.refusal_reason
         if reason in ("bad_argument", "bad_context_mode", "invalid_budget"):
             res.update({
@@ -1839,7 +1843,9 @@ def handoff_thread(
         return res
 
     # -- opt-in transcript transplant (#10, gated) -------------------------
-    if mode == "transcript" and plan.effective_action == "transcript":
+    if mode == "transcript" and (
+            plan.effective_action == "transcript"
+            or requested_action == "transcript"):
         from .writers import write_transcript, writer_supported
         if not writer_supported(target):
             reason = UNSUPPORTED_REASON_SHORT.get(target, "unverified")
