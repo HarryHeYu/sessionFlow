@@ -32,6 +32,13 @@
 >   reason. Bridge schema stays `1`; Plugin tools stay at seven; R26 and R27
 >   ship together in Core `v1.7.0`.
 >
+> - **R28 — Capability-aware Switch Planner:** a deterministic read-only
+>   decision layer normalizes `switch` / `continue` / `handoff` intent into a
+>   `SwitchPlan` before execution. Explicit actions are never silently
+>   overridden; `--delta` keeps its R27 context-mode fallback. The single
+>   `continuity.handoff_thread()` execution engine is preserved. Store/Bridge
+>   stay unchanged; no release or Plugin tool expansion is part of R28.
+>
 > Order: keep the released baseline installable and consistent. Land any future
 > cross-repo protocol change only after its Core side is installable and its
 > Plugin consumer is accepted.
