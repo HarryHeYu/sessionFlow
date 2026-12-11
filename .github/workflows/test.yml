@@ -274,6 +274,7 @@ jobs:
             tests/test_handoff_convergence.py \
             tests/test_delta_continuation.py \
             tests/test_v170_release.py \
+            tests/test_v180_release.py \
             tests/test_api.py \
             tests/test_docs.py \
             -q --tb=short -rf

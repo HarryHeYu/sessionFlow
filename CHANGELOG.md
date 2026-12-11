@@ -10,6 +10,27 @@ All notable changes to Voyager are documented here. Format loosely follows
 - A short external trial path (`docs/TRY-SESSIONFLOW.md`) and a no-telemetry adoption baseline (`docs/ADOPTION.md`).
 - GitHub issue forms for provider compatibility reports and continuation quality reports, alongside the existing bug report and feature request forms.
 
+## [1.8.0] — 2026-12-11
+
+### Added
+
+- Explainable / Capability-aware Continuation Planning. `switch`, `continue` and `handoff` can now produce a read-only plan before any work is performed, showing the selected action, context mode, reason codes, warnings and expected side effects.
+- `--plan` and `--plan --json` on `switch`, `continue` and `handoff`. Preview mode never scans providers, writes the Store, acquires a lease, attaches pending state, writes a bundle or transcript, writes to a provider, or launches an agent.
+- `--strategy auto|native-resume|transcript|bundle` on those commands. An explicit action is a hard intent: when its gates fail, the command refuses with an actionable reason instead of silently changing transport.
+- Normalized additive plan fields on handoff results: requested and effective action, context mode, fallback reason, plan reason code, planner warnings and a deterministic plan fingerprint.
+
+### Improved
+
+- Automatic planning prefers native resume, then transcript, then bundle, while concrete session capability and adapter/writer contracts remain hard gates. Provider-wide declarations or low verification evidence cannot enable a missing capability.
+- Capability matrix evidence is reported as warnings only. It never overrides a real executable capability and never silently demotes one.
+- `--delta` remains a context mode, not an action. Delta availability and frontier fallback keep the v1.7.0 contract; an unavailable frontier falls back to full continuation with `requested_context_mode`, `effective_context_mode` and `fallback_reason`.
+
+### Compatibility
+
+- No Store schema change, no Bridge schema change and no DB migration. Bridge schema remains `1`; no Bridge op was added, removed or renamed.
+- Plugin v1.4.1 remains the recommended companion and keeps its seven tools. No Plugin release, MCP tool or VS Code UI change is part of this release.
+- No CLI command, provider identity, session ID or existing JSON field was removed. New plan fields are additive and can be ignored by older consumers.
+
 ## [1.7.0] — 2026-12-09
 
 ### Added
