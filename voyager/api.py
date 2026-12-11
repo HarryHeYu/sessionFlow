@@ -253,12 +253,15 @@ BRIDGE_SCHEMA_VERSION = 1
 
 
 def _package_version() -> str:
+    """Report the Core version without trusting the occupied `voyager` name.
+
+    `voyager._version` identifies the installed distribution by the location of
+    this module first, so an unrelated PyPI project also named `voyager` cannot
+    answer for us.
+    """
     try:
-        from importlib.metadata import PackageNotFoundError, version
-        try:
-            return version("voyager")
-        except PackageNotFoundError:
-            return "unknown"
+        from voyager._version import get_version
+        return get_version()
     except Exception:
         return "unknown"
 

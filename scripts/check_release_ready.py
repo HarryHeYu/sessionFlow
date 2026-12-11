@@ -79,10 +79,16 @@ class Gate:
 
 
 def all_install_pins(root: Path, checker=cc) -> dict:
-    """Every pinned version in both READMEs, by filename (never a sample)."""
+    """Every pinned version in maintained docs, by filename (never a sample)."""
     out = {}
-    for name in ("README.md", "README.zh-CN.md"):
-        out[name] = set(checker.INSTALL_PIN.findall(checker._read(root / name)))
+    for name in ("README.md", "README.zh-CN.md", "docs/QUICKSTART.md"):
+        path = root / name
+        if not path.exists():
+            continue
+        text = checker._read(path)
+        pins = set(checker.INSTALL_PIN.findall(text))
+        pins.update(checker.PYPI_PIN.findall(text))
+        out[name] = pins
     return out
 
 

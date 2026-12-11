@@ -1,8 +1,8 @@
 """Where the version comes from — one answer, no second constant.
 
-Installed, the answer is the **distribution metadata** (`pip show voyager`,
+Installed, the answer is the **distribution metadata** (`pip show sessionflow`,
 `importlib.metadata.version`), which is what a bug report needs and what the
-release actually shipped.
+release actually shipped. The import package and CLI remain `voyager`.
 
 Run from a source checkout that was never installed, there is no metadata to
 read — `*.egg-info/` is gitignored, so a fresh clone has none.  In that case the
@@ -20,12 +20,12 @@ import re
 from pathlib import Path
 from typing import Optional
 
-#: Names the distribution may be installed under.  `voyager` is the current one;
-#: `sessionflow` is the name the project would need in order to publish (the
-#: `voyager` name on PyPI belongs to Spotify's approximate-nearest-neighbour
-#: library, so it can never be ours).  Kept only as a fallback — see
-#: `_from_metadata`, which prefers the distribution that actually owns this file.
-DIST_NAMES = ("voyager", "sessionflow")
+#: Names the distribution may be installed under.  `sessionflow` is the PyPI
+#: distribution; `voyager` is kept only for legacy VCS installs.  The `voyager`
+#: name on PyPI belongs to Spotify's approximate-nearest-neighbour library, so
+#: a named lookup must never trust it.  See `_from_metadata`, which prefers the
+#: distribution that actually owns this file.
+DIST_NAMES = ("sessionflow", "voyager")
 
 #: What to report when neither source answers.  Should not happen in a normal
 #: install or checkout; saying so is better than inventing a number.
@@ -37,7 +37,7 @@ def _owns_this_module(dist: object) -> bool:
 
     This is the reliable way to identify ourselves.  Looking the version up by
     *name* is not: a different, unrelated package called `voyager` exists on
-    PyPI, so `version("voyager")` can answer for the wrong project when both are
+    PyPI, so a name-based lookup can answer for the wrong project when both are
     installed — and it answers for nobody once this one is renamed.
 
     Ownership has to be checked by **location**, not by the file's name in the

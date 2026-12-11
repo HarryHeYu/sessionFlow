@@ -10,6 +10,35 @@ All notable changes to Voyager are documented here. Format loosely follows
 - A short external trial path (`docs/TRY-SESSIONFLOW.md`) and a no-telemetry adoption baseline (`docs/ADOPTION.md`).
 - GitHub issue forms for provider compatibility reports and continuation quality reports, alongside the existing bug report and feature request forms.
 
+## [1.8.1] — 2026-12-11
+
+### Added
+
+- Final Python distribution identity: `sessionflow` on PyPI, while the import
+  package and CLI remain `voyager`. The canonical contract is in
+  `docs/distribution.md`.
+- Trusted Publishing workflow using GitHub Actions OIDC and
+  `pypa/gh-action-pypi-publish@release/v1`, with separate `testpypi` and `pypi`
+  environments. No long-lived PyPI token is stored.
+- Distribution-contract tests and release consistency checks for metadata,
+  entry points, install family, name-conflict avoidance and artifact identity.
+
+### Changed
+
+- Version metadata is resolved without looking up the occupied `voyager`
+  distribution name. `--version` and `voyager integration-info --json` keep
+  reporting the correct Core version.
+- `docs/pypi-checklist.md` now documents Trusted Publishing instead of API
+  tokens, and `docs/distribution.md` defines the safe first-use path.
+
+### Compatibility
+
+- Packaging and onboarding only. No Continuity Engine, Store schema, Bridge
+  schema, provider, CLI command, session ID or Plugin tool change.
+- Plugin v1.4.1 remains compatible; Bridge schema remains `1`.
+- The GitHub `v1.8.0` tag and assets remain immutable. This version is a new
+  artifact identity, not a re-publication of `v1.8.0`.
+
 ## [1.8.0] — 2026-12-11
 
 ### Added

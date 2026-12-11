@@ -1,0 +1,149 @@
+name: publish
+
+# Publish already-built GitHub Release artifacts to TestPyPI or PyPI with
+# GitHub Actions OIDC Trusted Publishing. No long-lived API token is used.
+#
+# The workflow is intentionally dispatch-only: production publication must
+# follow TestPyPI proof, clean install, metadata approval and green CI.
+
+on:
+  workflow_dispatch:
+    inputs:
+      target:
+        description: "Publishing target"
+        required: true
+        default: testpypi
+        type: choice
+        options:
+          - testpypi
+          - pypi
+      tag:
+        description: "Exact release tag, e.g. v1.8.1"
+        required: true
+        type: string
+
+permissions:
+  contents: read
+
+concurrency:
+  group: publish-${{ inputs.target }}-${{ inputs.tag }}
+  cancel-in-progress: false
+
+jobs:
+  publish:
+    name: publish ${{ inputs.target }} from ${{ inputs.tag }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    environment:
+      name: ${{ inputs.target == 'pypi' && 'pypi' || 'testpypi' }}
+      url: ${{ inputs.target == 'pypi' && 'https://pypi.org/p/sessionflow' || 'https://test.pypi.org/project/sessionflow/' }}
+    permissions:
+      id-token: write
+      contents: read
+    env:
+      GH_TOKEN: ${{ github.token }}
+      RELEASE_TAG: ${{ inputs.tag }}
+    steps:
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Install verification tools
+        run: python -m pip install --upgrade pip twine
+
+      - name: Download the GitHub Release artifacts
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p dist
+          gh release download "$RELEASE_TAG" \
+            --repo "${{ github.repository }}" \
+            --dir dist \
+            --pattern '*.whl' \
+            --pattern '*.tar.gz'
+          ls -l dist
+
+      - name: Verify artifact identity before upload
+        shell: bash
+        run: |
+          set -euo pipefail
+          python - <<'PY'
+          import glob, hashlib, os, re, tarfile, zipfile
+
+          want_version = os.environ["RELEASE_TAG"].lstrip("v")
+          want_distribution = "sessionflow"
+          dist = "dist"
+          wheels = sorted(glob.glob(os.path.join(dist, "*.whl")))
+          sdists = sorted(glob.glob(os.path.join(dist, "*.tar.gz")))
+          if len(wheels) != 1 or len(sdists) != 1:
+              raise SystemExit(f"expected one wheel and one sdist: {wheels} {sdists}")
+
+          def canonical(name):
+              return re.sub(r"[-_.]+", "-", name).lower().replace("-", "")
+
+          def metadata_lines(text):
+              return dict(
+                  line.split(": ", 1)
+                  for line in text.splitlines()
+                  if ": " in line and not line.startswith(" ")
+              )
+
+          with zipfile.ZipFile(wheels[0]) as z:
+              names = z.namelist()
+              meta_name = next(n for n in names if n.endswith(".dist-info/METADATA"))
+              meta = metadata_lines(z.read(meta_name).decode("utf-8", "replace"))
+              entry_name = next(n for n in names if n.endswith(".dist-info/entry_points.txt"))
+              entries = z.read(entry_name).decode("utf-8", "replace")
+              top_name = next(n for n in names if n.endswith(".dist-info/top_level.txt"))
+              top = z.read(top_name).decode("utf-8", "replace").split()
+              record = next(n for n in names if n.endswith(".dist-info/RECORD"))
+
+          if canonical(meta["Name"]) != canonical(want_distribution):
+              raise SystemExit(f"wheel name {meta['Name']!r} is not {want_distribution!r}")
+          if meta["Version"] != want_version:
+              raise SystemExit(f"wheel version {meta['Version']!r} != tag {want_version!r}")
+          if "voyager = voyager.cli:main" not in entries:
+              raise SystemExit("console script voyager is missing")
+          if "voyager-mcp = voyager.mcp_server:main" not in entries:
+              raise SystemExit("console script voyager-mcp is missing")
+          if "voyager" not in top:
+              raise SystemExit(f"import package missing from top_level: {top}")
+          if not any(n.endswith("voyager/_version.py") for n in names):
+              raise SystemExit("voyager/_version.py is missing from the wheel")
+          if not record:
+              raise SystemExit("wheel RECORD is missing")
+
+          with tarfile.open(sdists[0]) as t:
+              members = t.getnames()
+              pkg_info = next(n for n in members if n.endswith("/PKG-INFO"))
+              handle = t.extractfile(pkg_info)
+              assert handle is not None
+              smeta = metadata_lines(handle.read().decode("utf-8", "replace"))
+
+          if canonical(smeta["Name"]) != canonical(want_distribution):
+              raise SystemExit(f"sdist name {smeta['Name']!r} is not {want_distribution!r}")
+          if smeta["Version"] != want_version:
+              raise SystemExit(f"sdist version {smeta['Version']!r} != tag {want_version!r}")
+
+          for path in (wheels[0], sdists[0]):
+              digest = hashlib.sha256(open(path, "rb").read()).hexdigest()
+              print(f"{os.path.basename(path)} {digest}")
+          print(f"identity OK: {want_distribution} {want_version}; import=voyager; CLI=voyager")
+          PY
+
+      - name: Check artifact rendering
+        run: python -m twine check dist/*
+
+      - name: Publish to TestPyPI
+        if: inputs.target == 'testpypi'
+        uses: pypa/gh-action-pypi-publish@release/v1
+        with:
+          repository-url: https://test.pypi.org/legacy/
+          packages-dir: dist
+
+      - name: Publish to PyPI
+        if: inputs.target == 'pypi'
+        uses: pypa/gh-action-pypi-publish@release/v1
+        with:
+          packages-dir: dist

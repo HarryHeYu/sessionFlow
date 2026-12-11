@@ -141,10 +141,12 @@ pipx install "voyager[all] @ git+https://github.com/HarryHeYu/sessionFlow.git@v1
 python -m pip install "voyager[all] @ git+https://github.com/HarryHeYu/sessionFlow.git@v1.8.0"
 ```
 
-**Voyager is not on PyPI.** The `voyager` name there belongs to an unrelated
-nearest-neighbour search library, so a bare `pip install voyager` installs the
-wrong project — always use the `@ git+…` form above. Publishing under a final
-name is tracked in `CHANGELOG.md`.
+**Voyager is not yet published on PyPI.** The `voyager` name there belongs to an
+unrelated nearest-neighbour search library, so a bare `pip install voyager`
+installs the wrong project — always use the `@ git+…` form above. The selected
+PyPI distribution name is `sessionflow`; see the
+[distribution contract](docs/distribution.md). The maintained install command
+changes only after the production package has been verified.
 
 The `@v1.8.0` pins the currently published release tag, which is what makes a
 reinstall reproducible and is what the released DSH plugin recommends. Drop the

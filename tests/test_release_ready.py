@@ -23,24 +23,37 @@ def make_tree(tmp_path, *, version=VERSION, pin=VERSION, extra_pin=None,
               changelog=VERSION, current=VERSION, notes=True):
     root = tmp_path / "core"
     (root / "docs" / "releases").mkdir(parents=True)
+    (root / ".github" / "workflows").mkdir(parents=True)
     (root / "pyproject.toml").write_text(
-        '[project]\nversion = "%s"\n' % version, encoding="utf-8")
+        '[project]\nname = "sessionflow"\nversion = "%s"\n' % version,
+        encoding="utf-8")
     (root / "CHANGELOG.md").write_text(
         "## [%s] — 2026-11-13\n\n## [1.3.1] — 2026-11-11\n" % changelog,
         encoding="utf-8")
+    pins = ['pipx install "voyager @ git+https://github.com/HarryHeYu/'
+            'sessionFlow.git@v%s"' % pin]
+    if extra_pin:
+        pins.append('pip install "voyager @ git+https://github.com/'
+                    'HarryHeYu/sessionFlow.git@v%s"' % extra_pin)
     for name, label in (("README.md", "**Current release**"),
                         ("README.zh-CN.md", "**当前版本**")):
-        pins = ['pipx install "voyager @ git+https://github.com/HarryHeYu/'
-                'sessionFlow.git@v%s"' % pin]
-        if extra_pin:
-            pins.append('pip install "voyager @ git+https://github.com/'
-                        'HarryHeYu/sessionFlow.git@v%s"' % extra_pin)
         (root / name).write_text(
             "| %s | [v%s](https://github.com/o/r/releases/tag/v%s) |\n%s\n"
             % (label, current, current, "\n".join(pins)), encoding="utf-8")
+    (root / "docs" / "QUICKSTART.md").write_text(
+        "\n".join(pins) + "\n", encoding="utf-8")
+    (root / "docs" / "distribution.md").write_text(
+        "# Distribution contract\n\n"
+        "| Python distribution | `sessionflow` |\n"
+        "| Python import package | `voyager` |\n"
+        "| CLI executable | `voyager` |\n"
+        "| Local state directory | `~/.voyager` |\n",
+        encoding="utf-8")
+    (root / ".github" / "workflows" / "test.yml").write_text(
+        "env:\n  EXPECTED_DISTRIBUTION_NAME: sessionflow\n", encoding="utf-8")
     if notes:
         (root / "docs" / "releases" / ("v%s.md" % version)).write_text(
-            "# notes\n", encoding="utf-8")
+            "# notes\n\nDistribution: sessionflow\n", encoding="utf-8")
     plugin = tmp_path / "plugin"
     (plugin / "src").mkdir(parents=True)
     (plugin / "src" / "bridge.ts").write_text(

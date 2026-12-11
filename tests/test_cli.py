@@ -862,14 +862,16 @@ def test_version_reports_the_installed_distribution(capsys):
     The expected value is read from the same metadata a bug report would use, so
     this cannot pass by two constants happening to match.
     """
-    from importlib.metadata import version
+    from voyager._version import get_version
 
     with pytest.raises(SystemExit) as e:
         main(["--version"])
     assert e.value.code == 0, "--version must exit 0"
 
     out = capsys.readouterr().out.strip()
-    assert out == "voyager {0}".format(version("voyager")), out
+    # Never look up `version("voyager")`: that PyPI name belongs to an
+    # unrelated project.  The owning distribution is resolved by file location.
+    assert out == "voyager {0}".format(get_version()), out
 
 
 def test_version_works_without_an_index(tmp_path, capsys):
@@ -881,12 +883,12 @@ def test_version_works_without_an_index(tmp_path, capsys):
     assert not db.exists(), "--version created an index"
 
 
-def test_dunder_version_agrees_with_the_distribution():
+def test_dunder_version_agrees_with_the_owning_distribution():
     """If `voyager.__version__` exists it must be the same number."""
     import voyager
-    from importlib.metadata import version
+    from voyager._version import get_version
 
-    assert voyager.__version__ == version("voyager")
+    assert voyager.__version__ == get_version()
 
 
 def test_bare_voyager_prints_a_landing_page(capsys):

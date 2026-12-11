@@ -121,8 +121,8 @@ true on a date; it is not a description of the product and is not updated.
 |---|---|---|---|
 | [../CHANGELOG.md](../CHANGELOG.md) | RELEASE_HISTORY | everyone | maintained |
 | [releases/](releases/) | RELEASE_HISTORY | maintainer | frozen — one file per release, plus per-round reports |
-| [distribution.md](distribution.md) | DEVELOPER_GUIDE | maintainer | maintained |
-| [pypi-checklist.md](pypi-checklist.md) | DEVELOPER_GUIDE | maintainer | maintained |
+| [distribution.md](distribution.md) | CONTRACT | maintainer / user | maintained — canonical distribution identity, install and first-use contract |
+| [pypi-checklist.md](pypi-checklist.md) | DEVELOPER_GUIDE | maintainer | maintained — Trusted Publishing gates; no long-lived token |
 | [MAINTENANCE.md](MAINTENANCE.md) | DEVELOPER_GUIDE | maintainer | maintained — known issues, compatibility matrix, release checklist, roadmap |
 
 `releases/` holds `v1.0.0-rc1.md`, `v1.0.0-rc2.md`, `v1.0.0.md`,

@@ -9,6 +9,9 @@ on:
 permissions:
   contents: read
 
+env:
+  EXPECTED_DISTRIBUTION_NAME: sessionflow
+
 concurrency:
   group: tests-${{ github.ref }}
   cancel-in-progress: true
@@ -88,7 +91,7 @@ jobs:
 
   core-only:
     # The core install must work with zero optional dependencies: `pip install
-    # voyager` gives a working CLI, and only the MCP server needs the [mcp] extra.
+    # sessionflow` gives a working CLI, and only the MCP server needs the [mcp] extra.
     name: core install (no extras) on py${{ matrix.python-version }}
     runs-on: ubuntu-latest
     timeout-minutes: 20
@@ -288,6 +291,67 @@ jobs:
 
       - name: R28 mutation gate M1-M10
         run: python scripts/check_r28_mutations.py
+
+  distribution-contract:
+    # R29 makes the distribution name different from the import package and
+    # CLI. A full suite alone cannot prove identity, metadata and publishing
+    # gates stayed aligned, so this lane pins them explicitly.
+    name: distribution contract + package build on py3.13 linux
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.13"
+          cache: pip
+
+      - name: Install (all extras + build tools)
+        run: |
+          python -m pip install --upgrade pip
+          python -m pip install -e ".[all,dev]"
+          python -m pip install build twine
+
+      - name: Distribution contract tests
+        run: |
+          python -m pytest \
+            tests/test_r29_distribution.py \
+            tests/test_cli.py \
+            tests/test_docs.py \
+            -q --tb=short -rf
+          echo "distribution contract: PASS"
+
+      - name: Build and check distributions
+        shell: bash
+        run: |
+          python -m build --outdir "${RUNNER_TEMP}/dist"
+          python -m twine check "${RUNNER_TEMP}"/dist/*
+          python - <<'PY'
+          import glob, os, re, tarfile, zipfile
+
+          want = os.environ["EXPECTED_DISTRIBUTION_NAME"]
+          def canonical(name):
+              return re.sub(r"[-_.]+", "-", name).lower().replace("-", "")
+
+          wheels = glob.glob(os.path.join(os.environ["RUNNER_TEMP"], "dist", "*.whl"))
+          assert len(wheels) == 1, wheels
+          with zipfile.ZipFile(wheels[0]) as z:
+              names = z.namelist()
+              meta = next(n for n in names if n.endswith(".dist-info/METADATA"))
+              text = z.read(meta).decode("utf-8", "replace")
+              name = re.search(r"^Name: (.+)$", text, re.MULTILINE).group(1)
+              assert canonical(name) == canonical(want), (name, want)
+              entries = next(n for n in names if n.endswith(".dist-info/entry_points.txt"))
+              ep = z.read(entries).decode("utf-8", "replace")
+              assert "voyager = voyager.cli:main" in ep, ep
+              assert "voyager-mcp = voyager.mcp_server:main" in ep, ep
+              top = next(n for n in names if n.endswith(".dist-info/top_level.txt"))
+              assert "voyager" in z.read(top).decode("utf-8", "replace").split()
+          print("wheel identity OK:", name)
+          PY
 
   macos-smoke:
     # A platform-independent wheel is not proof of macOS execution. This job
