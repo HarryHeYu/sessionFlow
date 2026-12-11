@@ -62,13 +62,13 @@ See the [causal continuity protocol](docs/causal-continuity-benchmark.md) and th
 
 | Start here | |
 |---|---|
-| **Install** | `pipx install "voyager[all] @ git+https://github.com/HarryHeYu/sessionFlow.git@v1.7.0"` — [details](#install) |
-| **Current release** | [v1.7.0](https://github.com/HarryHeYu/sessionFlow/releases/tag/v1.7.0) · Python ≥ 3.10 · Windows / macOS / Linux |
+| **Install** | `pipx install "voyager[all] @ git+https://github.com/HarryHeYu/sessionFlow.git@v1.8.0"` — [details](#install) |
+| **Current release** | [v1.8.0](https://github.com/HarryHeYu/sessionFlow/releases/tag/v1.8.0) · Python ≥ 3.10 · Windows / macOS / Linux |
 | **Verification truth** | [Canonical verification matrix](docs/verification-matrix.md) separates UNIT, INTEGRATION, historical live, R16/R17-only, BLOCKED and NOT VERIFIED claims. |
 | **Maintaining it** | [Known issues, compatibility matrix, release checklist](docs/MAINTENANCE.md) |
 | **Try / feedback** | [5-minute path](docs/TRY-SESSIONFLOW.md) · [issue forms](https://github.com/HarryHeYu/sessionFlow/issues/new/choose) |
 
-> **Current release:** Core 1.7.0 is published as tag `v1.7.0` with wheel and sdist assets. The pins above install that immutable tag. Work still in development lives on `main` or a candidate branch and is never represented here as the published release.
+> **Current release:** Core 1.8.0 is published as tag `v1.8.0` with wheel and sdist assets. The pins above install that immutable tag. Work still in development lives on `main` or a candidate branch and is never represented here as the published release.
 
 ## Verification boundary
 
@@ -135,10 +135,10 @@ Voyager makes that history *one* thing you can query.
 
 ```sh
 # isolated CLI install — no virtualenv juggling (recommended)
-pipx install "voyager[all] @ git+https://github.com/HarryHeYu/sessionFlow.git@v1.7.0"
+pipx install "voyager[all] @ git+https://github.com/HarryHeYu/sessionFlow.git@v1.8.0"
 
 # or with pip (user-level); `python -m pip` on Windows, where `pip` may not be on PATH
-python -m pip install "voyager[all] @ git+https://github.com/HarryHeYu/sessionFlow.git@v1.7.0"
+python -m pip install "voyager[all] @ git+https://github.com/HarryHeYu/sessionFlow.git@v1.8.0"
 ```
 
 **Voyager is not on PyPI.** The `voyager` name there belongs to an unrelated
@@ -146,13 +146,13 @@ nearest-neighbour search library, so a bare `pip install voyager` installs the
 wrong project — always use the `@ git+…` form above. Publishing under a final
 name is tracked in `CHANGELOG.md`.
 
-The `@v1.7.0` pins the currently published release tag, which is what makes a
+The `@v1.8.0` pins the currently published release tag, which is what makes a
 reinstall reproducible and is what the released DSH plugin recommends. Drop the
-`@v1.7.0` to follow `main` (which may carry unpublished changes) instead. Check the
+`@v1.8.0` to follow `main` (which may carry unpublished changes) instead. Check the
 installed version with:
 
 ```sh
-voyager --version        # must print 1.7.0
+voyager --version        # must print 1.8.0
 ```
 
 > **Upgrading from v1.2.0 (or v1.1.0) needs no migration.** Your index is read as-is: no
@@ -160,24 +160,24 @@ voyager --version        # must print 1.7.0
 > own speed. Rolling back is safe because nothing was migrated — v1.1.0 reads
 > the same database and ignores the extra index.
 
-> **Core 1.7.0 is the current published release.** It ships WorkThread
-> checkpoints, structured current task state and checkpoint-based Delta
-> Continuation. `voyager thread checkpoint` records the goal, decisions,
-> constraints, TODO, blockers and last verification; `continue --delta`,
-> `switch --delta` and `handoff --delta` carry that state plus only canonical
-> evidence after the checkpoint frontier. Full continuation remains the
-> default, and no-checkpoint or legacy-checkpoint threads fall back to full
-> with an explicit reason. The change list is under `[1.7.0]` in `CHANGELOG.md`
-> and `docs/releases/v1.7.0.md`; the recommended DSH plugin release remains
-> v1.4.1 (v1.4.0 remains functionally compatible).
+> **Core 1.8.0 is the current published release.** It ships Explainable /
+> Capability-aware Continuation Planning. `switch`, `continue` and `handoff`
+> can produce a read-only plan with the selected action, context mode, reason
+> codes, warnings and expected side effects before execution. `--strategy`
+> makes an action explicit, and explicit actions refuse when their hard gates
+> fail instead of silently changing transport. `--plan` never scans providers,
+> writes the Store, acquires a lease, writes a bundle or transcript, writes to
+> a provider, or launches an agent. The change list is under `[1.8.0]` in
+> `CHANGELOG.md` and `docs/releases/v1.8.0.md`; the recommended DSH plugin
+> release remains v1.4.1 (v1.4.0 remains functionally compatible).
 
 `[all]` = DSH support (`zstandard`) + MCP server (`mcp`). The two are
 optional and only needed for those features:
 
 ```sh
-pip install "voyager @ git+https://github.com/HarryHeYu/sessionFlow.git@v1.7.0"          # core
-pip install "voyager[dsh] @ git+https://github.com/HarryHeYu/sessionFlow.git@v1.7.0"     # + DSH
-pip install "voyager[mcp] @ git+https://github.com/HarryHeYu/sessionFlow.git@v1.7.0"     # + MCP server
+pip install "voyager @ git+https://github.com/HarryHeYu/sessionFlow.git@v1.8.0"          # core
+pip install "voyager[dsh] @ git+https://github.com/HarryHeYu/sessionFlow.git@v1.8.0"     # + DSH
+pip install "voyager[mcp] @ git+https://github.com/HarryHeYu/sessionFlow.git@v1.8.0"     # + MCP server
 ```
 
 Working on Voyager itself:
@@ -694,7 +694,7 @@ DeepSeek Harness integration: <https://github.com/HarryHeYu/dsh-sessionflow>
 plugin that exposes search, current work, continuation, merge and evidence
 verification as seven `sessionflow_*` tools, so a DSH agent can pick up work
 from Codex, Claude Code, Grok and the rest without leaving the harness. Its
-current release is **plugin v1.4.1**, tested against **core v1.7.0** over
+current release is **plugin v1.4.1**, tested against **core v1.8.0** over
 **bridge schema 1** — the two repos are versioned independently, and the schema
 is what actually binds them.
 

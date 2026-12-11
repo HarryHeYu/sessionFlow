@@ -6,10 +6,11 @@
 > is kept as-is. The live plan is driven by the published baseline and by
 > GitHub issues, not by the old phase list.
 >
-> - **Current released baseline:** Core `v1.7.0` / Plugin `v1.4.1`.
+> - **Current released baseline:** Core `v1.8.0` / Plugin `v1.4.1`.
 > - **Recent hardening:** R20–R25 reliability and Codex surface fixes are
 >   released. R26/R27 add checkpoint state and checkpoint-based delta
->   continuation, released together in Core `v1.7.0`. Bridge stays 1.
+>   continuation, released together in Core `v1.7.0`; R28 capability-aware
+>   planning ships in Core `v1.8.0`. Bridge stays 1.
 > - **Current verification debt:**
 >   - real DSH provenance store-level acceptance (classifier implemented;
 >     real-index acceptance NOT VERIFIED);
@@ -37,7 +38,7 @@
 >   `SwitchPlan` before execution. Explicit actions are never silently
 >   overridden; `--delta` keeps its R27 context-mode fallback. The single
 >   `continuity.handoff_thread()` execution engine is preserved. Store/Bridge
->   stay unchanged; no release or Plugin tool expansion is part of R28.
+>   stay unchanged; R28 ships in Core `v1.8.0` with no Plugin tool expansion.
 >
 > Order: keep the released baseline installable and consistent. Land any future
 > cross-repo protocol change only after its Core side is installable and its

@@ -514,7 +514,7 @@ def test_r26_docs_and_budget_contract_are_consistent():
     budget = (repo / "voyager" / "budget.py").read_text(encoding="utf-8")
 
     assert "WORKTHREAD_STATE.md" in index
-    assert "Core `v1.7.0` / Plugin `v1.4.1`" in roadmap
+    assert "Core `v1.8.0` / Plugin `v1.4.1`" in roadmap
     for token in ("state_json", "through_ts", "voyager thread status",
                   "voyager thread checkpoint", "append-only",
                   "Bridge schema remains `1`"):
