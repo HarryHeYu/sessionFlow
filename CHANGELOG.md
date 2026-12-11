@@ -7,6 +7,7 @@ All notable changes to Voyager are documented here. Format loosely follows
 
 ### Added
 
+- Additive Agent-facing continuation metadata: `current_work` exposes a lightweight checkpoint summary and `current_work` / `continue_context` expose the canonical read-only planner projection. Bridge schema remains 1, Store schema is unchanged, and execution still uses the single handoff engine.
 - A short external trial path (`docs/TRY-SESSIONFLOW.md`) and a no-telemetry adoption baseline (`docs/ADOPTION.md`).
 - GitHub issue forms for provider compatibility reports and continuation quality reports, alongside the existing bug report and feature request forms.
 

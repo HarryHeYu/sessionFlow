@@ -62,6 +62,15 @@ checkpoint state, its watermark, current runtime facts and a lightweight
 `delta_since_checkpoint` summary. It never scans providers or takes a lease.
 The stdio bridge exposes it as `thread_status`; Bridge schema remains `1`.
 
+`current_work(db, ..., delta=False)` and `continue_context(..., delta=False)`
+add an optional read-only `plan` projection. It is the canonical
+`SwitchPlan.as_dict()` produced by `plan_continuation(..., preview=True)`: no
+scan, lease, pending attach, bundle/transcript write, provider write or launch.
+`current_work` also carries a lightweight `checkpoint_summary` (id, watermark,
+goal, decisions, constraints, TODO and blockers) and never copies the full
+current-state document. Existing callers ignore both fields; Bridge schema
+remains `1`.
+
 Handoff results include additive context-mode fields:
 `requested_context_mode`, `effective_context_mode`, `checkpoint_id`,
 `delta_event_count`, `delta_available` and `fallback_reason`. Raw frontier
