@@ -19,14 +19,14 @@
 |---|---|
 | **是什么** | 在编码 Agent 已经写到磁盘上的会话历史之上，加一层本地索引 + 接续层。 |
 | **为什么用** | 你的历史分散在九种格式里。sessionFlow 让它变成一件可以检索、总结、导出、接续的东西——而且接续包里的每一条结论都标着它出自哪个事件，可以核对。 |
-| **安装** | `pipx install "voyager[all] @ git+https://github.com/HarryHeYu/sessionFlow.git@v1.8.0"` —— [详见](#安装) |
+| **安装** | `pipx install "voyager[all] @ git+https://github.com/HarryHeYu/sessionFlow.git@v1.8.1"` —— [详见](#安装) |
 | **2 分钟试用** | `voyager demo` —— 合成数据，不需要任何 Agent —— [快速上手](#快速上手) · [5 分钟上手指南](docs/QUICKSTART.md) |
 | **最短试用路径** | [五分钟试用](docs/TRY-SESSIONFLOW.md) —— 先跑合成 demo，再决定是否扫描真实历史 |
-| **当前版本** | [v1.8.0](https://github.com/HarryHeYu/sessionFlow/releases/tag/v1.8.0) · Python ≥ 3.10 · Windows / macOS / Linux |
+| **当前版本** | [v1.8.1](https://github.com/HarryHeYu/sessionFlow/releases/tag/v1.8.1) · Python ≥ 3.10 · Windows / macOS / Linux |
 | **已知限制** | Native resume **尚未**端到端验证 —— 见 [支持的平台](#支持的平台) |
 | **反馈** | [Issue 表单](https://github.com/HarryHeYu/sessionFlow/issues/new/choose) —— bug / provider 兼容 / 接续质量 / 功能建议 |
 
-> **当前正式版：** Core 1.8.0 已作为 `v1.8.0` Tag 发布，并附 wheel 与 sdist 资产。上面的安装命令安装的就是这个不可变 Tag。仍在开发中的改动位于 `main` 或候选分支，不会在此处被当作已发布版本。
+> **当前正式版：** Core 1.8.1 已作为 `v1.8.1` Tag 发布，并附 wheel 与 sdist 资产。上面的安装命令安装的就是这个不可变 Tag。仍在开发中的改动位于 `main` 或候选分支，不会在此处被当作已发布版本。
 
 ### 它主要解决三件事
 
@@ -113,10 +113,10 @@ JSONL。你每天都在跨这些工具干活——Voyager 把这些历史变成*
 
 ```sh
 # 用 pipx 装成独立 CLI（推荐，不用折腾虚拟环境）
-pipx install "voyager[all] @ git+https://github.com/HarryHeYu/sessionFlow.git@v1.8.0"
+pipx install "voyager[all] @ git+https://github.com/HarryHeYu/sessionFlow.git@v1.8.1"
 
 # 或者用 pip 装到用户目录（Windows 上用 `python -m pip`，`pip` 常常不在 PATH 里）
-python -m pip install "voyager[all] @ git+https://github.com/HarryHeYu/sessionFlow.git@v1.8.0"
+python -m pip install "voyager[all] @ git+https://github.com/HarryHeYu/sessionFlow.git@v1.8.1"
 ```
 
 **Voyager 尚未发布到 PyPI。** PyPI 上的 `voyager` 是一个毫不相干的最近邻搜索库，
@@ -124,32 +124,32 @@ python -m pip install "voyager[all] @ git+https://github.com/HarryHeYu/sessionFl
 已选定的 PyPI 分发名是 `sessionflow`，见[分发契约](docs/distribution.md)；
 只有在正式包验证通过后，维护的安装命令才会切换。
 
-`@v1.8.0` 是当前已发布版本的 tag，重装才能装到同一份代码，已发布的插件报错
-信息里推荐的也是它；去掉 `@v1.8.0` 就是跟 `main` 走（其中可能含尚未发布的改动）。
+`@v1.8.1` 是当前已发布版本的 tag，重装才能装到同一份代码，已发布的插件报错
+信息里推荐的也是它；去掉 `@v1.8.1` 就是跟 `main` 走（其中可能含尚未发布的改动）。
 确认装到的版本：
 
 ```sh
-voyager --version        # 应当输出 1.8.0
+voyager --version        # 应当输出 1.8.1
 ```
 
 > **从 v1.2.0（或 v1.1.0）升级不需要迁移。** 索引原样读取：不改任何行，
 > 唯一区别是新版本给自己加了一个索引。回滚同样安全——v1.1.0 读同一个库，
 > 只是忽略那个多出来的索引。
 
-> **Core 1.8.0 是当前已发布版本**。它交付可解释、能力感知的接续规划。
+> **Core 1.8.1 是当前已发布版本**。它交付可解释、能力感知的接续规划。
 > `switch`、`continue` 与 `handoff` 可在执行前生成只读 plan，显示选定的动作、
 > context mode、原因码、警告与预期副作用；`--strategy` 可显式指定动作，硬门
 > 不满足时会明确拒绝，而不是静默切换 transport。`--plan` 不扫描 provider、不写
 > Store、不租锁、不写 bundle 或 transcript、不写 provider，也不会启动 Agent。
-> 改动清单见 `CHANGELOG.md` 的 `[1.8.0]` 与 `docs/releases/v1.8.0.md`；
+> 改动清单见 `CHANGELOG.md` 的 `[1.8.1]` 与 `docs/releases/v1.8.1.md`；
 > 推荐 DSH 插件版本仍为 v1.4.1（v1.4.0 仍功能兼容）。
 
 `[all]` = DSH 支持（`zstandard`）+ MCP server（`mcp`），两者都是可选能力：
 
 ```sh
-pip install "voyager @ git+https://github.com/HarryHeYu/sessionFlow.git@v1.8.0"          # 核心
-pip install "voyager[dsh] @ git+https://github.com/HarryHeYu/sessionFlow.git@v1.8.0"     # + DSH
-pip install "voyager[mcp] @ git+https://github.com/HarryHeYu/sessionFlow.git@v1.8.0"     # + MCP server
+pip install "voyager @ git+https://github.com/HarryHeYu/sessionFlow.git@v1.8.1"          # 核心
+pip install "voyager[dsh] @ git+https://github.com/HarryHeYu/sessionFlow.git@v1.8.1"     # + DSH
+pip install "voyager[mcp] @ git+https://github.com/HarryHeYu/sessionFlow.git@v1.8.1"     # + MCP server
 ```
 
 想改 Voyager 本身：
