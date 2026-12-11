@@ -32,7 +32,6 @@ CURRENT_WORK_PLAN = '''        out["plan"] = _continuation_plan(
             goal=goal,
             budget=budget,
             delta=delta,
-            source="api:current_work",
             thread_ambiguous=bool(resolved.get("status") == "ambiguous"),
             thread_not_found=bool(resolved.get("not_found")),
         )

@@ -384,7 +384,7 @@ def _sessions_for_repo_scope(store: Store, repo: Optional[str]):
 def _continuation_plan(store: Store, *, thread_id: Optional[str],
                        sessions: List[str], target: Optional[str],
                        goal: Optional[str], budget: Optional[str],
-                       delta: bool, source: str,
+                       delta: bool,
                        thread_ambiguous: bool = False,
                        thread_not_found: bool = False) -> Dict[str, Any]:
     """Project the canonical read-only planner into an API-safe dict.
@@ -541,7 +541,6 @@ def current_work(db: Optional[Path] = None, repo: Optional[str] = None,
             goal=goal,
             budget=budget,
             delta=delta,
-            source="api:current_work",
             thread_ambiguous=bool(resolved.get("status") == "ambiguous"),
             thread_not_found=bool(resolved.get("not_found")),
         )
@@ -624,7 +623,6 @@ def continue_context(db: Optional[Path] = None,
             goal=goal,
             budget=budget,
             delta=delta,
-            source="api:continue_context",
             thread_ambiguous=bool((resolved or {}).get("status") == "ambiguous"),
             thread_not_found=bool((resolved or {}).get("not_found")),
         )
