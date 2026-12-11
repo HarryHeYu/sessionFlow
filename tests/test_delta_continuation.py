@@ -589,5 +589,5 @@ def test_r27_docs_and_contract_are_consistent(tmp_path):
     assert "DELTA_CONTINUATION.md" in index
     assert "--delta" in api and "delta_since_checkpoint" in api
     assert "R27 — Delta Continuation" in roadmap
-    assert "v1.8.0" in readme and "--delta" in readme
+    assert "v1.8.1" in readme and "--delta" in readme
     assert SECTION_PRIORITY[:2] == ["## Goal", "## Current Task State"]

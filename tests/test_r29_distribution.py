@@ -107,7 +107,7 @@ def test_maintained_install_family_is_unambiguous():
     readme = read("README.md")
     quickstart = read("docs/QUICKSTART.md")
     for text in (readme, quickstart):
-        assert "sessionFlow.git@v1.8.0" in text
+        assert "sessionFlow.git@v1.8.1" in text
     # The bare PyPI name belongs to an unrelated project.
     for path in ("README.md", "README.zh-CN.md", "docs/QUICKSTART.md"):
         text = read(path)
