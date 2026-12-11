@@ -446,7 +446,11 @@ No schema change. Plans are not persisted. There is no `plans` table.
 
 `BRIDGE_SCHEMA_VERSION` stays `1`. No new operation and no new Plugin tool.
 Plugin v1.4.1 remains unchanged. Core CLI JSON may add the fields above because
-old consumers ignore unknown fields.
+old consumers ignore unknown fields. The Agent-facing JSON ops `current_work`
+and `continue_context` now carry the same canonical `SwitchPlan.as_dict()`
+projection under `plan`, plus a lightweight `checkpoint_summary` on
+`current_work`; the projection is computed once in Core with `preview=True` and
+is never recomputed in MCP, the bridge adapter or the Plugin.
 
 ### MCP and VS Code
 

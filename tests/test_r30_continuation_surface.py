@@ -142,8 +142,11 @@ def test_t3_plan_keeps_requested_and_effective_fields(db_with_checkpoint):
 # --- T4: fallback reason and warnings survive the additive projection ------
 
 def test_t4_fallback_and_warnings_are_visible(db_without_checkpoint):
+    # No target => no native-resume shortcut, and an explicit thread keeps the
+    # planner on the bundle path where delta fallback is meaningful.
+    tid = _op(db_without_checkpoint, "current_work", repo=REPO)["thread"]["id"]
     plan = _op(db_without_checkpoint, "continue_context",
-               session_refs=[SID], target="codex", delta=True)["plan"]
+               thread_id=tid, delta=True)["plan"]
 
     assert plan["fallback_reason"], "delta fallback must not be swallowed"
     assert plan["warnings"], "preview warnings must not be swallowed"

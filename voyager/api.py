@@ -381,10 +381,81 @@ def _sessions_for_repo_scope(store: Store, repo: Optional[str]):
     return rows[:MAX_REPO_SCOPE_SESSIONS], len(rows)
 
 
+def _continuation_plan(store: Store, *, thread_id: Optional[str],
+                       sessions: List[str], target: Optional[str],
+                       goal: Optional[str], budget: Optional[str],
+                       delta: bool, source: str,
+                       thread_ambiguous: bool = False,
+                       thread_not_found: bool = False) -> Dict[str, Any]:
+    """Project the canonical read-only planner into an API-safe dict.
+
+    This is a thin adapter, not a second planner: the only decision engine is
+    ``voyager.planner.plan_continuation`` and the only shape is
+    ``SwitchPlan.as_dict()``.  ``preview=True`` and ``launch=False`` keep the
+    projection strictly read-only.
+    """
+    from .planner import PlanRequest, plan_continuation
+
+    request = PlanRequest(
+        target_provider=target,
+        thread_id=thread_id,
+        requested_action="auto",
+        requested_context_mode=("delta" if delta else "full"),
+        preview=True,
+        launch=False,
+        steal=False,
+        scan_scope=None,
+        # `source` is a session-ref slot in the planner, not a label.  This
+        # adapter always supplies an explicit thread or session list.
+        source=None,
+        sessions=tuple(sessions),
+        mode="bundle",
+        force_bundle=False,
+        output=None,
+        budget=budget,
+        thread_ambiguous=thread_ambiguous,
+        thread_not_found=thread_not_found,
+    )
+    return plan_continuation(store, request).as_dict()
+
+
+def _checkpoint_summary(store: Store, thread_id: Optional[str]) -> Optional[Dict[str, Any]]:
+    """A compact current-state summary, never a full checkpoint state dump."""
+    if not thread_id:
+        return None
+    from .checkpoint_state import latest_checkpoint_state
+
+    checkpoint_id, state, meta = latest_checkpoint_state(store, thread_id)
+    if not checkpoint_id or not isinstance(state, dict):
+        return None
+    meta = meta or {}
+
+    def texts(key: str) -> List[str]:
+        values = state.get(key) or []
+        out: List[str] = []
+        for item in values[:10]:
+            text = item.get("text", "") if isinstance(item, dict) else str(item)
+            out.append(str(text or "")[:240])
+        return out
+
+    return {
+        "id": checkpoint_id,
+        "created_at": meta.get("created_at"),
+        "through": meta.get("through"),
+        "phase": meta.get("phase"),
+        "goal": state.get("goal"),
+        "decisions": texts("decisions"),
+        "constraints": texts("constraints"),
+        "todo": texts("todo"),
+        "blockers": texts("blockers"),
+    }
+
+
 def current_work(db: Optional[Path] = None, repo: Optional[str] = None,
                  goal: Optional[str] = None, budget: Optional[str] = None,
                  target: Optional[str] = None,
-                 thread_id: Optional[str] = None) -> Dict[str, Any]:
+                 thread_id: Optional[str] = None,
+                 delta: bool = False) -> Dict[str, Any]:
     """What is the current work for this repo?  Read-only.
 
     The ``sessionflow_current_work`` endpoint: the active WorkThread (if any),
@@ -403,7 +474,11 @@ def current_work(db: Optional[Path] = None, repo: Optional[str] = None,
     ``thread_id`` that does not exist is reported as ``thread_not_found``
     instead of silently falling back to some other thread.
 
-    All of those fields are additive; ``schema_version`` stays 1.
+    All fields are additive; ``schema_version`` stays 1.  R30 adds a lightweight
+    ``checkpoint_summary`` and a read-only canonical ``plan`` projection.  The
+    projection reuses ``plan_continuation`` with ``preview=True``: it never
+    scans, leases, records a pending attach, writes a bundle/transcript, writes
+    provider state or launches an agent.
     """
     store = open_read(db)
     try:
@@ -456,6 +531,20 @@ def current_work(db: Optional[Path] = None, repo: Optional[str] = None,
             out["continuation"] = bundle_preview(
                 db, session_refs=refs, goal=goal or (thread["goal"] if thread else None),
                 budget=budget, target=target)
+        out["checkpoint_summary"] = _checkpoint_summary(
+            store, thread["id"] if thread else None)
+        out["plan"] = _continuation_plan(
+            store,
+            thread_id=(thread["id"] if thread else None),
+            sessions=refs,
+            target=target,
+            goal=goal,
+            budget=budget,
+            delta=delta,
+            source="api:current_work",
+            thread_ambiguous=bool(resolved.get("status") == "ambiguous"),
+            thread_not_found=bool(resolved.get("not_found")),
+        )
         return out
     finally:
         store.close()
@@ -467,7 +556,8 @@ def continue_context(db: Optional[Path] = None,
                      repo: Optional[str] = None,
                      goal: Optional[str] = None,
                      budget: Optional[str] = None,
-                     target: Optional[str] = None) -> Dict[str, Any]:
+                     target: Optional[str] = None,
+                     delta: bool = False) -> Dict[str, Any]:
     """The continuation bundle for a scope, chosen the way the CLI chooses it.
 
     Scope precedence: explicit ``session_refs``, else ``thread_id``, else the
@@ -475,7 +565,10 @@ def continue_context(db: Optional[Path] = None,
     else the newest session.  Compilation is
     :func:`voyager.continuity.build_continuation_bundle` via
     :func:`bundle_preview` -- the plugin must not grow a second continuation
-    algorithm.  Read-only.
+    algorithm.  Read-only.  R30 adds an additive ``plan`` field: the canonical
+    read-only ``SwitchPlan`` projection, computed once from the same scope and
+    never recomputed in the client.  It never scans, leases, records a pending
+    attach, writes a bundle/transcript, writes provider state or launches.
 
     A named ``thread_id`` that does not exist is an error, not a cue to fall
     back to some other thread: the caller asked for a specific one.  When the
@@ -522,6 +615,19 @@ def continue_context(db: Optional[Path] = None,
                 }
         if not refs:
             return {"error": "no sessions to continue from"}
+        resolved_thread = (resolved or {}).get("thread") or {}
+        plan = _continuation_plan(
+            store,
+            thread_id=(thread_id or resolved_thread.get("id")),
+            sessions=refs,
+            target=target,
+            goal=goal,
+            budget=budget,
+            delta=delta,
+            source="api:continue_context",
+            thread_ambiguous=bool((resolved or {}).get("status") == "ambiguous"),
+            thread_not_found=bool((resolved or {}).get("not_found")),
+        )
     finally:
         store.close()
     out = bundle_preview(db, session_refs=refs, goal=goal, budget=budget,
@@ -547,6 +653,7 @@ def continue_context(db: Optional[Path] = None,
                     "from the most recently active one, which is a default and "
                     "not a choice anyone made".format(
                         len(resolved["candidates"])))
+        out["plan"] = plan
     return out
 
 
