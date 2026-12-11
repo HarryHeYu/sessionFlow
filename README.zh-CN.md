@@ -119,9 +119,10 @@ pipx install "voyager[all] @ git+https://github.com/HarryHeYu/sessionFlow.git@v1
 python -m pip install "voyager[all] @ git+https://github.com/HarryHeYu/sessionFlow.git@v1.8.0"
 ```
 
-**Voyager 没有发布到 PyPI。** PyPI 上的 `voyager` 是一个毫不相干的最近邻搜索库，
+**Voyager 尚未发布到 PyPI。** PyPI 上的 `voyager` 是一个毫不相干的最近邻搜索库，
 所以裸跑 `pip install voyager` 会装错项目 —— 请一律使用上面的 `@ git+…` 形式。
-改用正式包名的进度见 `CHANGELOG.md`。
+已选定的 PyPI 分发名是 `sessionflow`，见[分发契约](docs/distribution.md)；
+只有在正式包验证通过后，维护的安装命令才会切换。
 
 `@v1.8.0` 是当前已发布版本的 tag，重装才能装到同一份代码，已发布的插件报错
 信息里推荐的也是它；去掉 `@v1.8.0` 就是跟 `main` 走（其中可能含尚未发布的改动）。

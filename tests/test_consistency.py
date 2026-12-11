@@ -23,8 +23,10 @@ def make_repo(tmp_path, version="1.3.1", changelog="1.3.1",
               pin="1.3.0"):
     root = tmp_path / "repo"
     (root / "docs" / "releases").mkdir(parents=True)
+    (root / ".github" / "workflows").mkdir(parents=True)
     (root / "pyproject.toml").write_text(
-        '[project]\nversion = "%s"\n' % version, encoding="utf-8")
+        '[project]\nname = "sessionflow"\nversion = "%s"\n' % version,
+        encoding="utf-8")
     (root / "CHANGELOG.md").write_text(
         "## [Unreleased]\n\n(nothing yet)\n\n## [%s] — 2026-11-09\n" % changelog,
         encoding="utf-8")
@@ -35,9 +37,21 @@ def make_repo(tmp_path, version="1.3.1", changelog="1.3.1",
     (root / "README.zh-CN.md").write_text(
         "| **当前版本** | [v%s](https://github.com/o/r/releases/tag/v%s) |\n"
         % (readme_zh, readme_zh), encoding="utf-8")
+    (root / "docs" / "QUICKSTART.md").write_text(
+        'pipx install "voyager @ git+https://github.com/HarryHeYu/sessionFlow.git@v%s"\n'
+        % pin, encoding="utf-8")
+    (root / "docs" / "distribution.md").write_text(
+        "# Distribution contract\n\n"
+        "| Python distribution | `sessionflow` |\n"
+        "| Python import package | `voyager` |\n"
+        "| CLI executable | `voyager` |\n"
+        "| Local state directory | `~/.voyager` |\n",
+        encoding="utf-8")
+    (root / ".github" / "workflows" / "test.yml").write_text(
+        "env:\n  EXPECTED_DISTRIBUTION_NAME: sessionflow\n", encoding="utf-8")
     if notes:
         (root / "docs" / "releases" / ("v%s.md" % version)).write_text(
-            "# notes\n", encoding="utf-8")
+            "# notes\n\nDistribution: sessionflow\n", encoding="utf-8")
     return root
 
 

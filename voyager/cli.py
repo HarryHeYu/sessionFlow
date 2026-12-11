@@ -3166,11 +3166,11 @@ def _print_onboarding() -> int:
     print("voyager {0} — local session manager for AI coding agents".format(
         get_version()))
     print()
-    print("New here? Start with the demo — synthetic data, no agents needed:")
+    print("Local-first: no account, no telemetry. Start with synthetic data:")
     print()
     print("    voyager demo")
     print()
-    print("Then index your own history and see what was found:")
+    print("Check the install, then index your own history explicitly:")
     print()
     print("    voyager scan")
     print("    voyager doctor")

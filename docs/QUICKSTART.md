@@ -29,8 +29,10 @@ Windows, where `pip` is often not on `PATH`:
 python -m pip install "voyager[all] @ git+https://github.com/HarryHeYu/sessionFlow.git@v1.8.0"
 ```
 
-**Not on PyPI.** The `voyager` name there is an unrelated library, so a bare
+**Not yet on PyPI.** The `voyager` name there is an unrelated library, so a bare
 `pip install voyager` installs the wrong project — always keep the `@ git+…`.
+The selected future distribution name is `sessionflow`; the maintained command
+switches only after that package has been published and verified.
 
 If `voyager` is not on your `PATH`, every command below also works as
 `python -m voyager.cli <command>`.

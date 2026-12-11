@@ -56,6 +56,14 @@ README_ZH_CURRENT = re.compile(
     r"\|\s*\*\*当前版本\*\*\s*\|[^|]*?/releases/tag/v([0-9]+\.[0-9]+\.[0-9]+)")
 INSTALL_PIN = re.compile(
     r"sessionFlow\.git@v([0-9]+\.[0-9]+\.[0-9]+)")
+PYPI_PIN = re.compile(
+    r"\bsessionflow(?:\[[^\]]*\])?==(\d+\.\d+\.\d+)")
+PYPROJECT_DISTRIBUTION_NAME = re.compile(
+    r'^name\s*=\s*"([^"]+)"', re.MULTILINE)
+EXPECTED_DISTRIBUTION_NAME = "sessionflow"
+EXPECTED_IMPORT_PACKAGE = "voyager"
+EXPECTED_CLI = "voyager"
+EXPECTED_LOCAL_STATE = "~/.voyager"
 PLUGIN_SCHEMA = re.compile(r"REQUIRED_SCHEMA_VERSION\s*=\s*(\d+)")
 
 
@@ -102,6 +110,24 @@ def _read(path: Path) -> str:
 def pyproject_version(root: Path) -> Optional[str]:
     m = PYPROJECT_VERSION.search(_read(root / "pyproject.toml"))
     return m.group(1) if m else None
+
+
+def pyproject_distribution_name(root: Path) -> Optional[str]:
+    m = PYPROJECT_DISTRIBUTION_NAME.search(_read(root / "pyproject.toml"))
+    return m.group(1) if m else None
+
+
+def install_pins(root: Path) -> List[str]:
+    """Every maintained install pin, from either supported install family."""
+    found: set = set()
+    for name in ("README.md", "README.zh-CN.md", "docs/QUICKSTART.md"):
+        path = root / name
+        if not path.exists():
+            continue
+        text = _read(path)
+        found.update(INSTALL_PIN.findall(text))
+        found.update(PYPI_PIN.findall(text))
+    return sorted(found)
 
 
 def changelog_versions(root: Path) -> List[str]:
@@ -175,6 +201,53 @@ def check(root: Path, plugin_root: Optional[Path] = None,
         return r
     r.ok("pyproject version", version)
 
+    # Distribution identity: the install target is not the import package.
+    dist_name = pyproject_distribution_name(root)
+    if dist_name != EXPECTED_DISTRIBUTION_NAME:
+        r.fail("pyproject distribution name",
+               "%r != %r" % (dist_name, EXPECTED_DISTRIBUTION_NAME))
+    else:
+        r.ok("pyproject distribution name", dist_name)
+
+    contract = root / "docs" / "distribution.md"
+    contract_text = _read(contract) if contract.is_file() else ""
+    for label, expected in (
+        ("Python distribution", EXPECTED_DISTRIBUTION_NAME),
+        ("Python import package", EXPECTED_IMPORT_PACKAGE),
+        ("CLI executable", EXPECTED_CLI),
+        ("Local state directory", EXPECTED_LOCAL_STATE),
+    ):
+        if label not in contract_text or expected not in contract_text:
+            r.fail("distribution contract %s" % label,
+                   "missing %r in docs/distribution.md" % expected)
+        else:
+            r.ok("distribution contract %s" % label, expected)
+
+    workflow = root / ".github" / "workflows" / "test.yml"
+    workflow_text = _read(workflow) if workflow.is_file() else ""
+    expected_env = "EXPECTED_DISTRIBUTION_NAME: %s" % EXPECTED_DISTRIBUTION_NAME
+    if expected_env not in workflow_text:
+        r.fail("CI expected distribution", "missing %r in test.yml" % expected_env)
+    else:
+        r.ok("CI expected distribution", EXPECTED_DISTRIBUTION_NAME)
+
+    # Maintained docs must use exactly one install family: a pinned Git tag or
+    # the PyPI distribution. A bare `pip install voyager` is never allowed.
+    install_text = ""
+    for name in ("README.md", "README.zh-CN.md", "docs/QUICKSTART.md"):
+        path = root / name
+        if path.exists():
+            install_text += _read(path)
+    vcs_pins = set(INSTALL_PIN.findall(install_text))
+    pypi_pins = set(PYPI_PIN.findall(install_text))
+    if vcs_pins and pypi_pins:
+        r.fail("install family agreement", "mixed Git and PyPI pins")
+    elif not vcs_pins and not pypi_pins:
+        r.fail("install family agreement", "no maintained install pin found")
+    else:
+        family = "PyPI" if pypi_pins else "immutable Git tag"
+        r.ok("install family agreement", family)
+
     # CHANGELOG: the newest heading is the version being built.
     cl = changelog_versions(root)
     if not cl:
@@ -223,16 +296,15 @@ def check(root: Path, plugin_root: Optional[Path] = None,
             r.ok("README names the newest tag", "v%s" % en.group(1))
 
     # Install commands must pin a released version, not a stale one.
-    for name in ("README.md", "README.zh-CN.md"):
-        pins = set(INSTALL_PIN.findall(_read(root / name)))
-        if known is None:
-            r.needs_online("install pins in %s" % name, "git unavailable")
-            continue
+    pins = set(install_pins(root))
+    if known is None:
+        r.needs_online("install pins are released", "git unavailable")
+    else:
         bad = sorted(p for p in pins if p not in known)
         if bad:
-            r.fail("install pins in %s are released" % name, "unknown: %s" % bad)
+            r.fail("install pins are released", "unknown: %s" % bad)
         elif pins:
-            r.ok("install pins in %s are released" % name, ",".join(sorted(pins)))
+            r.ok("install pins are released", ",".join(sorted(pins)))
 
     # Bridge schema: runtime authority vs what the plugin demands.
     if plugin_root is not None:
