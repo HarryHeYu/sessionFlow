@@ -521,17 +521,17 @@ class TestMaintenanceGuide(unittest.TestCase):
         self.assertIn("full pytest matrix is not present on macOS", row)
         self.assertNotIn("**not in CI**", row)
 
-class TestCoreV170ReleaseCandidate(unittest.TestCase):
-    """R28A: the candidate tree must tell one coherent 1.7.0 story.
+class TestCoreV180ReleaseCandidate(unittest.TestCase):
+    """V180: the candidate tree must tell one coherent 1.8.0 story.
 
     These checks deliberately stay true in both states of the two-phase
-    release: before the tag the maintained pins still name v1.6.4, and after
-    the final pin patch they name v1.7.0. They pin the facts that must not
+    release: before the tag the maintained pins still name v1.7.0, and after
+    the final pin patch they name v1.8.0. They pin the facts that must not
     drift while the release is being prepared.
     """
 
-    VERSION = "1.7.0"
-    PREVIOUS = "1.6.4"
+    VERSION = "1.8.0"
+    PREVIOUS = "1.7.0"
 
     def test_package_version_is_the_candidate(self):
         text = (ROOT / "pyproject.toml").read_text(encoding="utf-8")
@@ -544,21 +544,21 @@ class TestCoreV170ReleaseCandidate(unittest.TestCase):
         headings = re.findall(r"^## \[([^\]]+)\]", text, re.M)
         self.assertEqual(
             headings.count(self.VERSION), 1,
-            "1.7.0 must appear as exactly one CHANGELOG section")
+            "1.8.0 must appear as exactly one CHANGELOG section")
         released = [h for h in headings if h.lower() != "unreleased"]
         self.assertTrue(released, "no released heading in CHANGELOG")
         self.assertEqual(released[0], self.VERSION,
-                         "the newest released section must be 1.7.0")
+                         "the newest released section must be 1.8.0")
 
     def test_release_notes_name_the_candidate_and_its_boundaries(self):
         notes = ROOT / "docs" / "releases" / ("v%s.md" % self.VERSION)
         self.assertTrue(notes.is_file(), "%s is missing" % notes.name)
         text = notes.read_text(encoding="utf-8")
         for phrase in (
-            "# Release v1.7.0",
-            "Structured Work State & Delta Continuation",
-            "`--delta` is opt-in in v1.7.0",
-            "frontier",
+            "# Release v1.8.0",
+            "Explainable / Capability-aware Continuation Planning",
+            "`--plan` is read-only in v1.8.0",
+            "explicit action intent",
             "Bridge schema remains `1`",
             "Plugin v1.4.1",
         ):
@@ -583,9 +583,9 @@ class TestCoreV170ReleaseCandidate(unittest.TestCase):
                          "all maintained install pins must agree with the "
                          "compatibility matrix")
         if published == self.VERSION:
-            self.assertIn("| v1.7.0 | v1.4.1 | 1 |", guide)
+            self.assertIn("| v1.8.0 | v1.4.1 | 1 |", guide)
         else:
-            self.assertIn("| v1.6.4 | v1.4.1 | 1 |", guide)
+            self.assertIn("| v1.7.0 | v1.4.1 | 1 |", guide)
 
     def test_bridge_schema_is_still_one(self):
         core = (ROOT / "voyager" / "api.py").read_text(encoding="utf-8")
