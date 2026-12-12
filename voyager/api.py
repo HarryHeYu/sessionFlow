@@ -32,7 +32,8 @@ from pathlib import Path
 from typing import Any, Dict, List, Optional
 
 from .budget import apply_budget, parse_budget, resolve_auto_budget
-from .continuity import build_continuation_bundle, concrete_resume
+from .continuity import (build_continuation_bundle, build_delta_bundle,
+                         concrete_resume)
 from .evidence import verify
 from .ranker import extract_candidate_facts, rank_candidates
 from .store import default_db_path, open_read, Store
@@ -187,9 +188,18 @@ def bundle_preview(db: Optional[Path] = None,
                    session_refs: Optional[List[str]] = None,
                    goal: Optional[str] = None,
                    budget: Optional[str] = None,
-                   target: Optional[str] = None) -> Dict[str, Any]:
+                   target: Optional[str] = None,
+                   thread_id: Optional[str] = None,
+                   delta: bool = False) -> Dict[str, Any]:
     """Render a Continuation Bundle in memory (Phase 3 ranker + Phase 4
-    budget) and return it with the token estimate. Writes nothing."""
+    budget) and return it with the token estimate. Writes nothing.
+
+    R31: ``delta=True`` with an explicit ``thread_id`` compiles the same
+    checkpoint-based delta bundle `handoff_thread(context_mode="delta")`
+    compiles. Without a usable frontier it degrades observably to full and
+    reports why. The old full-mode return shape is unchanged; delta metadata
+    is additive and only present when delta was requested.
+    """
     store = open_read(db)
     rows: List[Any] = []
     for ref in session_refs or []:
@@ -210,17 +220,49 @@ def bundle_preview(db: Optional[Path] = None,
     except ValueError as e:
         store.close()
         return {"error": str(e)}
+
     # Same canonical order as every other renderer: if the caller named
     # sessions that all belong to one active WorkThread, the bundle follows
     # that thread's handoff order rather than the clock.  When they belong to
     # no thread, the activity order stands (issue #15).
     tid = store.thread_find_containing({r["id"] for r in rows}) if rows else None
-    bundle = build_continuation_bundle(store, rows, goal=goal, thread=tid)
+
+    delta_meta: Dict[str, Any] = {}
+    delta_info = None
+    delta_thread_id = thread_id or tid
+    if delta and delta_thread_id:
+        from .delta import latest_delta_context
+
+        delta_info = latest_delta_context(store, delta_thread_id)
+        delta_meta = {
+            "delta_available": delta_info["available"],
+            "delta_event_count": len(delta_info["events"]),
+            "checkpoint_id": delta_info["checkpoint_id"],
+            "fallback_reason": delta_info["fallback_reason"],
+        }
+    if delta_info is not None and delta_info["available"]:
+        thread = store.thread_get(delta_thread_id) or delta_thread_id
+        bundle = build_delta_bundle(
+            store, rows, thread,
+            checkpoint_id=delta_info["checkpoint_id"],
+            state=delta_info["state"],
+            delta_events=delta_info["events"],
+            goal=goal)
+        delta_meta["effective_context_mode"] = "delta"
+    else:
+        bundle = build_continuation_bundle(store, rows, goal=goal, thread=tid)
+        if delta_info is not None:
+            reason = str(delta_info.get("fallback_reason") or "unavailable").replace("_", " ")
+            bundle = ("Context mode: full\n"
+                      "Delta unavailable: {0}\n\n".format(reason) + bundle)
+            delta_meta["effective_context_mode"] = "full"
     packed, info = apply_budget(bundle, tokens, target=target)
     store.close()
-    return {"bundle": packed, "estimated_tokens": info["estimated_tokens"],
-            "budget": info["budget"], "dropped": info["dropped"],
-            "trimmed": info["trimmed"]}
+    out = {"bundle": packed, "estimated_tokens": info["estimated_tokens"],
+           "budget": info["budget"], "dropped": info["dropped"],
+           "trimmed": info["trimmed"]}
+    out.update(delta_meta)
+    return out
 
 
 def thread_timeline(db: Optional[Path] = None, thread_id: str = "",
@@ -536,7 +578,8 @@ def current_work(db: Optional[Path] = None, repo: Optional[str] = None,
         if refs:
             out["continuation"] = bundle_preview(
                 db, session_refs=refs, goal=goal or (thread["goal"] if thread else None),
-                budget=budget, target=target)
+                budget=budget, target=target,
+                thread_id=(thread["id"] if thread else None), delta=delta)
         out["checkpoint_summary"] = _checkpoint_summary(
             store, thread["id"] if thread else None)
         out["plan"] = _continuation_plan(
@@ -635,7 +678,9 @@ def continue_context(db: Optional[Path] = None,
     finally:
         store.close()
     out = bundle_preview(db, session_refs=refs, goal=goal, budget=budget,
-                         target=target)
+                         target=target,
+                         thread_id=(thread_id or resolved_thread.get("id")),
+                         delta=delta)
     if isinstance(out, dict):
         out.setdefault("scope", refs)
         if repo_scope is not None:

@@ -11,6 +11,7 @@ All notable changes to Voyager are documented here. Format loosely follows
 - A short external trial path (`docs/TRY-SESSIONFLOW.md`) and a no-telemetry adoption baseline (`docs/ADOPTION.md`).
 - GitHub issue forms for provider compatibility reports and continuation quality reports, alongside the existing bug report and feature request forms.
 - `docs/CAPABILITY_LEVELS.md`: a maintained ladder from INDEXED to ZERO-TOUCH / E2E VERIFIED, with mechanism capability kept separate from verification level.
+- `docs/R31_BIDIRECTIONAL_CONTINUITY.md`: the maintained contract for Codex → DSH → Codex WorkThread continuity, including explicit DSH first retrieval, pending/native identity, delta evidence return and L1/L2/L3 evidence boundaries.
 
 ### Fixed
 
@@ -18,6 +19,7 @@ All notable changes to Voyager are documented here. Format loosely follows
 - Hook verification is fail-safe: lone-surrogate or wrongly decoded cwd values cannot crash a SessionStart handler before it emits context, and evidence writes never disable the real hook. All startup handlers record `CONTEXT_EMITTED` only after a successful write.
 - Codex surface classification uses the concrete producer/originator, not `source=vscode`, and `voyager resume` re-derives each row's contract at read time. `SOURCE_MISSING` sessions refuse native resume without rewriting retained rows.
 - Maintained docs and generated bootstrap text no longer claim a DSH native resume path; provider-aware startup guidance allows read-only retrieval on agents without an injection hook. Documented command examples match the parser and `switch` launch targets remain exactly `claude`, `codex` and `grok`.
+- `continue_context(delta=True)` and `current_work(delta=True)` now compile the same checkpoint delta bundle as `handoff_thread(context_mode="delta")`. A missing or legacy frontier still falls back to full context, but the reply now reports the effective mode, availability, event count and reason instead of only describing delta in the read-only plan.
 
 ## [1.8.1] — 2026-12-11
 

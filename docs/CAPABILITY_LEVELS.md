@@ -84,6 +84,9 @@ pull or manual paste). It has **no startup hook and no native resume**:
 - `voyager switch dsh` is refused — DSH is not a launch target.
 - `voyager continue <id> --to dsh` writes the bundle and records the pending
   attach; the next scan adopts the new DSH session into the WorkThread.
+- There is no zero-touch DSH startup injection. A new DSH session must first
+  call `sessionflow_current_work` (or `sessionflow_continue` with an explicit
+  id) before its next action can be said to have used the context.
 - `voyager resume <id>` refuses a DSH session. `dsh --resume` needs a `--profile`
   that a session does not record, so Voyager builds no command.
 

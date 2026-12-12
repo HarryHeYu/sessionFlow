@@ -385,6 +385,55 @@ jobs:
       - name: R30.1 mutation gate M1-M10
         run: python scripts/check_r301_mutations.py
 
+  r31-acceptance:
+    # R31 proves one Codex -> DSH -> Codex WorkThread chain and the guards
+    # around it: explicit DSH first retrieval, pending/native identity,
+    # ambiguous concurrency, atomic attach, delta return and concrete resume
+    # truth. Full-suite lanes alone cannot prove those invariants together.
+    name: R31 bidirectional continuity targeted + mutation on py3.12 linux
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: pip
+
+      - name: Install (all extras + test deps)
+        run: |
+          python -m pip install --upgrade pip
+          python -m pip install -e ".[all,dev]"
+
+      - name: R31 targeted tests
+        shell: bash
+        run: |
+          python -m pytest \
+            tests/test_r31_bidirectional_continuity.py \
+            tests/test_delta_continuation.py \
+            tests/test_r30_continuation_surface.py \
+            tests/test_r301_continuity_truth.py \
+            tests/test_r301_provider_truth.py \
+            tests/test_r301_docs_truth.py \
+            tests/test_auto.py \
+            tests/test_r20_pending_atomicity.py \
+            tests/test_thread_lifecycle.py \
+            tests/test_switch.py \
+            -q --tb=short -rf
+          echo "R31 targeted: PASS"
+
+      - name: R31 docs consistency
+        shell: bash
+        run: |
+          python scripts/check_consistency.py
+          echo "R31 docs consistency: PASS"
+
+      - name: R31 mutation gate M1-M15
+        run: python scripts/check_r31_mutations.py
+
   distribution-contract:
     # R29 makes the distribution name different from the import package and
     # CLI. A full suite alone cannot prove identity, metadata and publishing
