@@ -20,6 +20,7 @@ All notable changes to Voyager are documented here. Format loosely follows
 - Codex surface classification uses the concrete producer/originator, not `source=vscode`, and `voyager resume` re-derives each row's contract at read time. `SOURCE_MISSING` sessions refuse native resume without rewriting retained rows.
 - Maintained docs and generated bootstrap text no longer claim a DSH native resume path; provider-aware startup guidance allows read-only retrieval on agents without an injection hook. Documented command examples match the parser and `switch` launch targets remain exactly `claude`, `codex` and `grok`.
 - `continue_context(delta=True)` and `current_work(delta=True)` now compile the same checkpoint delta bundle as `handoff_thread(context_mode="delta")`. A missing or legacy frontier still falls back to full context, but the reply now reports the effective mode, availability, event count and reason instead of only describing delta in the read-only plan.
+- `current_work` no longer compiles a default continuation preview when the repo has multiple active WorkThreads. The planner and the response both refuse with `thread_ambiguous`, so a client must retry with an explicit `thread_id` instead of treating the most recently active thread as the answer.
 
 ## [1.8.1] — 2026-12-11
 
