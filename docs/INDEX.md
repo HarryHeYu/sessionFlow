@@ -55,6 +55,7 @@ one is a compatibility decision, not an edit.
 | [DELTA_CONTINUATION.md](DELTA_CONTINUATION.md) | ARCHITECTURE | maintainer | maintained — checkpoint-based incremental continuation contract |
 | [SWITCH_PLANNER.md](SWITCH_PLANNER.md) | ARCHITECTURE | maintainer | maintained — capability-aware decision layer; planner is not an execution engine |
 | [CAPABILITY_LEVELS.md](CAPABILITY_LEVELS.md) | REFERENCE | everyone | maintained — the six capability levels and where each provider stands; implemented and observed kept separate |
+| [R31_BIDIRECTIONAL_CONTINUITY.md](R31_BIDIRECTIONAL_CONTINUITY.md) | ARCHITECTURE | maintainer | maintained — Codex → DSH → Codex WorkThread chain; L1 verified, L2/L3 not verified |
 | [CONCEPT_MODEL.md](CONCEPT_MODEL.md) | ARCHITECTURE | maintainer | maintained |
 | [DECISIONS.md](DECISIONS.md) | DECISION_RECORD | maintainer | maintained — append-only; D-numbers are cited from code comments and tests |
 | [../CONTRIBUTING.md](../CONTRIBUTING.md) | DEVELOPER_GUIDE | contributor | maintained — carries the O1–O6 invariants |

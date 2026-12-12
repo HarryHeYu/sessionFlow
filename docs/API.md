@@ -81,9 +81,13 @@ goal, decisions, constraints, TODO and blockers) and never copies the full
 current-state document. Existing callers ignore both fields; Bridge schema
 remains `1`.
 
-Handoff results include additive context-mode fields:
-`requested_context_mode`, `effective_context_mode`, `checkpoint_id`,
-`delta_event_count`, `delta_available` and `fallback_reason`. Raw frontier
+Since R31, `delta=True` also changes the compiled context, not just the plan:
+both APIs compile the same checkpoint delta bundle as
+`handoff_thread(context_mode="delta")` and report `effective_context_mode`,
+`delta_available`, `delta_event_count`, `checkpoint_id` and `fallback_reason`.
+Without a usable frontier they compile full context and say why.
+
+Handoff results include the same additive context-mode fields. Raw frontier
 internals are not public API. Delta mode is explicit (`--delta`); full mode is
 the default and no-checkpoint/legacy-checkpoint threads fall back to full with
 an observable reason.
