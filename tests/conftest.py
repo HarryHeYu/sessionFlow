@@ -324,6 +324,12 @@ def indexed_store(tmp_path):
     One resumable codex session (full event mix: user / reasoning / tool_call
     / tool_result / error / assistant) and one ZCode session with no native
     resume path — enough to exercise export, handoff, continue and the CLI.
+
+    The codex session is shaped like a real terminal-UI rollout started in
+    VS Code's terminal (``originator=codex-tui`` with ``source=vscode``). That
+    is the one Codex shape ``codex resume`` applies to, and the resume answer
+    is re-derived from these labels at read time -- a session produced by the
+    VS Code extension itself is not resumable and would not fit the fixture.
     """
     from voyager.model import new_event, new_session
     from voyager.store import Store
@@ -341,7 +347,9 @@ def indexed_store(tmp_path):
         message_count=2, tool_count=1, can_resume=True, can_fork=True,
         resume_cmd=f"codex resume {CODEX_NATIVE}",
         metadata={"usage_totals": {"input": 100, "output": 20}},
-        raw_metadata={"originator": "codex_vscode"},
+        raw_metadata={"originator": "codex-tui", "source": "vscode",
+                      "surface": "cli",
+                      "surface_evidence": "session_meta.originator"},
     )
     events_a = [
         new_event(sid=CODEX_SID, ts=1757000000.0, seq=1, kind="user", role="user",

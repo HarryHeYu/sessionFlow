@@ -43,10 +43,8 @@ MUTATIONS: List[Dict[str, object]] = [
         "description": "low evidence level hard-blocks a legal action",
         "replacements": [
             ("voyager/planner.py",
-             "        effective_action, reason_code, refusal_reason = _select_action(\n"
-             "            request, facts, selection_requested)\n",
-             "        effective_action, reason_code, refusal_reason = _select_action(\n"
-             "            request, facts, selection_requested)\n"
+             "        effective_action, reason_code, refusal_reason = selection\n",
+             "        effective_action, reason_code, refusal_reason = selection\n"
              "        if facts.evidence_level and facts.evidence_level not in LIVE_EVIDENCE_STATES:\n"
              "            refusal_reason = \"not_live_verified\"  # MUTATION\n", 1),
         ],
@@ -58,13 +56,16 @@ MUTATIONS: List[Dict[str, object]] = [
         "name": "M3",
         "description": "provider-wide evidence overrides concrete session capability",
         "replacements": [
+            # The automatic branch of the one transport selection: without a
+            # concrete resumable member there is no native resume, whatever a
+            # provider-wide declaration or evidence level says.
             ("voyager/planner.py",
-             "    if facts.resume_candidate:\n"
+             "    if has_resume_candidate:\n"
              "        return \"native-resume\", \"native_resume_available\", None\n"
-             "    if facts.thread_id and facts.transcript_writer_available:\n",
-             "    if facts.evidence_level:  # MUTATION\n"
+             "    return \"bundle\", \"bundle_fallback\", None\n",
+             "    if True:  # MUTATION\n"
              "        return \"native-resume\", \"native_resume_available\", None\n"
-             "    if facts.thread_id and facts.transcript_writer_available:\n", 1),
+             "    return \"bundle\", \"bundle_fallback\", None\n", 1),
         ],
         "tests": [
             "tests/test_switch_planner.py::test_p19_provider_declaration_does_not_override_session_false",
@@ -175,9 +176,11 @@ MUTATIONS: List[Dict[str, object]] = [
             ("voyager/cli.py",
              "        force_bundle=force_bundle,\n",
              "        force_bundle=False,  # MUTATION\n", 1),
+            # R30.1: the engine executes the plan's action and has no gate of
+            # its own, so the mutation is "engine ignores the plan".
             ("voyager/continuity.py",
-             "            and plan.effective_action == \"native-resume\"):\n",
-             "            ):  # MUTATION\n", 1),
+             "    if plan.effective_action == \"native-resume\":\n",
+             "    if resumable:  # MUTATION\n", 1),
         ],
         "tests": [
             "tests/test_switch_planner.py::test_m10_execution_matches_planner_for_explicit_bundle",

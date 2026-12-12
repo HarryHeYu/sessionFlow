@@ -49,7 +49,12 @@ def continuity_store(tmp_path, monkeypatch):
                     title="continuity work", started_at=1000.0,
                     updated_at=2000.0, cwd="E:/proj/demo",
                     repo_root="E:/proj/demo", message_count=1,
-                    can_resume=True, resume_cmd="codex resume cc1")
+                    can_resume=True, resume_cmd="codex resume cc1",
+                    # a terminal-UI rollout: the Codex shape `codex resume`
+                    # applies to. The answer is re-derived from these labels.
+                    raw_metadata={"originator": "codex-tui", "source": "vscode",
+                                  "surface": "cli",
+                                  "surface_evidence": "session_meta.originator"})
     real.replace_session(s, [new_event(sid=s["id"], ts=2000.0, seq=0,
                                        kind="user",
                                        content="continuity test work")],

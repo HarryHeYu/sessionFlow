@@ -30,9 +30,9 @@ codex:mig-01
   msgs    : 5   tools: 1
   resume  : codex resume mig-01
 
-[2026-10-05 09:00] USER  We need an idempotency key on payments
-[2026-10-05 09:05] think SQLite migration: ALTER TABLE payments ADD COLUMN idempotency_key TEXT, then a unique index
-[2026-10-05 09:10] TOOL> shell_command python scripts/migrate.py
-[2026-10-05 09:15]   out  exit=0 migrated 2 rows
-[2026-10-05 09:20] ASST  Migration committed; decided against NOT NULL because backfill must run first
+[2026-10-05 09:00] #1/8ef1b0f9 USER  We need an idempotency key on payments
+[2026-10-05 09:05] #2/66778817 think SQLite migration: ALTER TABLE payments ADD COLUMN idempotency_key TEXT, then a unique index
+[2026-10-05 09:10] #3/2f1bdfab TOOL> shell_command python scripts/migrate.py
+[2026-10-05 09:15] #4/11966dc4   out  exit=0 migrated 2 rows
+[2026-10-05 09:20] #5/a262d463 ASST  Migration committed; decided against NOT NULL because backfill must run first
 ```

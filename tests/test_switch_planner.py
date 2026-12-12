@@ -74,17 +74,32 @@ def _facts(**kw):
     return PlanFacts(**defaults)
 
 
+#: The labels of a Codex session `codex resume` applies to: a terminal-UI
+#: rollout started in VS Code's terminal. The resume answer is re-derived from
+#: them at read time (`continuity.concrete_resume`), so a fixture that is meant
+#: to be resumable has to carry them.
+CODEX_TUI = {"originator": "codex-tui", "source": "vscode", "surface": "cli",
+             "surface_evidence": "session_meta.originator"}
+#: ... and the labels of one produced by the VS Code extension itself, which
+#: `codex resume` does not apply to.
+CODEX_VSCODE = {"originator": "codex_vscode", "source": "vscode",
+                "surface": "vscode",
+                "surface_evidence": "session_meta.originator"}
+
+
 def _seed(store, tmp_path, *, sid="codex:m1", provider="codex", can_resume=True,
           resume_cmd="codex resume m1"):
     src = tmp_path / "s.jsonl"
     src.write_text("{}", encoding="utf-8")
+    producer = CODEX_TUI if can_resume else CODEX_VSCODE
     s = {
         "id": sid, "provider": provider, "native_session_id": sid.split(":")[-1],
         "title": "work", "started_at": 1000.0, "updated_at": 2000.0,
         "cwd": "E:/proj/demo", "repo_root": "E:/proj/demo",
         "message_count": 2, "tool_count": 1, "can_resume": can_resume,
         "can_fork": False, "resume_cmd": resume_cmd,
-        "metadata": {}, "raw_metadata": {},
+        "metadata": {},
+        "raw_metadata": dict(producer) if provider == "codex" else {},
     }
     store.replace_session(
         s,
@@ -103,12 +118,16 @@ def test_p1_auto_resumable_live_candidate_selects_native_resume():
     assert plan.launch_argv_preview == ("codex",)
 
 
-def test_p2_auto_no_resume_with_writer_selects_transcript():
+def test_p2_auto_no_resume_with_writer_still_bundles():
+    # R30.1: a transcript transplant is opt-in (D11). Automatic mode used to
+    # select `transcript` here while the engine wrote a bundle, so `--plan`
+    # promised a provider write that never happened.
     plan = plan_from_facts(
         _req(), _facts(resume_candidate=None, transcript_writer_available=True))
-    assert plan.effective_action == "transcript"
-    assert plan.reason_code == "transcript_writer_available"
-    assert plan.side_effects.provider_write is True
+    assert plan.effective_action == "bundle"
+    assert plan.reason_code == "bundle_fallback"
+    assert plan.side_effects.provider_write is False
+    assert "PROVIDER_WRITE_REQUIRED" not in [w.code for w in plan.warnings]
 
 
 def test_p3_auto_no_resume_no_writer_selects_bundle():
@@ -298,6 +317,8 @@ def test_p25_preview_is_advisory_and_execution_recomputes(tmp_path, monkeypatch)
     row["native_session_id"] = row.get("native_id")
     row["can_resume"] = 1
     row["resume_cmd"] = "codex resume m1"
+    # a rescan that found the terminal-UI producer writes these labels too
+    row["raw_metadata"] = dict(CODEX_TUI)
     store.replace_session(row, [], "codex", tmp_path / "s.jsonl")
     after = plan_continuation(store, _req(target_provider="codex", thread_id=tid))
     assert after.effective_action == "native-resume"
@@ -325,8 +346,10 @@ def test_p27_plan_predicts_scan_but_preview_does_not_scan():
 
 def test_p28_side_effects_differ_by_action():
     native = plan_from_facts(_req(), _facts())
+    # Transcript is reached only by an explicit request (D11 opt-in).
     transcript = plan_from_facts(
-        _req(), _facts(resume_candidate=None, transcript_writer_available=True))
+        _req(requested_action="transcript"),
+        _facts(resume_candidate=None, transcript_writer_available=True))
     bundle = plan_from_facts(_req(), _facts(resume_candidate=None))
     assert native.side_effects.bundle_write is False
     assert transcript.side_effects.transcript_write is True

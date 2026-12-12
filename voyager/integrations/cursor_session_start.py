@@ -36,16 +36,20 @@ from typing import Any, Dict, List, Optional
 
 try:
     from voyager.continuity import CONTEXT_FORMAT_TIERED
-    from voyager.integrations.hook_payload import cap_tiered_with_note, payload_len
+    from voyager.integrations.hook_payload import (
+        cap_tiered_with_note, payload_len, repair_decoding)
     from voyager.integrations.hook_result import build_result, classify
-    from voyager.verification_harness import begin_hook, note_result
+    from voyager.verification_harness import (
+        begin_hook, note_context_emitted, note_result)
     from voyager.startup import startup_continuity
 except ImportError:  # running as a standalone script from the hooks config
     sys.path.insert(0, str(Path(__file__).parent.parent.parent))
     from voyager.continuity import CONTEXT_FORMAT_TIERED
-    from voyager.integrations.hook_payload import cap_tiered_with_note, payload_len
+    from voyager.integrations.hook_payload import (
+        cap_tiered_with_note, payload_len, repair_decoding)
     from voyager.integrations.hook_result import build_result, classify
-    from voyager.verification_harness import begin_hook, note_result
+    from voyager.verification_harness import (
+        begin_hook, note_context_emitted, note_result)
     from voyager.startup import startup_continuity
 
 PROVIDER = "cursor"
@@ -73,7 +77,9 @@ def _log_event(event: Dict[str, Any]) -> None:
             tail = log.read_bytes()[-LOG_KEEP_BYTES:]
             log.write_bytes(tail)
         with open(log, "a", encoding="utf-8") as f:
-            f.write(json.dumps(event, ensure_ascii=False) + "\n")
+            # ASCII-escaped: a path carrying a lone surrogate cannot be written
+            # as UTF-8, and losing the line would hide the run it explains.
+            f.write(json.dumps(event, ensure_ascii=True) + "\n")
     except Exception:
         pass
 
@@ -145,6 +151,7 @@ def handle_cursor_session_start(
     """
     if stdin_raw is None:
         stdin_raw = _read_stdin()
+    stdin_raw = repair_decoding(stdin_raw)
     payload = normalize_event(stdin_raw, env=env)
     cwd = cwd or payload["cwd"]
     session_id = payload["native_session_id"]
@@ -198,6 +205,7 @@ def handle_cursor_session_start(
                    "repo": result.repo_root},
         "attach_status": getattr(result, "attach_status", None),
         "native_session_id": session_id,
+        "_verification_correlation_id": correlation_id,  # Internal metadata for emit()
         "continuity_info": {
             "context_source": getattr(result, "context_source", None),
             "context_stale_cached": getattr(result, "context_stale", None),
@@ -220,6 +228,8 @@ def emit(result: Dict[str, Any]) -> int:
     not part of its contract.  Its docs document no size limit for the field, so
     the shared cap is applied defensively: a coherent capped document plus a
     spilled full copy beats an unknown provider-side cut.
+
+    On success, records CONTEXT_EMITTED on the chain ``begin_hook`` opened.
     """
     try:
         if result.get("status") == "context_ready" and result.get("context"):
@@ -229,11 +239,19 @@ def emit(result: Dict[str, Any]) -> int:
                             "original_chars": payload_len(result["context"]),
                             "delivered_chars": payload_len(context),
                             "spilled": str(spilled)})
+            nbytes = len(context.encode("utf-8"))
             payload = {"additional_context": context}
             # ensure_ascii: a GBK console must never corrupt the context, and
             # escaped JSON decodes back to the exact same string.
             sys.stdout.write(json.dumps(payload, ensure_ascii=True))
             sys.stdout.flush()
+
+            # Success path: the protocol was really written. This is the
+            # canonical evidence writer; CONTEXT_PREPARED alone never promotes
+            # a chain, so no emission means no LIVE_VERIFIED.
+            correlation_id = result.get("_verification_correlation_id")
+            if correlation_id:
+                note_context_emitted(PROVIDER, correlation_id, nbytes)
     except Exception as e:
         _log_event({"ts": time.time(), "event": "emit_error", "error": str(e)})
     return 0

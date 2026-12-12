@@ -273,34 +273,77 @@ def _register_claude_mcp(home: Path) -> Tuple[str, Optional[str]]:
     return "manual_required", "Use: claude mcp add voyager -- python -m voyager.mcp_server"
 
 
+def startup_guidance(provider: str) -> str:
+    """What an agent of ``provider`` should do at session start.
+
+    Whether the active WorkThread's context is already in the agent's context
+    depends on the agent: only a provider with a startup injection contract
+    gets it before the first turn. Every bootstrap used to say the same thing
+    -- the hook already injected it, do not recover -- which left DSH (no hook
+    at all) waiting for a block that never arrives. The text follows
+    ``has_startup_hook`` so it cannot drift from the install path again.
+    """
+    name = PROVIDER_CONFIG[provider]["name"]
+    if PROVIDER_CONFIG[provider]["has_startup_hook"]:
+        return (
+            "Voyager puts the active WorkThread's context in your context\n"
+            "before your first turn. You can recognise it by its\n"
+            "`[L0 Thread State]` section (the document is `format: tiered-v1`).\n"
+            "\n"
+            "If that block is present, startup context is the hook's job:\n"
+            "Do NOT call voyager_startup, `voyager continue`, or any other\n"
+            "Voyager command at session start to \"recover\" context --\n"
+            "continue the work.\n"
+            "If it is absent (no active WorkThread for this repository, or\n"
+            "the hook is not registered on this machine), nothing will arrive\n"
+            "later. Read the index yourself: `voyager status`,\n"
+            "`voyager preview`, `voyager search \"<topic>\"`, `voyager show <id>`,\n"
+            "`voyager brief`, or `voyager continue --plan` (read-only).\n"
+            "Over the `voyager api` bridge the read-only ops are `current_work`,\n"
+            "`continue_context`, `search`, `recent` and `session`.\n"
+        )
+    return (
+        "Nothing is injected before your first turn: {0} has no Voyager\n"
+        "startup hook, so do not wait for context to appear -- ask the index.\n"
+        "These commands are read-only, and they are allowed at session start:\n"
+        "\n"
+        "  voyager status             # the active WorkThread for this repo\n"
+        "  voyager preview            # the context `continue` would hand off\n"
+        "  voyager search \"<topic>\"    # older history\n"
+        "  voyager show <id>          # one session timeline\n"
+        "  voyager brief              # recent cross-agent activity\n"
+        "\n"
+        "An agent with the `voyager api` bridge (the DSH plugin) gets the same\n"
+        "reads as the `current_work`, `continue_context`, `search`, `recent`\n"
+        "and `session` ops.\n"
+    ).format(name)
+
+
 def _install_codex_bootstrap(target_dir: Path,
                              home: Optional[Path] = None) -> Tuple[str, Optional[str]]:
     """Generate the Codex bootstrap doc for the native-hook era (G3-B).
 
     The hook injects the tiered-v1 context before the first turn, so this
-    document deliberately contains NO first-turn startup instructions —
-    only retrieval guidance for history older than the injected window.
+    document contains no first-turn startup instructions beyond the shared
+    "is the block there?" check -- only retrieval guidance for history older
+    than the injected window.
     """
     bootstrap_content = """# Voyager Startup Continuity for Codex
 
-Status: H (native SessionStart hook registered; live-verified end to end)
+Status: H (native SessionStart hook; registered by `voyager integrate install codex`)
 
 Codex 0.15x+ reads Claude-compatible hooks from ~/.codex/hooks.json.
 Voyager registers a SessionStart hook there whose additionalContext is the
 tiered-v1 document (WorkThread state + repository runtime state + a
 retrieval hint + the recent working window), injected before the first
 turn. The native session id from the hook payload also drives the
-automatic WorkThread attach.
+automatic WorkThread attach. Whether the hook has fired on this machine is
+answered only by evidence: `voyager verify codex`.
 
-Install or repair the hook:
-   voyager integrate install codex
-
-Do NOT call voyager_startup or voyager continue at session start to
-"recover" context — it is already in your context; continue the work.
-
+{guidance}
 For history older than the injected window, use the retrieval surfaces
 documented in the Voyager Skill (search / show / brief).
-"""
+""".format(guidance=startup_guidance("codex"))
     try:
         bootstrap_file = target_dir / "voyager_codex_bootstrap.md"
         bootstrap_file.write_text(bootstrap_content, encoding="utf-8")
@@ -337,14 +380,14 @@ def _install_claude_bootstrap(target_dir: Path,
     # Fall back to manual instruction file
     bootstrap_content = """# Voyager Startup Continuity for Claude Code
 
-Status: NATIVE_SESSIONSTART_HOOK (registered; live trigger not yet observed)
+Status: NATIVE_SESSIONSTART_HOOK (registered by `voyager integrate install claude`)
 
 Claude Code reads `SessionStart` hooks from ~/.claude/settings.json, and
 Voyager registers one there. It fires without the model having to follow an
-instruction. The handler is verified end-to-end; what is NOT yet verified is
-Claude Code itself firing the hook, so treat the trigger as unproven until you
-have seen it in `claude --debug hooks --init-only`.
+instruction. Whether it has actually fired on this machine is a separate
+question, and only the evidence can answer it: `voyager verify claude`.
 
+{guidance}
 Install or repair the hook:
    voyager integrate install claude
 
@@ -356,9 +399,7 @@ MCP registration is still useful for in-session tool calls:
    claude mcp add voyager python -m voyager.mcp_server
 
 Restart Claude Code after changing settings.json.
-
-Note: registration is automatic; confirming the trigger is a one-time manual step.
-"""
+""".format(guidance=startup_guidance("claude"))
     try:
         bootstrap_file = target_dir / "voyager_claude_bootstrap.md"
         bootstrap_file.write_text(bootstrap_content, encoding="utf-8")
@@ -372,24 +413,18 @@ def _install_grok_bootstrap(target_dir: Path,
     """Generate Grok CLI bootstrap instructions (best-effort)."""
     bootstrap_content = """# Voyager Startup Continuity for Grok CLI
 
-Status: N (no native hook; opt-in launcher shim available)
+Status: H (launcher shim + rules file; registered by `voyager integrate install grok`)
 
-Grok CLI does not provide session-start hooks or reliable MCP integration, so
-there is nothing for Voyager to register. The opt-in launcher wrapper is the
-closest thing to automatic startup.
+Grok has no hook that can inject context, and no MCP integration Voyager can
+register. Its startup contract is the launcher shim: starting Grok through
+`~/.voyager/bin/grok` (or `grok.cmd` on Windows) writes the active
+WorkThread's context into `~/.grok/rules/voyager-continuation.md` first, and
+Grok reads that file as a rule at session start.
 
-Available options:
-
-1. Skill-based guidance:
-   SKILL.md is installed at ~/.grok/skills/voyager/SKILL.md
-   
-   Instruct Grok to call voyager_startup at start of each session.
-
-2. Manual invocation:
-   Call voyager_startup tool explicitly before starting work.
-
-Cannot achieve zero-touch due to platform limitations.
-"""
+{guidance}
+SKILL.md is installed at ~/.grok/skills/voyager/SKILL.md for retrieval of
+older history.
+""".format(guidance=startup_guidance("grok"))
     try:
         bootstrap_file = target_dir / "voyager_grok_bootstrap.md"
         bootstrap_file.write_text(bootstrap_content, encoding="utf-8")
@@ -403,20 +438,21 @@ def _install_dsh_bootstrap(target_dir: Path,
     """Generate DSH bootstrap instructions (best-effort)."""
     bootstrap_content = """# Voyager Startup Continuity for DSH
 
-Status: N (no native hook; launcher + session watcher available)
+Status: N (no startup hook; pull-only)
 
 DSH characteristics:
-- Provides session resume: dsh --resume
+- No native session resume: `dsh --resume` needs a `--profile` that a session
+  does not record, so Voyager does not build one. `voyager resume` refuses.
 - Storage: zstd-compressed JSONL in ~/.dsh/sessions
-- No verified startup hooks or MCP support
+- No startup hook and no MCP support that Voyager can register
 
-Best available option:
+{guidance}
+SKILL.md is installed at ~/.dsh/skills/voyager/SKILL.md.
 
-1. Install Voyager Skill at ~/.dsh/skills/voyager/SKILL.md
-2. Manually invoke continuation context at session start
-
-Cannot guarantee automatic discovery without platform support.
-"""
+Continuity into DSH is bundle-level: `voyager continue <id> --to dsh` writes
+the continuation bundle and records the pending attach, but there is no
+launch path, so the bundle is pasted into DSH by hand.
+""".format(guidance=startup_guidance("dsh"))
     try:
         bootstrap_file = target_dir / "voyager_dsh_bootstrap.md"
         bootstrap_file.write_text(bootstrap_content, encoding="utf-8")

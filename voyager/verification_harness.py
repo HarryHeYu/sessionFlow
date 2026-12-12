@@ -185,6 +185,36 @@ def has_evidence_table(con: sqlite3.Connection) -> bool:
 
 # --- recording (append-only) ------------------------------------------------
 
+def _text(value: Any) -> str:
+    """A value as text for hashing. None is empty; anything else is its str."""
+    if value is None:
+        return ""
+    return value if isinstance(value, str) else str(value)
+
+
+def _utf8(text: str) -> bytes:
+    """UTF-8 bytes of a string, lone surrogates included.
+
+    A hook's cwd can carry U+DC80..U+DCFF — a path that reached Python decoded
+    with the wrong code page. Strict UTF-8 refuses to encode those, and that
+    refusal used to escape `new_correlation_id` and take the whole handler
+    with it. For a hash only the bytes have to be deterministic, not valid.
+    """
+    return text.encode("utf-8", "surrogatepass")
+
+
+def _storable(value: Any) -> Optional[str]:
+    """A text SQLite can store, or None.
+
+    SQLite encodes TEXT as strict UTF-8, so a lone surrogate would make the
+    INSERT fail — and a fact that fails to store is a fact silently lost. Each
+    unencodable unit becomes U+FFFD; nothing else changes.
+    """
+    if value is None:
+        return None
+    return _utf8(_text(value)).decode("utf-8", "replace")
+
+
 def event_id(provider: str, event_type: str, correlation_id: str,
              native_session_id: Optional[str], source_session_id: Optional[str],
              observed_at: float) -> str:
@@ -199,11 +229,11 @@ def event_id(provider: str, event_type: str, correlation_id: str,
     clock read).
     """
     basis = "|".join([
-        provider or "", event_type or "", correlation_id or "",
-        native_session_id or "", source_session_id or "",
+        _text(provider), _text(event_type), _text(correlation_id),
+        _text(native_session_id), _text(source_session_id),
         "%.3f" % float(observed_at),
     ])
-    return hashlib.sha256(basis.encode("utf-8")).hexdigest()[:32]
+    return hashlib.sha256(_utf8(basis)).hexdigest()[:32]
 
 
 def new_correlation_id(provider: str, *, cwd: Optional[str] = None,
@@ -214,9 +244,9 @@ def new_correlation_id(provider: str, *, cwd: Optional[str] = None,
     resolution happens later, in a scan.  Those facts are enough to name the
     chain, and the id is short enough to put in a pending record.
     """
-    basis = "|".join([provider or "", cwd or "", native_session_id or "",
+    basis = "|".join([_text(provider), _text(cwd), _text(native_session_id),
                       "%.3f" % time.time(), str(os.getpid())])
-    return "vc_" + hashlib.sha256(basis.encode("utf-8")).hexdigest()[:24]
+    return "vc_" + hashlib.sha256(_utf8(basis)).hexdigest()[:24]
 
 
 def record_event(provider: str, event_type: str, correlation_id: str, *,
@@ -234,21 +264,26 @@ def record_event(provider: str, event_type: str, correlation_id: str, *,
     if event_type not in EVENT_TYPES:
         return None
     ts = float(observed_at if observed_at is not None else time.time())
-    eid = event_id(provider, event_type, correlation_id, native_session_id,
-                   source_session_id, ts)
     own = con is None
     try:
+        eid = event_id(provider, event_type, correlation_id, native_session_id,
+                       source_session_id, ts)
         con = con or _connect(create=True)
         if con is None:
             return None
         ensure_schema(con)
+        # Every text that reaches SQLite goes through `_storable`, and the
+        # payload is escaped to ASCII: a cwd or session id carrying a lone
+        # surrogate cannot be encoded as strict UTF-8, and an INSERT that
+        # fails here is a fact silently dropped.
         cur = con.execute(
             "INSERT OR IGNORE INTO %s (event_id, provider, event_type, "
             "correlation_id, native_session_id, thread_id, source_session_id, "
             "observed_at, payload_json) VALUES (?,?,?,?,?,?,?,?,?)" % TABLE,
-            (eid, provider, event_type, correlation_id, native_session_id,
-             thread_id, source_session_id, ts,
-             json.dumps(payload or {}, ensure_ascii=False, default=str)),
+            (eid, _storable(provider), _storable(event_type),
+             _storable(correlation_id), _storable(native_session_id),
+             _storable(thread_id), _storable(source_session_id), ts,
+             json.dumps(payload or {}, ensure_ascii=True, default=str)),
         )
         con.commit()
         return eid if cur.rowcount else None
@@ -464,17 +499,27 @@ def provider_effective_state(provider: str) -> str:
 
 def begin_hook(provider: str, *, cwd: Optional[str] = None,
                native_session_id: Optional[str] = None) -> Optional[str]:
-    """Record that a provider hook ran; returns the chain id.
+    """Record that a provider hook ran; returns the chain id, or None.
 
     Call this from the handler itself -- the fact that the code is executing *is*
     the evidence that the provider fired its hook.
+
+    Never raises, and returns None rather than a partial id when the evidence
+    cannot be written (a locked index, a path no codec will take). Every
+    handler calls this *before* its real work, so an exception here does not
+    lose an observation, it disables the hook: that is how one workspace went
+    without continuity context for 264 sessions. The callers treat None as
+    "no chain to record on" and carry on.
     """
-    cid = new_correlation_id(provider, cwd=cwd,
-                             native_session_id=native_session_id)
-    record_event(provider, HOOK_TRIGGERED, cid,
-                 native_session_id=native_session_id,
-                 payload={"cwd": cwd})
-    return cid
+    try:
+        cid = new_correlation_id(provider, cwd=cwd,
+                                 native_session_id=native_session_id)
+        record_event(provider, HOOK_TRIGGERED, cid,
+                     native_session_id=native_session_id,
+                     payload={"cwd": cwd})
+        return cid
+    except Exception:
+        return None
 
 
 def note_result(provider: str, correlation_id: Optional[str], result: Any,

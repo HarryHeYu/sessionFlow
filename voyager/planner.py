@@ -29,7 +29,12 @@ LIVE_EVIDENCE_STATES = ("LIVE_VERIFIED", "ZERO_TOUCH_LIVE_VERIFIED")
 
 @dataclass(frozen=True)
 class PlanSideEffects:
-    """What execution would do. In preview mode every member is False."""
+    """What *this call* does. In preview mode every member is False.
+
+    The top-level ``pending_attach_would_be_written`` and ``provider_write``
+    answer a different question: they predict what executing the decision
+    would do, so they must not depend on preview.
+    """
 
     scan: bool = False
     lease_write: bool = False
@@ -197,30 +202,65 @@ def _resolve_requested_action(request: PlanRequest) -> str:
     return "auto"
 
 
-def _select_action(request: PlanRequest, facts: PlanFacts, requested: str):
-    """Return (effective_action, reason_code, refusal_reason)."""
+def _selection_requested(requested: str, requested_mode: str) -> str:
+    """Delta is a bundle context mode. In automatic mode it suppresses the
+    native-resume shortcut, preserving v1.7.0 behavior. An explicit
+    native-resume action still wins; delta is irrelevant to native resume."""
+    return "bundle" if (requested == "auto" and requested_mode == "delta") \
+        else requested
+
+
+def _select_action(requested: str, *, has_resume_candidate: bool,
+                   thread_id: Optional[str], writer_available: bool):
+    """Return (effective_action, reason_code, refusal_reason).
+
+    THE transport selection. The plan, its launch preview and — through the
+    plan — the engine all read this one answer. Nothing else may pick a
+    transport from ``mode``, ``force_bundle`` or CLI flags again; the last
+    time two places did, ``--plan`` reported a transcript while execution
+    wrote a bundle.
+
+    Automatic mode is ``native-resume`` when a live resumable member exists
+    and ``bundle`` otherwise. It never selects ``transcript``: D11 keeps the
+    transcript transplant opt-in, so only an explicit request reaches it.
+    """
     if requested == "bundle":
         return "bundle", "explicit_bundle_selected", None
     if requested == "native-resume":
-        if facts.resume_candidate:
+        if has_resume_candidate:
             return "native-resume", "native_resume_available", None
         return "refused", "", "native_resume_unavailable"
     if requested == "transcript":
-        if facts.thread_id and facts.transcript_writer_available:
+        if thread_id and writer_available:
             return "transcript", "transcript_writer_available", None
         return "refused", "", "transcript_unavailable"
 
-    if facts.resume_candidate:
+    if has_resume_candidate:
         return "native-resume", "native_resume_available", None
-    if facts.thread_id and facts.transcript_writer_available:
-        return "transcript", "transcript_writer_available", None
     return "bundle", "bundle_fallback", None
+
+
+def _decide_transport(request: PlanRequest, *, thread_id: Optional[str],
+                      resume_candidate: Optional[Dict[str, Any]],
+                      writer_available: bool):
+    """(requested, selection) for one request: the single call both the fact
+    collector (launch preview) and the decision function make."""
+    requested = _resolve_requested_action(request)
+    selection = _select_action(
+        _selection_requested(requested, request.requested_context_mode or "full"),
+        has_resume_candidate=bool(resume_candidate),
+        thread_id=thread_id,
+        writer_available=writer_available)
+    return requested, selection
 
 
 def plan_from_facts(request: PlanRequest, facts: PlanFacts) -> SwitchPlan:
     """Pure decision function. No Store, no filesystem, no clock."""
-    requested = _resolve_requested_action(request)
     requested_mode = request.requested_context_mode or "full"
+    requested, selection = _decide_transport(
+        request, thread_id=facts.thread_id,
+        resume_candidate=facts.resume_candidate,
+        writer_available=facts.transcript_writer_available)
     session_id = (facts.resume_candidate or {}).get("id") or facts.session_id
 
     warnings: list[PlanWarning] = []
@@ -264,11 +304,9 @@ def plan_from_facts(request: PlanRequest, facts: PlanFacts) -> SwitchPlan:
         # Delta is a bundle context mode. In automatic mode it suppresses the
         # native-resume shortcut, preserving v1.7.0 behavior. An explicit
         # native-resume action still wins; delta is irrelevant to native resume.
-        selection_requested = "bundle" if (
-            requested == "auto" and requested_mode == "delta") else requested
-        effective_action, reason_code, refusal_reason = _select_action(
-            request, facts, selection_requested)
-        if selection_requested != requested and effective_action == "bundle":
+        effective_action, reason_code, refusal_reason = selection
+        if (_selection_requested(requested, requested_mode) != requested
+                and effective_action == "bundle"):
             reason_code = "delta_requires_bundle"
         if not refusal_reason and effective_action == "bundle":
             if requested_mode == "delta":
@@ -317,20 +355,24 @@ def plan_from_facts(request: PlanRequest, facts: PlanFacts) -> SwitchPlan:
 
     refused = effective_action == "refused"
     preview = request.preview
-    side_effects = PlanSideEffects(
-        scan=bool(facts.scan_required and not preview and not refused),
-        lease_write=bool(facts.lease_required and not preview and not refused),
+    # What executing this decision does. `side_effects` reports what *this
+    # call* does, which in preview is nothing (R28: `--plan` is read-only).
+    # The top-level `pending_attach_would_be_written` and `provider_write`
+    # are the predictions for execution and must not depend on preview: they
+    # used to be copied from the all-False preview side effects, so `--plan`
+    # promised no pending attach — and no provider write — for a handoff that
+    # then performed one.
+    would = PlanSideEffects(
+        scan=bool(facts.scan_required and not refused),
+        lease_write=bool(facts.lease_required and not refused),
         pending_attach_write=bool(
-            facts.lease_required and effective_action == "bundle"
-            and not preview and not refused),
-        bundle_write=bool(effective_action == "bundle" and not preview and not refused),
-        transcript_write=bool(
-            effective_action == "transcript" and not preview and not refused),
-        provider_write=bool(
-            effective_action == "transcript" and not preview and not refused),
-        launch=bool(request.launch and facts.launch_supported
-                    and not preview and not refused),
+            facts.lease_required and effective_action == "bundle" and not refused),
+        bundle_write=bool(effective_action == "bundle" and not refused),
+        transcript_write=bool(effective_action == "transcript" and not refused),
+        provider_write=bool(effective_action == "transcript" and not refused),
+        launch=bool(request.launch and facts.launch_supported and not refused),
     )
+    side_effects = PlanSideEffects() if preview else would
 
     fp = _fingerprint(
         plan_version=PLAN_VERSION,
@@ -383,8 +425,8 @@ def plan_from_facts(request: PlanRequest, facts: PlanFacts) -> SwitchPlan:
         steal_requested=steal_requested,
         launch_supported=facts.launch_supported,
         launch_argv_preview=facts.launch_argv_preview,
-        pending_attach_would_be_written=side_effects.pending_attach_write,
-        provider_write=side_effects.provider_write,
+        pending_attach_would_be_written=would.pending_attach_write,
+        provider_write=would.provider_write,
         fallback_reason=fallback_reason,
         refusal_reason=refusal_reason,
         delta_available=delta_available,
@@ -421,18 +463,25 @@ def _surface_limited(member: Dict[str, Any]) -> bool:
     return bool(surface and surface not in ("cli", ""))
 
 
-def _launch_argv_preview(request: PlanRequest, candidate: Optional[Dict[str, Any]],
-                         writer_available: bool) -> Tuple[str, ...]:
-    if candidate and candidate.get("resume_cmd"):
-        return tuple(str(candidate["resume_cmd"]).split())
+def _launch_argv_preview(request: PlanRequest, action: str,
+                         candidate: Optional[Dict[str, Any]]) -> Tuple[str, ...]:
+    """argv the engine returns for the action the planner selected.
+
+    This follows the decision; it does not make one. The old version
+    re-derived a transport from the flags and showed a transcript-writer
+    placeholder for targets that have no writer.
+    """
     target = request.target_provider
+    if action == "native-resume":
+        if candidate and candidate.get("resume_cmd"):
+            return tuple(str(candidate["resume_cmd"]).split())
+        return ()
+    if action == "refused":
+        return ()            # nothing executes, so nothing launches
+    if action == "transcript":
+        return ("<transcript-writer>", target) if target else ()
     if not target:
         return ()
-    if request.requested_action == "transcript" or (
-            request.requested_action == "auto" and writer_available and request.thread_id):
-        return ("<transcript-writer>", target)
-    if request.mode == "transcript" and writer_available:
-        return ("<transcript-writer>", target)
     from .continuity import bundle_command
     argv = bundle_command(target, Path(request.output or "<continuation-bundle>"))
     return tuple(argv or ())
@@ -441,7 +490,7 @@ def _launch_argv_preview(request: PlanRequest, candidate: Optional[Dict[str, Any
 def collect_plan_facts(store: Any, request: PlanRequest) -> PlanFacts:
     """Read current indexed state only. This function never writes or scans."""
     from .budget import parse_budget
-    from .continuity import is_live, resolve_handoff_source
+    from .continuity import concrete_resume, is_live, resolve_handoff_source
     from .store import lease_state
     from .writers import writer_supported
 
@@ -456,17 +505,23 @@ def collect_plan_facts(store: Any, request: PlanRequest) -> PlanFacts:
     retained = len(members) - len(live)
 
     target = request.target_provider
-    candidates = [
-        m for m in live
-        if target and m.get("provider") == target
-        and m.get("can_resume") and m.get("resume_cmd")
-    ]
+    # Asked of each member as it is now, not read from the stored columns:
+    # a retained row keeps its old `can_resume`, and a label written by an
+    # earlier surface rule is not the current answer. The command comes from
+    # the same contract, so it exists whenever the answer is yes.
+    options = []
+    for m in live:
+        if target and m.get("provider") == target:
+            can, cmd, _why = concrete_resume(m)
+            if can and cmd:
+                options.append(dict(m, can_resume=True, resume_cmd=cmd))
     candidate = max(
-        candidates,
+        options,
         key=lambda m: (m.get("updated_at") or 0, m.get("id") or ""),
-    ) if candidates else None
+    ) if options else None
 
     writer_available = bool(target and writer_supported(target))
+    thread_id = request.thread_id or src.get("thread_id")
     session_id = ((candidate or {}).get("id")
                   or (live[0].get("id") if live else None)
                   or src.get("source_session"))
@@ -484,9 +539,13 @@ def collect_plan_facts(store: Any, request: PlanRequest) -> PlanFacts:
         else:
             delta_fallback_reason = "no_checkpoint"
 
+    # The lease protects the WorkThread that will actually be handed off —
+    # for a session-scope request that is the thread that owns the sessions
+    # (adoption), the same thread the engine leases. Predicting from the
+    # explicitly requested id alone understated the side effects.
     lease = {"held": False, "expired": False, "why": "free", "holder": None}
-    if request.thread_id:
-        row = store.thread_lease_get(request.thread_id)
+    if thread_id:
+        row = store.thread_lease_get(thread_id)
         if row:
             lease = lease_state(row)
 
@@ -504,10 +563,14 @@ def collect_plan_facts(store: Any, request: PlanRequest) -> PlanFacts:
     except ValueError:
         budget_valid = False
 
-    argv = _launch_argv_preview(request, candidate, writer_available)
+    # The launch preview is derived from the same selection the plan reports.
+    _, selection = _decide_transport(
+        request, thread_id=thread_id, resume_candidate=candidate,
+        writer_available=writer_available)
+    argv = _launch_argv_preview(request, selection[0], candidate)
 
     return PlanFacts(
-        thread_id=request.thread_id or src.get("thread_id"),
+        thread_id=thread_id,
         target_provider=target,
         session_id=session_id,
         members=members,
@@ -516,7 +579,7 @@ def collect_plan_facts(store: Any, request: PlanRequest) -> PlanFacts:
         delta_available=delta_available,
         delta_fallback_reason=delta_fallback_reason,
         lease_state=dict(lease),
-        lease_required=bool(request.thread_id and target),
+        lease_required=bool(thread_id and target),
         steal_requested=request.steal,
         launch_supported=bool(argv),
         launch_argv_preview=argv,

@@ -173,7 +173,9 @@ def handle_claude_session_start(cwd: Optional[str] = None) -> Dict[str, Any]:
 
         session_id = None
         if stdin_content.strip():
-            claude_event = json.loads(stdin_content)
+            # `main()` reconfigures stdin to UTF-8, so this is a no-op there;
+            # it matters when the handler is called without that step.
+            claude_event = json.loads(hook_payload.repair_decoding(stdin_content))
             # Extract common fields from Claude's hook input
             cwd = cwd or claude_event.get("cwd")
             session_id = claude_event.get("session_id")  # Claude's native session ID
@@ -207,10 +209,6 @@ def handle_claude_session_start(cwd: Optional[str] = None) -> Dict[str, Any]:
             l1_hard_max=PROVIDER_L1_BUDGET,
         )
         note_result("claude", correlation_id, result, native_session_id=session_id)
-
-        # Store correlation_id in internal metadata for emit() to use
-        if isinstance(result, dict):
-            result["_verification_correlation_id"] = correlation_id
 
         _log_debug("claude", "startup_continuity_result",
                    continuity_available=result.continuity_available,
@@ -265,6 +263,11 @@ def handle_claude_session_start(cwd: Optional[str] = None) -> Dict[str, Any]:
                 "context_stale_cached": result.context_stale,
                 "recommended_action": result.recommended_action,
             },
+            # internal verification metadata: consumed by emit_claude_hook_output(),
+            # never part of the provider stdout payload. It used to be set on the
+            # result object, which is not a dict, so the id never reached the
+            # emitter and no Claude chain could record CONTEXT_EMITTED.
+            "_verification_correlation_id": correlation_id,
         }
 
         if not attach_ready:
@@ -283,9 +286,6 @@ def handle_claude_session_start(cwd: Optional[str] = None) -> Dict[str, Any]:
             "message": str(e),
             "traceback": traceback.format_exc(),
         }
-        # Store correlation_id in internal metadata for emit() to use (even on error)
-        if not isinstance(out, dict):
-            out["_verification_correlation_id"] = correlation_id
         return out
 
 

@@ -32,7 +32,7 @@ from pathlib import Path
 from typing import Any, Dict, List, Optional
 
 from .budget import apply_budget, parse_budget, resolve_auto_budget
-from .continuity import build_continuation_bundle
+from .continuity import build_continuation_bundle, concrete_resume
 from .evidence import verify
 from .ranker import extract_candidate_facts, rank_candidates
 from .store import default_db_path, open_read, Store
@@ -41,7 +41,13 @@ from .util import force_utf8_stdio, parse_when, same_repo_loose
 
 def _row(r) -> Dict[str, Any]:
     d = {k: r[k] for k in r.keys()}
-    d["can_resume"] = bool(d.get("can_resume"))
+    # The resume answer is re-derived for the row as it is now, so a client
+    # of the bridge is told exactly what `voyager resume` would do. The stored
+    # columns can outlive the source file or predate a corrected surface rule.
+    can_resume, resume_cmd, resume_blocked = concrete_resume(r)
+    d["can_resume"] = can_resume
+    d["resume_cmd"] = resume_cmd
+    d["resume_blocked"] = resume_blocked
     d["can_fork"] = bool(d.get("can_fork"))
     for key in ("metadata_json", "raw_metadata_json"):
         if d.get(key):

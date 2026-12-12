@@ -84,13 +84,60 @@ def _normalise_surface(value: Any) -> Optional[str]:
     return None
 
 
+#: Launch context (`session_meta.source`): where a session was started, not
+#: which program started it.  One context covers several clients -- ``vscode``
+#: is written by the VS Code extension, by Codex Desktop and by ``codex``
+#: running in VS Code's terminal alike -- so on its own it can never say
+#: whether a session is CLI-resumable.
+_LAUNCH_FAMILIES = {"cli": "cli", "vscode": "vscode", "exec": "cli_or_exec"}
+
+#: Client program (`session_meta.originator`).  This is the producer, and the
+#: producer is what decides whether ``codex resume <id>`` applies.  The first
+#: four labels are the ones observed in rollout headers; the rest are handled
+#: so an unobserved one never turns into a resume claim.
+_PRODUCER_SURFACES = {
+    "codex-tui": "cli",
+    "codex_vscode": "vscode",
+    "codex desktop": "app",
+    "codex_exec": "cli_or_exec",
+    # CLI-family labels whose TUI / exec split is not established here.
+    "codex_cli": "cli_or_exec",
+    "codex_cli_rs": "cli_or_exec",
+    # Voyager's own transcript transplant: written for ``codex resume <new id>``
+    # and parsed back by the writer before it is offered.
+    "voyager_transplant": "cli",
+}
+
+
+def _launch_family(value: Any) -> Optional[str]:
+    """``cli`` / ``vscode`` / ``cli_or_exec`` for a launch-context label,
+    ``subagent`` for a sub-agent thread object, None when absent or unknown."""
+    if isinstance(value, dict) and "subagent" in value:
+        return "subagent"
+    if isinstance(value, str):
+        return _LAUNCH_FAMILIES.get(value.strip().lower())
+    return None
+
+
 def _rollout_surface(raw_metadata: Dict[str, Any]) -> tuple:
-    """Rollout shape alone does not prove CLI; prefer explicit producer."""
-    for key, evidence in (("source", "session_meta.source"),
-                          ("originator", "session_meta.originator")):
-        value = raw_metadata.get(key)
-        if value is not None:
-            return _normalise_surface(value) or "unknown", evidence
+    """``(surface, evidence)`` for a rollout, from the real producer.
+
+    A sub-agent thread is its own kind whatever client spawned it. Otherwise
+    the client program decides, and ``source`` is consulted only when no
+    producer was recorded.  ``source`` used to be read first, which labelled
+    every ``codex`` session started in VS Code's terminal as ``vscode`` and
+    denied it native resume.
+    """
+    source = raw_metadata.get("source")
+    originator = raw_metadata.get("originator")
+    if _launch_family(source) == "subagent":
+        return "subagent", "session_meta.source"
+    if originator is not None:
+        surface = _PRODUCER_SURFACES.get(str(originator).strip().lower())
+        return surface or "unknown", "session_meta.originator"
+    if source is not None:
+        return (_launch_family(source) or _normalise_surface(source)
+                or "unknown"), "session_meta.source"
     return "rollout", "rollout_artifact"
 
 
@@ -110,15 +157,55 @@ def _resume_contract(surface: Optional[str], native_id: str, *, conflict: bool =
     """Return ``(can_resume, resume_cmd)`` for one observed Codex surface.
 
     ``codex resume <id>`` is a documented interactive CLI command. It is not
-    established for exec, VS Code, app, unlabeled rollout or unknown surfaces,
-    so only an explicit ``cli`` producer is resumable. A producer conflict is
-    never enough evidence for an actionable resume claim.
+    established for exec, VS Code, Desktop, sub-agent, unlabeled rollout or
+    unknown surfaces, so only an explicit TUI producer is resumable. A
+    producer conflict is never enough evidence for an actionable resume claim.
     """
     if conflict:
         return False, None
     if surface == "cli":
         return True, f"codex resume {native_id}"
     return False, None
+
+
+def resume_contract_for_row(row: Any) -> tuple:
+    """``(can_resume, resume_cmd, reason)`` for an indexed Codex row, now.
+
+    The stored ``can_resume`` / ``resume_cmd`` are what an earlier scan wrote
+    under whichever rule was current: rows indexed before surfaces were
+    labelled claim resume for every rollout, and rows labelled by the old
+    `source`-first rule deny it to every ``codex`` session started inside VS
+    Code. Neither is rewritten -- the source may be gone, and retained history
+    is never edited to make a claim go away -- the answer is re-derived from
+    the producer evidence the row itself still carries, every time it is
+    asked.  The stored fields are only trusted when the row carries none.
+    """
+    try:
+        keys = list(row.keys())      # dict rows and sqlite3.Row alike
+    except AttributeError:
+        keys = list(row)
+    else:
+        row = {k: row[k] for k in keys}
+    native = row.get("native_id") or row.get("native_session_id")
+    meta = row.get("raw_metadata")
+    if not isinstance(meta, dict):
+        try:
+            meta = json.loads(row.get("raw_metadata_json") or "{}")
+        except (TypeError, ValueError):
+            meta = {}
+        if not isinstance(meta, dict):
+            meta = {}
+    if "originator" in meta or _launch_family(meta.get("source")) is not None:
+        # Rollout evidence on the row: classify it by the current rule, which
+        # also corrects labels written by the old `source`-first one.
+        surface, _evidence = _rollout_surface(meta)
+    else:
+        # An app-store thread keeps the surface its own store reported; a row
+        # with no label at all has nothing here that can vouch for a claim.
+        surface = meta.get("surface")
+    can_resume, resume_cmd = _resume_contract(
+        surface, native, conflict=bool(meta.get("surface_conflict")))
+    return can_resume, resume_cmd, (None if can_resume else "surface")
 
 
 def _normalise_cwd(value):
@@ -210,18 +297,37 @@ class CodexAdapter(Adapter):
 
     def _annotate_rollout_conflict(self, session: dict, native: str,
                                    catalog: Dict[str, Dict[str, Any]]) -> None:
-        """Record catalog disagreement without changing rollout-derived content."""
+        """Record catalog disagreement without changing rollout-derived content.
+
+        ``catalog.source_kind`` speaks the launch-context vocabulary (the same
+        one as the rollout's own ``source``), so that is what it is compared
+        with. Comparing it with the producer surface instead reported every
+        ``codex`` session started in VS Code's terminal as a conflict and
+        withdrew its resume.
+        """
         meta = catalog.get(native) or {}
         catalog_surface = _normalise_surface(meta.get("source_kind"))
         if catalog_surface is None:
             return
-        rollout_surface = session.get("raw_metadata", {}).get("surface")
-        if catalog_surface != rollout_surface:
+        raw = session.get("raw_metadata", {})
+        rollout_surface = raw.get("surface")
+        rollout_family = _launch_family(raw.get("source"))
+        if rollout_family == "subagent":
+            return                 # a child thread's context is its parent's
+        reference = rollout_family or rollout_surface
+        if catalog_surface != reference:
             session["raw_metadata"]["surface_conflict"] = {
                 "rollout_surface": rollout_surface,
                 "catalog_surface": catalog_surface,
                 "catalog_evidence": meta.get("source_evidence"),
             }
+            # A producer conflict is not clean enough for an actionable resume
+            # claim; re-run the single resume contract with conflict=True.
+            can_resume, resume_cmd = _resume_contract(
+                rollout_surface, session.get("native_session_id") or native,
+                conflict=True)
+            session["can_resume"] = can_resume
+            session["resume_cmd"] = resume_cmd
             # A producer conflict is not clean enough for an actionable resume
             # claim; re-run the single resume contract with conflict=True.
             can_resume, resume_cmd = _resume_contract(

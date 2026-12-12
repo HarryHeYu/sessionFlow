@@ -17,6 +17,24 @@
 > live-evidence state behind it; no provider prints `Y`. Full narrative:
 > [`claude_continuity_verdict.md`](archive/root-reports-2026-09/claude_continuity_verdict.md).
 
+> **Update (2026-12-12, R30.1).** Three things in this document were stale and
+> have been corrected:
+>
+> 1. "Voyager keeps no persisted live-evidence state" is no longer true. The
+>    append-only `verification_events` table exists, and `voyager verify
+>    <provider>` reports the *declared*, *observed* and *effective* state from
+>    it. The `H` / `A` / `N` letter of `voyager integrate status` is still a
+>    static configuration reading and still never prints `Y`.
+> 2. Codex CLI has had a native `SessionStart` hook since G3-B
+>    (`voyager integrate install codex` writes `~/.codex/hooks.json`), observed
+>    firing on 2026-09-28. The "no native hook surface" rows were wrong.
+> 3. DSH has **no native resume and no transcript writer**. The matrix below
+>    used to say it had both.
+>
+> What each provider can be used for is now
+> [CAPABILITY_LEVELS.md](CAPABILITY_LEVELS.md); dated evidence is
+> [verification-matrix.md](verification-matrix.md).
+
 **Status**: Automated tests cover all hermetic verification; real-agent end-to-end flows require manual execution with installed agents.
 
 ## Testing Boundary
@@ -55,12 +73,12 @@ Neither class is a platform gate, and neither is a failure.
 ### Real-Provider Runtime Tested (Requires Installed Agents)
 These flows were tested on actual Claude/Codex installations:
 
-1. **Codex startup discovery** → **`N`** — Codex exposes no native session-start hook, so there is nothing to register
-2. **Claude startup discovery** → **`H`** — a real native `SessionStart` hook is written by the installer, and the provider has now been **observed firing it on a live run (2026-09-24)**. The CLI letter stays `H` for the reason given under *Live verification*
-3. **Claude Code auto-triggers Voyager at session start** → **proven 2026-09-24** — the provider's own `session_id` reached the hook, the transcript was discovered and indexed, and the session attached itself to its WorkThread with no Voyager command. No other provider is proven to do this
+1. **Codex startup discovery** → **`H`** — `voyager integrate install codex` writes a native `SessionStart` hook into `~/.codex/hooks.json`, and **Codex CLI** was observed firing it (2026-09-28). That run is not evidence for the VS Code, Desktop, Remote or Cloud surfaces
+2. **Claude startup discovery** → **`H`** — a real native `SessionStart` hook is written by the installer, and the provider has been **observed firing it on a live run (2026-09-24)**. The CLI letter stays `H` for the reason given under *Live verification*
+3. **Provider auto-triggers Voyager at session start** → Claude Code proven 2026-09-24, Grok 2026-09-25, Codex CLI 2026-09-28: the provider's own `session_id` reached the hook, the transcript was discovered and indexed, and the session attached itself to its WorkThread with no Voyager command
 4. **Target agent continuation context** — verified via explicit workflows (`switch`/`continue`); whether the model actually *uses* the injected context is still unproven (`CONTEXT_INJECTION_LIVE_VERIFIED`)
 
-Startup legend (matches `voyager integrate status`): **`Y`** = zero-touch verified live · **`H`** = native hook registered · **`A`** = startup-assisted · **`N`** = no hook. The letter reflects **static capability and configuration only** — Voyager keeps no persisted live-evidence state, so it does not move when a human observes a live trigger. Claude Code's trigger *has* been observed live (2026-09-24) and it still reports `H`; nothing reports `Y`.
+Startup legend (matches `voyager integrate status`): **`Y`** = zero-touch verified live · **`H`** = native hook registered · **`A`** = startup-assisted · **`N`** = no hook. The letter reflects **static capability and configuration only**, so it does not move when a provider is observed firing; nothing prints `Y`. Whether a provider has been observed firing is a separate, persisted fact: `voyager verify <provider>` reports the declared, observed and effective state. Claude Code's trigger *has* been observed live (2026-09-24) and it still reports `H`.
 
 This document provides a repeatable manual verification procedure.
 
@@ -163,46 +181,46 @@ Mark each item as ✅ or ❌ after running:
 
 ## Known Limitations
 
-### ZCode Desktop Edition
-- No CLI resume path
-- Requires manual paste of bundle contents
-- Auto-attach does not work (no native session registration)
-- Status: **Explicit-only**
+### DSH
+- **No native resume.** `--resume` needs a `--profile` that no session records, so Voyager builds no DSH resume command and `voyager resume` refuses a DSH session.
+- No startup hook, no MCP registration Voyager can write, no transcript writer, and no launch path: `voyager switch dsh` is refused.
+- Continuity is bundle-level. `voyager continue <id> --to dsh` writes the bundle and records the pending attach; the file is pasted into DSH by hand, or the DSH model pulls it through the plugin's tools.
 
-### Cursor / Kiro IDE-only
-- No external CLI available
-- Cannot test automatic continuity via CLI
-- Status: **Unsupported** (for CLI workflows)
+### ZCode, Cursor, Kiro, Antigravity
+- Not launch targets: they are `--to` targets of `continue` / `handoff`, and the bundle is pasted in by hand.
+- No native resume command Voyager can build.
+- A startup-hook handler exists for each, but `voyager integrate install` does not register it. Whether it has fired is what `voyager verify <provider>` reports.
 
-### DSH (Desktop Shell Helper)
-- Has CLI resume path but requires specific installation
-- Integration test available via fixture but real-world not verified
+### OpenCode, WorkBuddy
+- Indexed read-only; bundle source and manual-paste target only. No startup hook, no native resume, no transcript writer.
 
 ---
 
-## Provider Capability Matrix (Based on Code Analysis + Fixture Tests)
+## Provider capability
 
-| Provider | Index Ingest | Native Resume | Startup Discovery | Skill-triggered | MCP-triggered | Auto Attach | Direct Auto Verified? | Transcript Writer | Final Classification |
-|----------|--------------|---------------|-------------------|-----------------|---------------|-------------|----------------------|-------------------|---------------------|
-| **Codex** | ✅ Via adapter | ✅ `codex resume` | ❌ No native hook surface → **`N`** | ✅ SKILL.md | ✅ voyager_context | ✅ pending resolution | **No auto at startup** | ✅ Implemented | **`N`** — first-turn/Skill guidance only |
-| **Claude Code** | ✅ Via adapter | ✅ `claude --resume` | ✅ Real native `SessionStart` hook written to `settings.json` → **`H`** | ✅ SKILL.md | ✅ voyager_context | ✅ pending resolution | **Registered, firing not yet observed** | ⏳ Not yet implemented | **`H`** — registered; `Y` not claimed |
-| **Grok** | ✅ Via adapter | ✅ `grok -r` | ✅ Real native `SessionStart` hook written to `~/.grok/hooks/` → **`H`** | ✅ SKILL.md | ✅ voyager_context | ✅ pending resolution | **Registered; firing observed 2026-09-25** | ✅ Implemented | **`H`** — registered; `Y` not claimed |
-| **DSH** | ✅ Via adapter | ❌ `dsh --resume` needs `--profile`, which a session does not record | ❌ No native hook → **`N`**; launcher + session watcher | ✅ SKILL.md | ✅ voyager_context | ✅ pending resolution | **Best-effort** | ✅ Implemented | **`N`** — launcher path; real env not verified |
-| **ZCode** | ✅ Via SQLite | ❌ Desktop only | ❌ No CLI → **`N`** | ❌ No SKILL.md | ❌ No tool | ❌ Manual attach | **No** | ❌ N/A | **Explicit-only** (manual paste required) |
-| **Cursor** | ✅ Via SQLite | ❌ IDE only | ❌ No CLI → **`N`** | ❌ No SKILL.md | ❌ No resume | ❌ Manual attach | **No** | ❌ N/A | **Unsupported** (no CLI surface) |
-| **Kiro** | ✅ Via JSON | ❌ IDE only | ❌ No CLI → **`N`** | ❌ No SKILL.md | ❌ No resume | ❌ Manual attach | **No** | ❌ N/A | **Unsupported** (no CLI surface) |
+There is no matrix here on purpose. A hand-kept table was a third copy of two
+sources of truth and had gone stale on Codex, Claude and DSH. Read the sources:
 
-`claude` and `grok` set `has_startup_hook = True` in `PROVIDER_CONFIG` and register a real native `SessionStart` hook; the other providers return `N` for the startup column because the platform has no hook surface to register into. `H` is deliberately *not* `Y`: the letter is computed from static capability and configuration, so it has no way to represent a live observation. Both providers' triggers *have* now been observed (2026-09-24 / 2026-09-25) — the letter simply cannot say so.
+| Question | Source |
+|---|---|
+| What can this agent be used for — indexed, bundle source, `--to` target, launch, auto-attach, startup hook, native resume? | [CAPABILITY_LEVELS.md](CAPABILITY_LEVELS.md), pinned against the code by `tests/test_r301_docs_truth.py` |
+| Has this provider been *seen* working, on this machine? | `voyager verify <provider>` — declared, observed and effective, from the append-only `verification_events` table |
+| Which dated live runs are on record? | [verification-matrix.md](verification-matrix.md) and *Live verification* below |
 
-### Classification Criteria
-- **`Y` (zero-touch verified live)**: a human has observed the provider invoking Voyager at session start with no user command. **The observation now exists for Claude Code (2026-09-24), but nothing prints `Y` — see *Live verification*.**
-- **`H` (hook registered)**: the installer wrote a schema-valid hook and `voyager integrate status` reports it. This is all the CLI can see; it says nothing about whether the provider fired.
-- **`N` (no hook)**: the platform exposes no session-start hook surface. Continuity is still available through `voyager switch`, MCP tools, or Skill guidance.
-- **Best-effort**: continuity works via MCP/Skill/launcher, but no startup automation is claimed.
-- **Explicit-only**: requires manual paste of the bundle; no automation possible.
-- **Unsupported**: no external CLI, cannot participate in CLI-based continuity.
+### Startup-letter criteria (`voyager integrate status`)
 
-> Note: pytest passing is **not** evidence of live zero-touch. Hermetic tests use synthetic fixtures and never touch a real provider. Only a manual observation can establish the trigger — and even then the CLI letter stays `H`, because no persisted live-evidence state exists to move it.
+- **`Y` (zero-touch verified live)**: defined, but never printed. The letter is a static configuration reading and cannot represent an observation.
+- **`H` (hook registered)**: the installer wrote a schema-valid hook and `voyager integrate status` reports it. It says nothing about whether the provider fired — `voyager verify` does.
+- **`A` (startup-assisted)**: nothing reaches Voyager on its own; a human or a skill instruction has to.
+- **`N` (no hook)**: the platform exposes no session-start hook surface Voyager can register.
+
+`claude`, `codex` and `grok` register a native `SessionStart` hook through
+`voyager integrate install`; every other indexed provider returns `N`.
+
+> Note: pytest passing is **not** evidence of live zero-touch. Hermetic tests
+> use synthetic fixtures and never touch a real provider. Only an observation
+> recorded in the evidence table — or a manual observation written up with its
+> date — can establish the trigger, and even then the letter stays `H`.
 
 ---
 
@@ -288,11 +306,14 @@ Establishing that needs the private-sentinel test: plant a marker that exists
 only in the session history, then ask the agent about it without naming it.
 
 **Why the CLI still prints `H`.** `voyager integrate status` derives the letter
-from static capability and configuration. Voyager keeps **no persisted
-live-evidence state**, so the CLI cannot reflect a manual observation, and
-nothing prints `Y`. Making `Y` a product state means designing a persisted
-verification record deliberately — not having the CLI read
-`provider-hooks.jsonl` at runtime and treat a log as a database.
+from static capability and configuration, and nothing prints `Y`. The
+paragraph that used to be here said Voyager keeps **no persisted live-evidence
+state**. That was true on 2026-09-24 and is no longer: the append-only
+`verification_events` table is that persisted record, and `voyager verify` is
+how it is read — strictly read-only, so the command cannot manufacture the
+evidence it reports. It was designed deliberately, which is exactly what the
+original paragraph asked for; it did not come from having the CLI read
+`provider-hooks.jsonl` and treat a log as a database.
 
 **Zero-Touch Final Acceptance is CLOSED (2026-09-25).** The cross-provider leg
 ran live: a private sentinel written only in Claude was recovered by a normally
@@ -307,11 +328,14 @@ WorkThread with no manual scan. `CONTEXT_INJECTION_LIVE_VERIFIED`,
 ## Summary
 
 - **Automated verified** — current collection `386`. Sandbox gate, measured with the delete-guard shim dropped: `386 collected → 383 passed, 2 skipped, 1 deselected, 0 failed` (deselected: `tests/test_switch.py::test_switch_warns_on_dirty_repo`, an environment effect — see the changelog). Simulated core-only: `386 collected → 368 passed, 18 skipped, 0 failed`. The 2 full-dev skips are data-dependent reads of the default local index; core-only adds 16 dependency-gated skips (`mcp` / `zstandard` / `PIL`).
-- **Real-provider runtime status** (as of 2026-09-25):
+- **Real-provider runtime status** (dated snapshot, as of 2026-09-25 — for the
+  current reading run `voyager verify <provider>`; the "no persisted
+  live-evidence state" wording below was true on that date and is not anymore,
+  see the 2026-12-12 notice at the top):
   * Claude Code = **`H`** (CLI letter) / **trigger live-verified** — a schema-valid native `SessionStart` hook is registered by the installer, and the provider **has been observed firing it** (2026-09-24). `SESSIONSTART_TRIGGER_LIVE_VERIFIED = true`. The letter stays `H` because the CLI has no persisted live-evidence state.
-  * Codex = **`N`** — no native hook surface; first-turn/Skill guidance only
+  * Codex = **`N`** on that date — no native hook surface yet. Since G3-B it is **`H`**: `voyager integrate install codex` registers the hook, and Codex CLI was observed firing it on 2026-09-28
   * Grok = **`H`** (CLI letter) / **zero-touch live-verified** — a native `SessionStart` hook records the pending attach with the `GROK_SESSION_ID` Grok provides, and `$GROK_HOME/rules/` carries the continuation context into an interactive session. The cross-provider acceptance ran on this path. The letter is `H` for the same reason Claude's is: the status command derives it from static capability and configuration, and Voyager keeps no persisted live-evidence record.
-  * DSH = **`N`** — launcher + session watcher; real environment not verified
+  * DSH = **`N`** — no startup hook, no native resume, no transcript writer and no launch path; continuity into DSH is bundle-level
 - **Provider-limited**: ZCode desktop, Cursor/Kiro IDE-only
 - **MCP registration**: Fully automated, no manual setup required
 - **Zero-Touch Final Acceptance: CLOSED / PASS (2026-09-25)** — `CONTEXT_INJECTION_LIVE_VERIFIED`, `CROSS_PROVIDER_INVISIBLE_CONTINUITY` and `FULL_CONTINUITY_LIVE_VERIFIED` are **true**. No provider prints `Y`: that letter would require a persisted live-evidence record, which Voyager deliberately does not keep.

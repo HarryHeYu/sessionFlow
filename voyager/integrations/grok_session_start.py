@@ -33,10 +33,12 @@ from typing import Any, Dict
 
 try:
     from voyager.integrations.grok_native import session_start
+    from voyager.integrations.hook_payload import repair_decoding
 except ImportError:
     # Running as a standalone module, parent is the voyager package dir.
     sys.path.insert(0, str(Path(__file__).parent.parent.parent))
     from voyager.integrations.grok_native import session_start
+    from voyager.integrations.hook_payload import repair_decoding
 
 
 def _read_payload() -> Dict[str, Any]:
@@ -51,7 +53,7 @@ def _read_payload() -> Dict[str, Any]:
         stdin_stream = sys.stdin
         if stdin_stream is None or stdin_stream.closed or stdin_stream.isatty():
             return {}
-        raw = stdin_stream.readline()
+        raw = repair_decoding(stdin_stream.readline())
     except Exception:
         return {}
     if not raw or not raw.strip():

@@ -37,10 +37,25 @@ MANAGED_BEGIN = "<!-- voyager:managed-block begin -->"
 MANAGED_END = "<!-- voyager:managed-block end -->"
 LEGACY_HEADING = "## 跨 Agent 会话记忆（voyager）"
 
+# The block is conditioned on the injected context actually being present.
+# "The hook already injected it" is only true on a surface and a machine where
+# the hook is registered and fires and the repository has an active
+# WorkThread; the 2026-09-28 run covers Codex CLI only.  A session that is told
+# the context arrived when it did not waits for a block that never comes, so
+# the text names what to look for and what to do when it is absent.
 MANAGED_BLOCK = MANAGED_BEGIN + "\n" + """## 跨 Agent 会话记忆（voyager）
 
-本机的 voyager 已通过 SessionStart hook 自动注入当前 WorkThread 的任务上下文
-（目标、最近真实对话与工作、仓库状态），无需主动查询即可继续既有任务。
+如果上下文里有 `[L0 Thread State]` 段（文档 `format: tiered-v1`），说明 voyager
+已在首轮之前通过 SessionStart hook 注入了当前 WorkThread 的任务上下文（目标、
+最近真实对话与工作、仓库状态）——直接继续既有任务，不要为了"恢复"上下文再
+调用 voyager。
+
+如果**没有**这一段（本仓库没有 active WorkThread，或当前 Codex 界面 / 本机配置
+不触发该 hook），不会有上下文稍后到达。需要继续既有工作时自己只读查询：
+
+- `voyager status` —— 本仓库的 active WorkThread
+- `voyager preview` —— `voyager continue` 将要交接的上下文
+- `voyager continue --plan` —— 只读预览：继续这件事会做什么
 
 **仅当需要更早历史时**才检索：
 - `voyager search "关键词"` —— 全文检索（中英文均可）

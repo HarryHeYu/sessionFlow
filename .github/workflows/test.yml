@@ -336,6 +336,55 @@ jobs:
 
       - name: R30 mutation gate M1-M8
         run: python scripts/check_r30_mutations.py
+
+  r301-acceptance:
+    # R30.1 corrects the truth behind the Agent-facing plan: planner and engine
+    # must choose one transport, hook evidence must fail open, resume answers
+    # must be re-derived, and maintained docs must not outrun the code.
+    name: R30.1 continuity truth targeted + mutation on py3.12 linux
+    runs-on: ubuntu-latest
+    timeout-minutes: 35
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: pip
+
+      - name: Install (all extras + test deps)
+        run: |
+          python -m pip install --upgrade pip
+          python -m pip install -e ".[all,dev]"
+
+      - name: R30.1 continuity truth targeted tests
+        shell: bash
+        run: |
+          python -m pytest \
+            tests/test_r301_continuity_truth.py \
+            tests/test_r301_provider_truth.py \
+            tests/test_r301_docs_truth.py \
+            tests/test_r30_continuation_surface.py \
+            tests/test_switch_planner.py \
+            tests/test_switch.py \
+            tests/test_continuity_tools.py \
+            tests/test_handoff_convergence.py \
+            tests/test_codex.py \
+            tests/test_docs.py \
+            -q --tb=short -rf
+          echo "R30.1 continuity truth targeted: PASS"
+
+      - name: R30.1 docs consistency
+        shell: bash
+        run: |
+          python scripts/check_consistency.py
+          echo "R30.1 docs consistency: PASS"
+
+      - name: R30.1 mutation gate M1-M10
+        run: python scripts/check_r301_mutations.py
+
   distribution-contract:
     # R29 makes the distribution name different from the import package and
     # CLI. A full suite alone cannot prove identity, metadata and publishing

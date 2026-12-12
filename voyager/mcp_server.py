@@ -56,6 +56,7 @@ except ImportError:  # pragma: no cover - mcp 1.x fallback
         MCP_AVAILABLE = False
         _Server = _UnavailableServer      # type: ignore[assignment]
 
+from .continuity import concrete_resume
 from .store import Store
 
 mcp = _Server("voyager", instructions=(
@@ -68,7 +69,12 @@ mcp = _Server("voyager", instructions=(
 
 def _row(r) -> dict:
     d = {k: r[k] for k in r.keys()}
-    d["can_resume"] = bool(d.get("can_resume"))
+    # Same answer the CLI, the planner and the bridge give for this session
+    # now; the stored columns are not read directly.
+    can_resume, resume_cmd, resume_blocked = concrete_resume(r)
+    d["can_resume"] = can_resume
+    d["resume_cmd"] = resume_cmd
+    d["resume_blocked"] = resume_blocked
     if d.get("metadata_json"):
         try:
             d["metadata"] = json.loads(d["metadata_json"])

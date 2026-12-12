@@ -10,6 +10,14 @@ All notable changes to Voyager are documented here. Format loosely follows
 - Additive Agent-facing continuation metadata: `current_work` exposes a lightweight checkpoint summary and `current_work` / `continue_context` expose the canonical read-only planner projection. Bridge schema remains 1, Store schema is unchanged, and execution still uses the single handoff engine.
 - A short external trial path (`docs/TRY-SESSIONFLOW.md`) and a no-telemetry adoption baseline (`docs/ADOPTION.md`).
 - GitHub issue forms for provider compatibility reports and continuation quality reports, alongside the existing bug report and feature request forms.
+- `docs/CAPABILITY_LEVELS.md`: a maintained ladder from INDEXED to ZERO-TOUCH / E2E VERIFIED, with mechanism capability kept separate from verification level.
+
+### Fixed
+
+- Planner previews and `handoff_thread()` now select one canonical transport. Automatic mode never predicts an opt-in transcript write, explicit strategies do not silently fall back, and `provider_write` / `pending_attach` predictions describe the execution that would follow.
+- Hook verification is fail-safe: lone-surrogate or wrongly decoded cwd values cannot crash a SessionStart handler before it emits context, and evidence writes never disable the real hook. All startup handlers record `CONTEXT_EMITTED` only after a successful write.
+- Codex surface classification uses the concrete producer/originator, not `source=vscode`, and `voyager resume` re-derives each row's contract at read time. `SOURCE_MISSING` sessions refuse native resume without rewriting retained rows.
+- Maintained docs and generated bootstrap text no longer claim a DSH native resume path; provider-aware startup guidance allows read-only retrieval on agents without an injection hook. Documented command examples match the parser and `switch` launch targets remain exactly `claude`, `codex` and `grok`.
 
 ## [1.8.1] — 2026-12-11
 
