@@ -516,7 +516,9 @@ def current_work(db: Optional[Path] = None, repo: Optional[str] = None,
     repo has more than one active WorkThread the reply carries
     ``thread_ambiguous: true`` and every candidate (``thread_candidates``), and
     the ``thread`` field is labelled as a default rather than presented as the
-    answer.  With exactly one thread nothing is added, so the common case stays
+    answer.  No continuation preview is compiled in that case: the plan refuses
+    with ``thread_ambiguous`` and a caller must retry with an explicit
+    ``thread_id``.  With exactly one thread nothing is added, so the common case stays
     quiet.  Naming ``thread_id`` is an explicit choice: it is honoured even if
     it belongs to another repo (reported as ``thread_out_of_scope``), and a
     ``thread_id`` that does not exist is reported as ``thread_not_found``
@@ -536,6 +538,7 @@ def current_work(db: Optional[Path] = None, repo: Optional[str] = None,
         resolved = _resolve_thread(store, repo=repo, thread_id=thread_id,
                                    repo_strict=True)
         thread = resolved["thread"]
+        ambiguous = bool(resolved.get("status") == "ambiguous")
         out: Dict[str, Any] = {"repo": repo, "has_thread": thread is not None}
 
         if resolved["explicit"]:
@@ -575,7 +578,11 @@ def current_work(db: Optional[Path] = None, repo: Optional[str] = None,
                 out["session"] = _row(row)
                 refs = [row["id"]]
         out["scope"] = refs
-        if refs:
+        # Ambiguity is a verdict, not a default choice. The planner refuses in
+        # this case; compiling a preview anyway would hand a client a bundle
+        # that contradicts the plan and can be mistaken for the selected thread.
+        # Display-only fields (thread/candidates/default reason) stay present.
+        if refs and not ambiguous:
             out["continuation"] = bundle_preview(
                 db, session_refs=refs, goal=goal or (thread["goal"] if thread else None),
                 budget=budget, target=target,
