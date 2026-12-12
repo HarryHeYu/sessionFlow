@@ -1685,7 +1685,12 @@ def _render_plan(plan, json_mode: bool = False) -> int:
             "write" if data["provider_write"] else "none"),
         "  provider write: {0}".format(
             "yes" if data["provider_write"] else "no"),
-        "  launch: {0}".format("yes" if data["side_effects"]["launch"] else "no"),
+        # A preview never launches, so `side_effects.launch` is always False.
+        # Report the execution path the plan selected instead; saying
+        # `launch: no` here read as “execution will not launch”, which was the
+        # old planner/execution truth mismatch in human-facing form.
+        "  launch path: {0}".format(
+            "supported" if data["launch_supported"] else "none"),
         "",
         "Preview is advisory; execution recomputes from current state.",
     ]

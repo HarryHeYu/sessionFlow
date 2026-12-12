@@ -149,6 +149,22 @@ def test_c1_auto_never_plans_a_provider_write_it_does_not_do(
     assert plan["launch_supported"] is True
 
 
+def test_c1b_human_plan_reports_launch_path_not_preview_side_effect(
+        tmp_path, monkeypatch, capsys):
+    """The text plan must not say `launch: no` just because `--plan` itself
+    is read-only. Execution will use the codex bundle launch path."""
+    db, tid, home = _world(tmp_path / "w", [CODEX_VSCODE])
+    _home(monkeypatch, home)
+    out = tmp_path / "w" / "bundle.md"
+    rc = main(["--db", db, "switch", "codex", "--thread", tid,
+               "--plan", "-o", str(out)])
+    text = capsys.readouterr().out
+
+    assert rc == 0
+    assert "  launch path: supported" in text, text
+    assert "  launch: no" not in text, text
+
+
 CASES = [
     # id, members, command, expected action
     ("codex_auto_resumable", [CODEX_CLI], ["switch", "codex"], "native-resume"),
