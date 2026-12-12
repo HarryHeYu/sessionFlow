@@ -154,12 +154,39 @@ def _grok_writer(store: Store, thread_id: str, members: List[Any],
     (sdir / "summary.json").write_text(json.dumps(summary, ensure_ascii=False),
                                        encoding="utf-8")
     return {"path": sdir / "chat_history.jsonl",
+            "summary_path": sdir / "summary.json",
             "native_session_id": new_native,
             "resume_cmd": f"grok -r {new_native}",
             "sid": f"grok:{new_native}", "turns": len(turns)}
 
 
 _WRITERS = {"codex": _codex_writer, "grok": _grok_writer}
+
+
+def _discard_written(target: str, result: Dict[str, Any]) -> None:
+    """Remove what a failed `write_transcript` call just created.
+
+    Only the artifacts named in `result` are touched — a session id minted
+    for this call, so never a file that existed before it. Best effort: the
+    round-trip error is the one that matters, and a cleanup problem must not
+    replace it.
+    """
+    paths = [result.get("path")]
+    if target == "grok":
+        paths.append(result.get("summary_path"))
+    for path in paths:
+        if not path:
+            continue
+        try:
+            Path(path).unlink()
+        except OSError:
+            pass
+    if target == "grok" and result.get("path"):
+        try:
+            # The per-session directory, named for the id minted above.
+            Path(result["path"]).parent.rmdir()
+        except OSError:
+            pass
 
 
 def write_transcript(store: Store, thread_id: str, target: str,
@@ -181,7 +208,14 @@ def write_transcript(store: Store, thread_id: str, target: str,
     result = _WRITERS[target](store, thread_id, members, home)
 
     # schema-drift gate: the written file must parse back via the adapter
-    _round_trip_check(target, result, home)
+    try:
+        _round_trip_check(target, result, home)
+    except Exception:
+        # The gate rejected what this call just wrote. Left in place it would
+        # be a provider write with no session to show for it, and an
+        # unparseable file in the agent's own session directory.
+        _discard_written(target, result)
+        raise
 
     # record the new native session on the lease (D13: one writer)
     store.con.execute(

@@ -24,7 +24,7 @@ continuity
   context format : tiered-v1
 
 providers
-  provider     state                      installed hook     fired  budget  
+  provider     capability                 installed hook     fired  budget  
   --------------------------------------------------------------------------
   codex        UNIT_VERIFIED              Y        Y        N      7600c   
   claude       UNIT_VERIFIED              Y        Y        N      7600c   
@@ -34,6 +34,9 @@ providers
   kiro         UNIT_VERIFIED              Y        N        N      8000c   
   antigravity  UNIT_VERIFIED              Y        Y        N      8000c   
   dsh          NOT_FOUND_IN_CURRENT_AUDIT Y        N        N      -       
+  opencode     NOT_FOUND_IN_CURRENT_AUDIT Y        N        N      -       
+  workbuddy    NOT_FOUND_IN_CURRENT_AUDIT Y        N        N      -       
+  capability = continuity capability, not an installation verdict
 
 verification
   provider     declared                   observed                   effective                 
@@ -46,6 +49,8 @@ verification
   kiro         UNIT_VERIFIED              UNIT_VERIFIED              UNIT_VERIFIED             
   antigravity  UNIT_VERIFIED              UNIT_VERIFIED              UNIT_VERIFIED             
   dsh          NOT_FOUND_IN_CURRENT_AUDIT UNIT_VERIFIED              NOT_FOUND_IN_CURRENT_AUDIT
+  opencode     NOT_FOUND_IN_CURRENT_AUDIT UNIT_VERIFIED              NOT_FOUND_IN_CURRENT_AUDIT
+  workbuddy    NOT_FOUND_IN_CURRENT_AUDIT UNIT_VERIFIED              NOT_FOUND_IN_CURRENT_AUDIT
 
   blocked reasons:
     codex        no evidence recorded yet (waiting for natural trigger)
@@ -56,6 +61,8 @@ verification
     kiro         hook not registered
     antigravity  no evidence recorded yet (waiting for natural trigger)
     dsh          no startup surface
+    opencode     no startup surface
+    workbuddy    no startup surface
 
 warning (1)
   [FTS_INCONSISTENT] FTS index holds 0 row(s) against 10 canonical event(s)
@@ -63,7 +70,7 @@ warning (1)
 external (1)
   [EXTERNAL_CODEX_APPSERVER_CONPTY_POPUP] the managed Codex app-server launches git through ConPTY, which can surface Windows Terminal windows; not a sessionFlow bug
 
-non-blocking debt (10)
+non-blocking debt (9)
   [VERIFICATION_GAP_CODEX] codex: declared ZERO_TOUCH_LIVE_VERIFIED, observed UNIT_VERIFIED (effective UNIT_VERIFIED)
   [VERIFICATION_GAP_CLAUDE] claude: declared ZERO_TOUCH_LIVE_VERIFIED, observed UNIT_VERIFIED (effective UNIT_VERIFIED)
   [VERIFICATION_GAP_GROK] grok: declared ZERO_TOUCH_LIVE_VERIFIED, observed UNIT_VERIFIED (effective UNIT_VERIFIED)
@@ -72,7 +79,6 @@ non-blocking debt (10)
   [PROVENANCE_NORMALISE_DEAD_CODE] provenance.normalise() has no caller; DB NULL stays the single representation of unclassified
   [LIVE_VERIFICATION_BLOCKED_BY_PROVIDER_UI] zcode/cursor/kiro/antigravity need their own UI to fire a hook; they stay UNIT_VERIFIED until that is observed
   [GIT_STALE_REFLOG_MISSING_OBJECT] a local dangling commit's tree is missing and a reflog entry points at it; reachable history is healthy and is deliberately left alone
-  [OVERVIEW_RECENT_SESSIONS_N1] overview's recent-sessions query is N+1 on thread membership; not fixed because the wall-clock cost is dominated by sandbox spawn overhead, not the query
   [SCAN_MATERIALISE_ALL_BEFORE_WRITE] scan materialises all parsed events before writing; a streaming write would reduce peak memory, but the current batch is bounded and the cost is startup, not per-event
 
 no blocking issues
@@ -119,7 +125,7 @@ $ voyager search "idempotency" --json
     "can_fork": 0,
     "resume_cmd": "codex resume mig-01",
     "metadata_json": "{}",
-    "raw_metadata_json": "{}",
+    "raw_metadata_json": "{\"originator\": \"codex-tui\", \"source\": \"vscode\", \"surface\": \"cli\", \"surface_evidence\": \"session_meta.originator\"}",
     "source_state": "ACTIVE_SOURCE",
     "source_missing_since": null,
     "_kind": "user",
@@ -128,7 +134,8 @@ $ voyager search "idempotency" --json
     "_tool": null,
     "_file": null,
     "_sid": "codex:mig-01",
-    "snippet": "We need an >>>ide<<<…"
+    "snippet": "We need an >>>ide<<<…",
+    "resume_blocked": null
   },
   {
     "id": "dsh:dbg-01",
@@ -145,9 +152,9 @@ $ voyager search "idempotency" --json
     "model": null,
     "message_count": 3,
     "tool_count": 0,
-    "can_resume": 1,
+    "can_resume": 0,
     "can_fork": 0,
-    "resume_cmd": "dsh resume dbg-01",
+    "resume_cmd": null,
     "metadata_json": "{}",
     "raw_metadata_json": "{}",
     "source_state": "ACTIVE_SOURCE",
@@ -158,7 +165,8 @@ $ voyager search "idempotency" --json
     "_tool": null,
     "_file": null,
     "_sid": "dsh:dbg-01",
-    "snippet": "… >>>idempotency<<<_k…"
+    "snippet": "… >>>idempotency<<<_k…",
+    "resume_blocked": "unsupported"
   },
   {
     "id": "codex:mig-01",
@@ -179,7 +187,7 @@ $ voyager search "idempotency" --json
     "can_fork": 0,
     "resume_cmd": "codex resume mig-01",
     "metadata_json": "{}",
-    "raw_metadata_json": "{}",
+    "raw_metadata_json": "{\"originator\": \"codex-tui\", \"source\": \"vscode\", \"surface\": \"cli\", \"surface_evidence\": \"session_meta.originator\"}",
     "source_state": "ACTIVE_SOURCE",
     "source_missing_since": null,
     "_kind": "reasoning",
@@ -188,7 +196,8 @@ $ voyager search "idempotency" --json
     "_tool": null,
     "_file": null,
     "_sid": "codex:mig-01",
-    "snippet": "… >>>idempotency<<<_k…"
+    "snippet": "… >>>idempotency<<<_k…",
+    "resume_blocked": null
   }
 ]
 ```

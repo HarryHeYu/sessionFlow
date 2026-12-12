@@ -35,7 +35,8 @@ This module is imported, not run: the command-line view is
 All outputs feed into:
 - ``voyager doctor --json``: Provider health status
 - ``voyager integrate status``: Integration installation state
-- README.md: Supported platforms table
+- README.md: Platform adapters table
+- docs/CAPABILITY_LEVELS.md: which level each state actually stands for
 - ROADMAP.md: Verification milestones
 """
 
@@ -147,11 +148,14 @@ DECLARED: Dict[str, Dict[str, Tuple[str, str]]] = {
         "context_budget": (SUPPORTED, "documented budget; not measured here"),
         "truncation_behavior": (NOT_FOUND, "no measurement recorded"),
     },
+    # A note states what the code does. Whether a provider has been *seen*
+    # firing is the evidence table's job (`voyager verify`), so no note below
+    # claims an observation that is not a dated, written-up run.
     "zcode": {
         "session_discovery": (LIVE_VERIFIED, _ADAPTER + "; SQLite"),
         "session_indexing": (LIVE_VERIFIED, _ADAPTER),
         "native_resume": (SUPPORTED, "desktop resume is documented"),
-        "startup_hook": (UNIT_VERIFIED, _HANDLER + "; registered; not yet observed firing"),
+        "startup_hook": (UNIT_VERIFIED, _HANDLER + "; registered in ~/.zcode/cli/config.json"),
         "dynamic_context_injection": (UNIT_VERIFIED, "envelope driven end to end with a real payload"),
         "native_session_id_at_start": (UNIT_VERIFIED, "payload session_id"),
         "native_auto_attach": (UNIT_VERIFIED, "shared core path exercised in tests"),
@@ -166,7 +170,7 @@ DECLARED: Dict[str, Dict[str, Tuple[str, str]]] = {
         "session_discovery": (LIVE_VERIFIED, _ADAPTER + "; state.vscdb"),
         "session_indexing": (LIVE_VERIFIED, _ADAPTER),
         "native_resume": (NOT_FOUND, "no resume surface found; IDE only"),
-        "startup_hook": (UNIT_VERIFIED, _HANDLER + "; hooks.json registered; not yet fired"),
+        "startup_hook": (UNIT_VERIFIED, _HANDLER + "; registered in ~/.cursor/hooks.json"),
         "dynamic_context_injection": (UNIT_VERIFIED, "top-level additional_context verified"),
         "native_session_id_at_start": (UNIT_VERIFIED, "payload session_id / conversation_id"),
         "native_auto_attach": (UNIT_VERIFIED, "shared core path exercised in tests"),

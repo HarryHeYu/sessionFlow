@@ -136,7 +136,9 @@ Code: `voyager/continuity.py::handoff_thread` · `docs/DECISIONS.md` D14
 ### Switch
 
 **Switch** (切换) — handoff plus an intent to keep working *now*, in the named
-agent. It is the same engine with a different entry point.
+agent. It is the same engine with a different entry point. `voyager switch`
+accepts only the three Launch Targets; every other agent is reached as a `--to`
+target of `continue` or `handoff`.
 
 Code: `voyager/cli.py` (`switch`) · `voyager/continuity.py`
 
@@ -159,6 +161,11 @@ exercised end to end on any provider; the capability matrix distinguishes
 `SUPPORTED` (implemented) from `LIVE_VERIFIED` (seen working), and the README
 says to read every resume tick as `NOT VERIFIED` until a verification row says
 otherwise.
+
+The stored flags are also not the answer: `resume` re-derives it per session
+through the Resume Contract below, so a `SOURCE_MISSING` session or a Codex
+session from a non-resumable surface is refused however an older row was
+labelled.
 
 Code: `voyager/adapters/base.py` (`can_resume`, `resume_cmd`) ·
 `voyager/capability_matrix.py`
@@ -219,6 +226,51 @@ WorkThread's state: goal, phase, decisions, blockers, next steps. Deliberately
 not summarised by a model, so two checkpoints of the same state are identical.
 
 Code: `voyager/checkpoint.py`
+
+### Capability Level
+
+**Capability Level** (能力分级) — the answer to "what can sessionFlow do with
+this agent?", as one of six rungs, each including the ones below it:
+
+| Level | Meaning |
+|---|---|
+| `INDEXED` | sessions are parsed and searchable |
+| `WORKTHREAD-CAPABLE` | sessions can join a WorkThread |
+| `BUNDLE-CAPABLE` | sessions can be the *source* of a compiled bundle |
+| `TARGET-DELIVERABLE` | the agent can be the `--to` target, and the context has a way to reach it |
+| `AUTO-ATTACH-CAPABLE` | a new session joins the WorkThread with no manual attach |
+| `ZERO-TOUCH / E2E VERIFIED` | **observed** on a machine on a date — evidence, not code |
+
+**"Supported provider" is not a capability level** and is not used as a
+capability claim. Name the rung instead. Rungs 1–5 are statements about code;
+rung 6 is a dated observation and is never implied by the rung below it.
+
+Code: `docs/CAPABILITY_LEVELS.md` · `voyager/continuity.py::PROMPT_TARGETS` ·
+`voyager/writers.py::SUPPORTED_WRITERS`
+
+### Launch Target
+
+**Launch Target** (可拉起目标) — an agent `voyager switch` can start with a
+"read this file and continue" prompt. There are exactly three: `claude`, `codex`
+and `grok` (`continuity.PROMPT_TARGETS`). Every other indexed agent is still a
+`--to` target of `continue` and `handoff`: the bundle is written for it, but
+Voyager cannot start it, so the file is pasted in by hand.
+
+Code: `voyager/continuity.py::PROMPT_TARGETS` · `docs/CAPABILITY_LEVELS.md`
+
+### Resume Contract
+
+**Resume Contract** (恢复契约) — the per-session, read-time answer to "can this
+session be resumed natively": `(can_resume, resume_cmd, reason)`. It is
+re-derived every time it is asked and never trusted from a stored `can_resume`
+flag: a `SOURCE_MISSING` session is refused, and for Codex only a terminal-UI
+session is resumable. The refusal reason is exposed as `resume_blocked`.
+
+Distinct from Native Resume as a capability: the capability says a provider has
+a resume command; the contract says whether *this* session may use it now.
+
+Code: `voyager/continuity.py::concrete_resume` ·
+`voyager/adapters/codex.py::resume_contract_for_row`
 
 ## Keeping this honest
 

@@ -88,19 +88,25 @@ Evening    DSH keeps debugging the edge case
 
 sessionFlow:
   find the previous reasoning   -> voyager search "sqlite migration"
-  restore the full context      -> voyager continue <thread>
-  switch agents mid-work        -> voyager handoff claude --from codex
+  pick the work back up         -> voyager continue
+  hand it to another agent      -> voyager switch codex
 ```
+
+Every line there is a real command. `switch` can only *launch* `claude`, `codex`
+and `grok`; DSH has no launch path and no startup hook, so the evening step is
+`voyager continue <id> --to dsh`, which writes the continuation bundle for DSH
+to read. [Capability levels](docs/CAPABILITY_LEVELS.md) says exactly what each
+agent can do.
 
 sessionFlow itself does not upload session files: it reads the session files your
 agents already wrote, normalizes them into one SQLite index you can search,
-resume from, hand off to another agent, or query straight from inside an
+continue from, hand off to another agent, or query straight from inside an
 agent over MCP / the DSH plugin.
 
 ![Voyager architecture: multiple agents, multiple storage formats, one index](https://raw.githubusercontent.com/HarryHeYu/sessionFlow/main/docs/screenshots/architecture.png)
 
 Agents keep their session data in different formats; Voyager normalizes them into one
-SQLite index you can search, resume from, hand off to another agent, or query
+SQLite index you can search, continue from, hand off to another agent, or query
 straight from inside an agent over MCP.
 
 ![Voyager in action](https://raw.githubusercontent.com/HarryHeYu/sessionFlow/main/docs/screenshots/usage.png)
@@ -311,11 +317,11 @@ install one for you), polling every 5 minutes:
 voyager watch --interval 300    # re-scan every 5 minutes, forever
 
 voyager export <id> --format md   # or --format json (includes raw events)
-voyager resume <id>         # launches the native agent on that session
+voyager resume <id>         # native resume, for sessions that really support it
 voyager handoff <id> --to codex   # context package for another agent
 voyager continue            # one command to pick your latest work back up
 voyager thread list         # WorkThreads: task-centric session groups
-voyager switch codex        # switch the active thread to another agent
+voyager switch codex        # switch the active thread to claude, codex or grok
 voyager skill install       # teach other agents about voyager
 voyager brief               # 48h digest of what every agent is doing
 voyager files <id>          # files the session touched
@@ -332,10 +338,19 @@ The target is told to read the package file and continue — works for
 `claude`, `codex` and `grok`; other targets get the file to paste.
 Same-provider pickup still uses native resume (`codex resume`, …).
 
+**Launch targets are exactly three.** `voyager switch` accepts `claude`, `codex`
+and `grok` and refuses any other agent by name, because only those three can be
+started with a "read this file and continue" prompt. Every indexed agent can
+still be the *target* of `voyager continue <id> --to <agent>` or
+`voyager handoff <id> --to <agent>`: Voyager writes the bundle, records the
+pending attach and prints the path — and says plainly that there is no launch
+path, so the bundle has to be pasted into that agent by hand.
+
 **One command to continue**: `voyager continue` picks your newest session
-and does the right thing — native resume for codex/claude/dsh/grok,
-automatic handoff package for the rest. It is a write, not a read: it refreshes
-the index first (an incremental scan of your provider directories), takes the
+and does the right thing — native resume where the session really supports it
+(Claude Code, Grok CLI, and Codex terminal sessions), an automatic handoff
+package for the rest. It is a write, not a read: it refreshes the
+index first (an incremental scan of your provider directories), takes the
 WorkThread lease while it works, and produces a file — `--no-launch` prints the
 command instead of starting it, and `-o` decides where the package goes.
 `voyager continue --repo myproj
@@ -343,6 +358,12 @@ command instead of starting it, and `-o` decides where the package goes.
 synthesis (`voyager merge A B C`) groups the work into a **WorkThread**
 and cross-agent switch is one command (`voyager switch codex` — lease
 aware, see [docs/ROADMAP.md](https://github.com/HarryHeYu/sessionFlow/blob/main/docs/ROADMAP.md)).
+
+**See before you run it**: `--plan` on `switch`, `continue` and `handoff` is a
+read-only preview of the same decision — which action will be taken and why,
+what will be written, whether a provider's own session store would be touched.
+The plan never selects one transport and executes another: its
+`effective_action` is what execution does.
 
 `switch`, `continue`, `handoff` and `merge` are four spellings of **one
 engine** (`continuity.handoff_thread` — see
@@ -363,7 +384,9 @@ unchanged.
 transcript` writes a NEW native session containing a flattened
 user/assistant transcript (tools/state dropped) so the target resumes
 natively. Only codex/grok pass the resume gate today (claude timed out,
-dsh unverified) — the default remains the Continuation Bundle. This is
+dsh unverified) — the default remains the Continuation Bundle, and the
+transcript is never chosen for you: it runs only when you ask for it with
+`--mode transcript` or `--strategy transcript`. This is
 work continuation, not session teleportation: hidden tool state and
 provider runtime state never move.
 
@@ -375,11 +398,16 @@ session in full (a 2,915-message DSH session → a 20 MB Markdown file),
 Session ids are matched by prefix; if a prefix is ambiguous Voyager lists
 the candidates and exits. `resume` runs the native agent's own command
 (e.g. `codex resume <id>`); providers without a CLI resume path say so
-explicitly instead of pretending.
+explicitly instead of pretending. So does a session whose answer is no:
+the decision is made per session, when you ask — a session whose source
+file is gone, or whose surface does not support resume (for Codex: anything
+but the terminal UI), is refused with the reason, however an older index
+labelled it.
 
 ## Startup Continuity — product status
 
-**Core functionality**: Complete and operational.  
+**Core functionality**: implemented and covered by tests; which agents get it
+without doing anything is listed below.  
 **Runtime auto-trigger**: Claude Code, Grok CLI and Codex CLI have native `SessionStart` hooks, and Voyager registers them. Claude Code firing its hook is **live-verified as of 2026-09-24**, Grok as of 2026-09-25, and **Codex CLI as of 2026-09-28**: a normally launched Codex CLI session in the same repo received the `tiered-v1` context before its first turn and continued the current WorkThread on a bare `继续`. This is surface-scoped; IDE, Desktop, Remote, Cloud and ordinary ChatGPT Chat are not covered by that run.
 
 The `startup_continuity()` function correctly discovers WorkThreads, auto-attaches sessions, and compiles continuation context. What varies per provider is whether a session start can reach that function *without the user doing anything*.
@@ -402,6 +430,12 @@ are covered by integration tests, and a live provider firing is **verified**
 | zero-touch cross-agent continuity | PASS |
 | native auto-attach | PASS |
 
+That table is **one run on one machine**, written down that day. It predates
+the evidence table, so `voyager verify codex` cannot show it; what that command
+derives for Codex on your machine is the current answer, and no zero-touch
+Codex chain has been recorded since. Treat the PASS rows as a dated
+observation, not as a property of every install.
+
 Open Codex CLI normally in the same repo and type nothing but `继续`: it continues
 the current WorkThread without calling `voyager_startup`, `voyager_continue`,
 or any retrieval command.
@@ -416,7 +450,7 @@ of the previous session's hidden tool state.
 | Claude   | Y     | R   | `H` — hook registered | Native `SessionStart` hook installed; the provider **has** been observed firing it live (2026-09-24). `H` is a static capability reading, not live evidence |
 | Codex CLI | Y     | R   | `H` — hook registered | Native `SessionStart` hook installed; **Codex CLI** was observed firing it live (2026-09-28) and a bare `继续` continued the WorkThread with no Voyager command. Other Codex surfaces are not covered. |
 | Grok CLI | Y     | N   | `H` — hook registered | Native `SessionStart` hook installed; the provider **has** been observed firing it live (2026-09-25). `H` is a static capability reading, not live evidence |
-| DSH      | Y     | N   | `N` — no mechanism    | Best effort                            |
+| DSH      | Y     | N   | `N` — no mechanism    | No startup hook and no native resume. Pull-only: `voyager continue --plan`, or the DSH plugin's tools |
 
 > **Single source of truth.** The table below is published from
 > `voyager/capability_matrix.py`, which is also what `voyager doctor` and
@@ -533,21 +567,29 @@ voyager db compact [--json]          # VACUUM (maintenance, deliberately not "re
 | LIVE_VERIFIED | the provider itself was observed firing the hook |
 | ZERO_TOUCH_LIVE_VERIFIED | that, **and** a bare `继续` continued the WorkThread with no Voyager command |
 
-| Provider | Startup surface | Level |
+| Provider | Startup surface | Recorded live run (dated) |
 |---|---|---|
-| Claude Code | native `SessionStart` | **ZERO_TOUCH_LIVE_VERIFIED** (2026-09-24) |
-| Grok CLI | native `SessionStart` | **ZERO_TOUCH_LIVE_VERIFIED** (2026-09-25) |
-| Codex CLI | native `SessionStart` (`~/.codex/hooks.json`) | **ZERO_TOUCH_LIVE_VERIFIED** on Codex CLI (2026-09-28, one dated CLI run; the tiered-v1 developer message arrived before the first `继续`, and that turn made zero `voyager_*` calls). Not evidence for IDE, Desktop, Remote, Cloud or ChatGPT Chat. |
-| ZCode | native hooks (`~/.zcode/cli/config.json`, `hooks.events.SessionStart`) | **UNIT_VERIFIED** — configured, and the handler was driven end to end with a real payload; a provider-fired run is still pending |
-| Cursor | native hooks (`~/.cursor/hooks.json`, `sessionStart`) | **UNIT_VERIFIED** — same |
-| Kiro | native hooks (`SessionStart` / `AgentSpawn`, `.kiro/hooks/*.json`) | **UNIT_VERIFIED** — handler written and driven end to end; hooks are project-scoped, so installing is a per-project choice |
-| Antigravity | native hooks (`PreInvocation`, `~/.gemini/config/hooks.json`) | **UNIT_VERIFIED** — same, and injecting only on the first invocation |
-| DSH | none found — profiles/plugins/ACP only | **SUPPORTED** — wrapper only |
+| Claude Code | native `SessionStart` | **ZERO_TOUCH_LIVE_VERIFIED**, 2026-09-24 |
+| Grok CLI | native `SessionStart` | **ZERO_TOUCH_LIVE_VERIFIED**, 2026-09-25 |
+| Codex CLI | native `SessionStart` (`~/.codex/hooks.json`) | **ZERO_TOUCH_LIVE_VERIFIED** on Codex CLI, 2026-09-28 (one dated CLI run; the tiered-v1 developer message arrived before the first `继续`, and that turn made zero `voyager_*` calls). Not evidence for IDE, Desktop, Remote, Cloud or ChatGPT Chat |
+| ZCode | native hooks (`~/.zcode/cli/config.json`, `hooks.events.SessionStart`) | none written up. Declared **UNIT_VERIFIED** — the handler is driven end to end with a real payload. The evidence table on the project's verification machine holds one complete provider-fired chain (2026-12-12): an observation, not a promoted declaration |
+| Cursor | native hooks (`~/.cursor/hooks.json`, `sessionStart`) | none. Declared **UNIT_VERIFIED** — the provider has not been observed firing it |
+| Kiro | native hooks (`SessionStart` / `AgentSpawn`, `.kiro/hooks/*.json`) | none. Declared **UNIT_VERIFIED** — hooks are project-scoped, so installing is a per-project choice |
+| Antigravity | native hooks (`PreInvocation`, `~/.gemini/config/hooks.json`) | none. Declared **UNIT_VERIFIED** — injects only on the first invocation |
+| DSH | none found — profiles/plugins/ACP only | not applicable. `voyager verify dsh` reports `NOT_FOUND_IN_CURRENT_AUDIT` for the startup surface: sessions are indexed, and work is handed over as a bundle |
 
 A unit test is never reported as a live verification here: ZCode, Cursor, Kiro and
 Antigravity are *configured* and their handlers are exercised against real
-payloads, but until the provider has actually fired the hook on this machine they
-stay at UNIT_VERIFIED.
+payloads, but until the provider has actually fired the hook they stay at
+UNIT_VERIFIED.
+
+**The table above is a dated record, not a reading of your machine.** The reading
+is `voyager verify <provider>`, which prints the *declared*, *observed* and
+*effective* state and can be lower than the record: the Claude Code run of
+2026-09-24 predates the evidence table, so that table does not contain it, and a
+hook that fired without a recorded emission does not count. Neither source can
+lift a claim above what the code declares. The reconciliation as of 2026-12-12 is
+in [docs/verification-matrix.md](docs/verification-matrix.md).
 
 Legend: **Y** = installed, **R** = registered, **N** = unsupported, **A** = available/manual setup needed.
 
@@ -593,14 +635,14 @@ That line was observed on 2026-09-24, and the real `session_id` it carried then 
 - Context compilation reuses existing ranker+budget+continuation pipeline
 - A compiled context bundle is cached in the store and reused across session starts (5-minute TTL, invalidated by git changes or thread membership changes)
 - Ambiguity protection: explicit error if multiple active threads
-- Auto-registration creates config files for Codex/Claude (`voyager integrate install <provider>`), including the native Claude Code hook
+- Auto-registration creates config files for Codex/Claude (`voyager integrate install <provider>`), including the native Claude Code and Codex CLI hooks
 
 ### How to use today 🔧
 
 Recommended workflows:
 
 1. **Native hook (Claude Code)**: `voyager integrate install claude`, then restart Claude Code. No further action — if the hook fires, context is injected before your first turn.
-2. **Explicit commands**: `voyager switch <agent>` or `voyager continue [id]`
+2. **Explicit commands**: `voyager switch <agent>` (launches `claude`, `codex` or `grok`) or `voyager continue [id]`
 3. **MCP-assisted**: in-agent tool call `voyager_startup(provider="codex", cwd="$PWD")`
 4. **Skill guidance**: read `SKILL.md` in the agent's skill directory
 
@@ -608,7 +650,7 @@ Recommended workflows:
 
 ```sh
 voyager integrate install claude   # skill + MCP + native SessionStart hook
-voyager integrate install codex    # skill + MCP (~/.codex/config.toml)
+voyager integrate install codex    # skill + MCP + native SessionStart hook
 voyager integrate status           # per-provider truth, including whether the hook is registered
 voyager integrate remove claude    # removes only Voyager's entries, leaves your hooks alone
 ```
@@ -628,7 +670,7 @@ The Skill instructs agents when to use Voyager commands and when NOT to (never e
 To register Voyager as an MCP server so agents can query it with native tools:
 
 ```sh
-voyager integrate install codex    # skill + MCP (~/.codex/config.toml)
+voyager integrate install codex    # skill + MCP + native SessionStart hook (~/.codex/hooks.json)
 voyager integrate install claude   # skill + MCP + native SessionStart hook (~/.claude/settings.json)
 voyager integrate status           # per-provider truth, incl. whether the hook is registered
 voyager integrate remove <provider>  # undo every step (skill + mcp + bootstrap + hook)
@@ -638,14 +680,21 @@ These commands now **auto-create** config files if they don't exist - no manual 
 
 For verification of actual zero-touch startup behavior, see [docs/DOGFOOD.md](https://github.com/HarryHeYu/sessionFlow/blob/main/docs/DOGFOOD.md) and [claude_continuity_verdict.md](https://github.com/HarryHeYu/sessionFlow/blob/main/docs/archive/root-reports-2026-09/claude_continuity_verdict.md).
 
-## Supported platforms
+<a id="supported-platforms"></a>
+## Platform adapters
+
+"Has an adapter" is the *lowest* of the capability levels: it means the
+agent's sessions are indexed and searchable. It says nothing about whether work
+can be handed to that agent, whether it can be launched with a bundle, or
+whether any of that has been observed working — those are separate levels, and
+[docs/CAPABILITY_LEVELS.md](docs/CAPABILITY_LEVELS.md) names each agent's.
 
 | Platform | Source | Messages | Tool calls | Shell exit | File diffs | Tokens | Resume |
 |---|---|---|---|---|---|---|---|
-| Codex (CLI/VSCode/Desktop) | rollout JSONL | ✅ | ✅ | ✅ | ❌ | ✅ | ✅ `codex resume` |
+| Codex (terminal UI / VS Code / Desktop) | rollout JSONL | ✅ | ✅ | ✅ | ❌ | ✅ | ⚠️ terminal-UI sessions only (`codex resume`) |
 | Claude Code | project JSONL + file-history | ✅ | ✅ | ✅ | ✅ version chain | ✅ | ✅ `claude --resume` |
 | ZCode | SQLite (`~/.zcode/cli/db`) | ✅ | ✅ | ✅ | ⚠️ file events (edits stay in raw) | ✅ usage tables | ❌ desktop only |
-| DSH | zstd JSONL (`~/.dsh/sessions`) | ✅ | ✅ | ❌ | ❌ | ❌ | ❌ `--profile` required |
+| DSH | zstd JSONL (`~/.dsh/sessions`) | ✅ | ✅ | ❌ | ❌ | ❌ | ❌ no native resume |
 | Grok CLI | `chat_history.jsonl` + `summary.json` | ✅ | ✅ | ❌ | ❌ | ❌ | ✅ `grok -r` |
 | Cursor | `state.vscdb` (SQLite) | ✅ | ✅ | ❌ | ⚠️ in raw | ⚠️ | ❌ IDE only |
 | Kiro IDE | workspace-session JSON | ✅ | ❌ not persisted | ❌ | ❌ | ❌ | ❌ IDE only |
@@ -659,6 +708,13 @@ to work. No native resume has been exercised end to end on any provider, so
 treat every `✅` there as `NOT VERIFIED` until the verification table above
 carries a row saying otherwise. (The `*_continuity_verdict.md` files cover hook
 injection, which is a different capability.)
+
+Resume is also decided **per session**, never per provider. For Codex only a
+session produced by the terminal UI is resumable; sessions from the VS Code
+extension, Codex Desktop, `codex exec` and guardian sub-agent threads are
+indexed but refused. For every provider a session whose source file is gone is
+refused, whatever an older index row still says — the answer is re-derived each
+time you ask, and `--json` output carries the reason as `resume_blocked`.
 
 OpenCode is indexed **read-only** from its SQLite database, in all three shapes
 it ships: `session_v2` with a `session_part` table (v2.2.x), `session_v2` with

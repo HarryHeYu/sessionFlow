@@ -110,9 +110,31 @@ def _story() -> List[Dict[str, Any]]:
             message_count=sum(1 for e in evs if e["sid"] == sid),
             tool_count=sum(1 for e in evs
                            if e["sid"] == sid and e["kind"] == "tool_call"),
-            can_resume=True, resume_cmd=f"{provider} resume {native}",
+            **demo_resume(provider, native),
         ), [e for e in evs if e["sid"] == sid], provider, src))
     return out
+
+
+#: What a demo session can really do, mirroring its adapter. The story used to
+#: give every provider ``"<provider> resume <id>"``, including a
+#: ``dsh resume`` and a ``zcode resume`` that do not exist. The Codex session
+#: carries the shape of a real terminal-UI rollout, which is what makes it
+#: resumable under the session-level contract.
+_DEMO_RESUME = {
+    "codex": ("codex resume", {"originator": "codex-tui", "source": "vscode",
+                               "surface": "cli",
+                               "surface_evidence": "session_meta.originator"}),
+    "claude": ("claude --resume", {}),
+    "grok": ("grok -r", {}),
+}
+
+
+def demo_resume(provider: str, native: str) -> Dict[str, Any]:
+    """``can_resume`` / ``resume_cmd`` / ``raw_metadata`` for a demo session."""
+    verb, raw = _DEMO_RESUME.get(provider, (None, {}))
+    return {"can_resume": bool(verb),
+            "resume_cmd": "%s %s" % (verb, native) if verb else None,
+            "raw_metadata": dict(raw)}
 
 
 def build(index: Path) -> str:

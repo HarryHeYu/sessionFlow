@@ -91,6 +91,11 @@ Only evidence lifts a cell above `CONFIGURED`, and no promotion happens without 
 recorded reason. The distinction between `SUPPORTED` and `LIVE_VERIFIED` is what
 stops this project from claiming verification it never did.
 
+A verification level grades one capability for one provider. The user-facing
+question "what can this agent be used for?" is answered by the six capability
+levels in [CAPABILITY_LEVELS.md](CAPABILITY_LEVELS.md), which name the code
+behind each rung; the two classifications are not interchangeable.
+
 The measured dimensions are
 `session_discovery`, `session_indexing`, `native_resume`, `startup_hook`,
 `dynamic_context_injection`, `native_session_id_at_start`, `native_auto_attach`,
@@ -120,15 +125,19 @@ What a user can ask for, and what each one actually does.
 | Operation | Context source | Launches anything? | Resumes a provider session? |
 |---|---|---|---|
 | `brief` | recent activity across providers | no | no |
-| `continue` | one WorkThread | no | no |
-| `switch` | one WorkThread, for a named agent | no | no |
-| `handoff` | one WorkThread, written for another agent | no | no |
-| `merge` | several sessions or threads | no | no |
+| `continue` | one WorkThread, or the newest session | with `--launch`, the `--to` agent | only when the plan's action is `native-resume`: the member's own `resume_cmd` |
+| `switch` | one WorkThread, for a named agent | yes, unless `--no-launch`; only the three Launch Targets | same rule as `continue` |
+| `handoff` | one session or WorkThread, written for another agent | with `--launch`, the `--to` agent | never — `--to` names the agent that *reads* the package |
+| `merge` | several sessions or threads | with `--launch`, the `--to` agent | no |
 | native resume | the provider's own session | the provider CLI | **yes** — and it is a separate capability |
 
-Every row except the last goes through `continuity.handoff_thread()`; the last
-one does not go through Voyager at all. See
-[CONCEPT_MODEL.md](CONCEPT_MODEL.md) for how these relate.
+`continue`, `switch`, `handoff` and `merge` all go through
+`continuity.handoff_thread()`, including the `native-resume` action: the planner
+picks the action and the engine executes exactly that action
+([SWITCH_PLANNER.md](SWITCH_PLANNER.md)). `voyager resume` is the bare form of
+the same contract (`continuity.concrete_resume` decides per session).
+What each agent can be used for is the [capability level](CAPABILITY_LEVELS.md);
+it is not this table.
 
 ## Entities and relationships
 
@@ -166,7 +175,7 @@ Native Resume ──uses──▶ Provider capability + an intact Source   (not 
 | WorkThread carries explicit current state | `checkpoints.state_json`, `voyager/checkpoint_state.py` | `tests/test_workthread_state.py` |
 | Bundle synthesises session evidence | `continuity.handoff_thread` | `tests/test_continuity.py` |
 | Handoff transfers context | `continuity.handoff_thread` (one engine) | `tests/test_continuity.py` |
-| Native resume needs capability **and** source | `adapters/base.py`, `capability_matrix` | `tests/test_capability_truth.py` |
+| Native resume needs capability **and** source | `continuity.concrete_resume` (read time), `adapters/base.py`, `capability_matrix` | `tests/test_capability_truth.py`, `tests/test_r301_continuity_truth.py` |
 | Source lifecycle gates recovery | `store.py` `source_state`, `auto.py` | `tests/test_retention.py` |
 | Provenance attributes an event | `voyager/provenance.py` | `tests/test_provenance.py` |
 

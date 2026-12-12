@@ -36,13 +36,15 @@ from typing import Any, Dict, Optional, Tuple
 
 try:
     from voyager.continuity import CONTEXT_FORMAT_TIERED
-    from voyager.integrations.hook_payload import cap_tiered_with_note, payload_len
+    from voyager.integrations.hook_payload import (
+        cap_tiered_with_note, payload_len, repair_decoding)
     from voyager.startup import startup_continuity
     from voyager.verification_harness import begin_hook, note_result, note_context_prepared, note_context_emitted
 except ImportError:  # running as a standalone script from the hooks config
     sys.path.insert(0, str(Path(__file__).parent.parent.parent))
     from voyager.continuity import CONTEXT_FORMAT_TIERED
-    from voyager.integrations.hook_payload import cap_tiered_with_note, payload_len
+    from voyager.integrations.hook_payload import (
+        cap_tiered_with_note, payload_len, repair_decoding)
     from voyager.startup import startup_continuity
     from voyager.verification_harness import begin_hook, note_result, note_context_prepared, note_context_emitted
 
@@ -159,6 +161,7 @@ def handle_codex_session_start(
     """One SessionStart event -> tiered-v1 context in the Codex envelope."""
     if stdin_raw is None:
         stdin_raw = _read_stdin()
+    stdin_raw = repair_decoding(stdin_raw)
     payload = normalize_event(stdin_raw)
     session_id = payload["native_session_id"]
     # Order matters: an explicit cwd (tests, callers) wins, then Codex's own

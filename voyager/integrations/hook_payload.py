@@ -23,7 +23,9 @@ gets identical semantics.
 
 from __future__ import annotations
 
+import locale
 import os
+import sys
 import time
 from pathlib import Path
 from typing import Optional, Tuple
@@ -34,6 +36,32 @@ MAX_ADDITIONAL_CONTEXT_CHARS = 9000
 
 # Spilled bundles are diagnostic artefacts, not state — keep the newest few.
 SPILL_KEEP = 10
+
+
+def repair_decoding(text: str, encoding: Optional[str] = None) -> str:
+    """Undo a hook payload that was decoded with the wrong code page.
+
+    Hook hosts write their payload as UTF-8. On a Windows machine whose ANSI
+    code page is not UTF-8, Python reads a piped stdin with that code page and
+    ``surrogateescape``, so a non-ASCII directory name arrives as mojibake with
+    lone surrogates (U+DC80..U+DCFF) wherever a byte was invalid in the code
+    page. Such a string cannot be encoded as UTF-8 at all; one Antigravity
+    workspace hit that on 264 hook runs and got no context from any of them.
+
+    Only the provably broken case is touched. A text without an escaped byte
+    is returned exactly as read, whatever else it contains, so a payload a
+    host really sent in the local code page is never "repaired" into something
+    else. The bytes are recovered and decoded as UTF-8; when they are not
+    valid UTF-8 the text is left as it was. Never raises.
+    """
+    if not text or not any("\udc80" <= ch <= "\udcff" for ch in text):
+        return text
+    codec = (encoding or getattr(sys.stdin, "encoding", None)
+             or locale.getpreferredencoding(False) or "utf-8")
+    try:
+        return text.encode(codec, "surrogateescape").decode("utf-8")
+    except (UnicodeDecodeError, UnicodeEncodeError, LookupError):
+        return text
 
 
 def payload_len(text: str) -> int:

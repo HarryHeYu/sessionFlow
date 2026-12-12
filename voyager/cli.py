@@ -303,6 +303,22 @@ def _short_ts(ts):
     return datetime.fromtimestamp(ts).strftime("%Y-%m-%d %H:%M")
 
 
+def _session_json(r) -> dict:
+    """A stored session row for `--json`, with the resume answer re-derived.
+
+    `list --json` and `search --json` used to print the stored columns, so an
+    agent reading them was told a session was resumable right up until
+    `voyager resume` refused it. Same contract here as everywhere else.
+    """
+    from .continuity import concrete_resume
+    d = dict(r)
+    can_resume, resume_cmd, resume_blocked = concrete_resume(r)
+    d["can_resume"] = 1 if can_resume else 0
+    d["resume_cmd"] = resume_cmd
+    d["resume_blocked"] = resume_blocked
+    return d
+
+
 def cmd_list(args) -> int:
     store = open_read(args.db)
     rows = store.sessions(args.platform)
@@ -316,7 +332,8 @@ def cmd_list(args) -> int:
         print("no sessions (run `voyager scan` first?)")
         return 0
     if args.json:
-        print(json.dumps([dict(r) for r in rows], ensure_ascii=False, indent=2, default=str))
+        print(json.dumps([_session_json(r) for r in rows], ensure_ascii=False,
+                         indent=2, default=str))
         return 0
     print(f"{'ID':<44} {'PROV':<6} {'UPDATED':<17} {'MSG':>4} {'TOOL':>4}  TITLE")
     retained = 0
@@ -377,12 +394,20 @@ def _resolve(store: Store, ref: str, *, json_mode: bool = False):
 
 
 def cmd_show(args) -> int:
+    from .continuity import concrete_resume
     store = open_read(args.db)
     row = _resolve(store, args.session, json_mode=args.json)
     events = store.events(row["id"])
+    # The row's resume claim is re-derived, not read: it is reported the same
+    # way here as `voyager resume`, the planner and the bridge would act on it.
+    can_resume, resume_cmd, resume_blocked = concrete_resume(row)
     if args.json:
         import json as j
-        print(j.dumps({"session": dict(row), "events": [dict(e) for e in events]},
+        shown = dict(row)
+        shown["can_resume"] = can_resume
+        shown["resume_cmd"] = resume_cmd
+        shown["resume_blocked"] = resume_blocked
+        print(j.dumps({"session": shown, "events": [dict(e) for e in events]},
                       ensure_ascii=False, indent=2, default=str))
         return 0
     print(f"{row['provider']}:{row['native_id']}")
@@ -398,8 +423,10 @@ def cmd_show(args) -> int:
               f"commit={(row['git_commit'] or '')[:12]}")
     print(f"  model   : {row['model']}")
     print(f"  msgs    : {row['message_count']}   tools: {row['tool_count']}")
-    if row["resume_cmd"]:
-        print(f"  resume  : {row['resume_cmd']}")
+    if can_resume and resume_cmd:
+        print(f"  resume  : {resume_cmd}")
+    elif resume_blocked == "surface":
+        print("  resume  : not established for this session's surface")
     print()
     from .util import event_digest as _digest
 
@@ -469,7 +496,8 @@ def cmd_search(args) -> int:
             print(f"search error: {e}", file=sys.stderr)
         return 2
     if args.json:
-        print(json.dumps([dict(r) for r in rows], ensure_ascii=False, indent=2, default=str))
+        print(json.dumps([_session_json(r) for r in rows], ensure_ascii=False,
+                         indent=2, default=str))
         return 0
     if not rows:
         print("no matches")
@@ -527,13 +555,28 @@ def cmd_export(args) -> int:
 
 
 def cmd_resume(args) -> int:
+    from .continuity import concrete_resume
     store = Store(args.db)
     row = _resolve(store, args.session)
-    if not row["can_resume"] or not row["resume_cmd"]:
-        print(f"Resume unsupported for provider '{row['provider']}'. "
-              f"(native session: {row['native_id']})")
+    # Asked of the session as it is now. The stored `can_resume` outlives the
+    # source file when retention marks a row SOURCE_MISSING, and for Codex it
+    # may have been written under an earlier surface rule; either way the
+    # provider cannot do what the column says.
+    can_resume, cmd, reason = concrete_resume(row)
+    if not can_resume or not cmd:
+        native = row['native_id']
+        if reason == "source_missing":
+            print(f"Resume refused for session '{native}': its source is gone "
+                  f"(SOURCE_MISSING), so {row['provider']} has nothing to "
+                  f"resume. The retained history stays searchable.")
+        elif reason == "surface":
+            print(f"Resume is not established for this {row['provider']} "
+                  f"session's surface. (native session: {native}; "
+                  f"see `voyager verify --matrix`)")
+        else:
+            print(f"Resume unsupported for provider '{row['provider']}'. "
+                  f"(native session: {native})")
         return 1
-    cmd = row["resume_cmd"]
     if args.print:
         print(cmd)
         return 0
@@ -1177,6 +1220,7 @@ def _continue_thread(store: Store, t, args) -> int:
     given (D7) and otherwise compiles the continuation bundle from the
     thread's members.  The banner is printed here because the engine is mute.
     """
+    from .continuity import concrete_resume
     all_members = store.thread_members(t["id"])
     # O2: retained members (every source vanished) stay in the thread for
     # display and search, but continuity runs on the live ones only.
@@ -1199,7 +1243,7 @@ def _continue_thread(store: Store, t, args) -> int:
             ", {0} retained".format(retained) if retained else ""))
     target = getattr(args, "to", None)
     if not target:
-        resumable = [m for m in members if m["can_resume"] and m["resume_cmd"]]
+        resumable = [m for m in members if concrete_resume(m)[0]]
         if resumable:
             target = max(resumable,
                          key=lambda x: x["updated_at"] or 0)["provider"]
@@ -1342,7 +1386,8 @@ def cmd_continue(args) -> int:
 
     target = getattr(args, "to", None)
     if not target:
-        if row["can_resume"] and row["resume_cmd"]:
+        from .continuity import concrete_resume
+        if concrete_resume(row)[0]:
             target = row["provider"]        # native resume in place (D7)
         else:
             # native resume unsupported (e.g. ZCode): hand off instead
@@ -1632,10 +1677,12 @@ def _render_plan(plan, json_mode: bool = False) -> int:
         "  lease: {0}".format("acquire" if data["lease_required"] else "none"),
         "  pending attach: {0}".format(
             "write" if data["pending_attach_would_be_written"] else "none"),
+        # Preview side effects are all False by contract, so the "before
+        # execution" lines read the predictions, not `side_effects`.
         "  bundle: {0}".format(
-            "write" if data["side_effects"]["bundle_write"] else "none"),
+            "write" if data["effective_action"] == "bundle" else "none"),
         "  transcript: {0}".format(
-            "write" if data["side_effects"]["transcript_write"] else "none"),
+            "write" if data["provider_write"] else "none"),
         "  provider write: {0}".format(
             "yes" if data["provider_write"] else "no"),
         "  launch: {0}".format("yes" if data["side_effects"]["launch"] else "no"),
@@ -2496,13 +2543,13 @@ def _normalise_thread_checkpoint_argv(argv):
     return args
 
 
-def main(argv=None) -> int:
-    # Every subcommand inherits this.  On Windows the default stdout encoding
-    # is the ANSI code page, while the DSH bridge and the VS Code client decode
-    # as UTF-8 -- without this, every non-ASCII title arrives as U+FFFD and the
-    # user blames the index.  Single entry point, no environment variable.
-    force_utf8_stdio()
-    argv = _normalise_thread_checkpoint_argv(argv)
+def build_parser() -> argparse.ArgumentParser:
+    """The CLI grammar, on its own so a document can be checked against it.
+
+    Every `voyager ...` command shown in the README or the Skill has to be
+    accepted by this parser; `tests/test_r301_docs_truth.py` runs them through
+    it. A command that reads well and exits 2 is a documentation defect.
+    """
     p = argparse.ArgumentParser(
         prog="voyager",
         description="Unified local session manager for AI coding agents",
@@ -3109,7 +3156,17 @@ def main(argv=None) -> int:
     dbcompact.add_argument("--json", action="store_true")
     dbcompact.set_defaults(func=lambda a: cmd_db_compact(db_path=_db_path_arg(a), json_output=a.json))
 
-    args = p.parse_args(argv)
+    return p
+
+
+def main(argv=None) -> int:
+    # Every subcommand inherits this.  On Windows the default stdout encoding
+    # is the ANSI code page, while the DSH bridge and the VS Code client decode
+    # as UTF-8 -- without this, every non-ASCII title arrives as U+FFFD and the
+    # user blames the index.  Single entry point, no environment variable.
+    force_utf8_stdio()
+    argv = _normalise_thread_checkpoint_argv(argv)
+    args = build_parser().parse_args(argv)
     _expand_path_args(args)
     if not getattr(args, "cmd", None):
         return _print_onboarding()

@@ -13,11 +13,13 @@ as a small Python API. This page documents both.
 | `voyager search "query" [--limit N]` | FTS5 full-text search across all events |
 | `voyager repo <pattern>` | cross-agent timeline grouped by repository |
 | `voyager export <id> [--format md\|json] [-o FILE]` | export one session |
-| `voyager resume <id> [--print]` | launch the native agent on that session |
-| `voyager handoff <id> --to <agent> [--goal G] [--budget B] [--delta] [--launch]` | context package for another agent |
+| `voyager resume <id> [--print]` | launch the native agent on that session; refused per session with a reason (`source_missing`, `surface`, `unsupported`) |
+| `voyager status [--repo] [--json]` | read-only: the active WorkThread for this repository |
+| `voyager preview [--thread T] [--from ids] [--repo] [--to] [--goal G] [--budget B] [--json]` | read-only: the context `continue` would hand off (no scan, lease, pending, file or launch) |
+| `voyager handoff <id> --to <agent> [--goal G] [--budget B] [--delta] [--launch] [--plan]` | context package for another agent |
 | `voyager merge <ids...> [--goal G] [--budget B] [--to <agent>]` | multi-session continuation bundle + WorkThread |
-| `voyager continue [id] [--repo] [--thread T] [--from ids] [--goal G] [--budget B] [--delta] [--to] [--launch] [--no-launch]` | pick work back up (native resume or bundle) |
-| `voyager switch <agent> [--thread T] [--repo] [--goal G] [--budget B] [--delta] [--steal] [--no-launch]` | switch the active WorkThread to another agent (D13 lease) |
+| `voyager continue [id] [--repo] [--thread T] [--from ids] [--goal G] [--budget B] [--delta] [--to] [--launch] [--no-launch] [--plan]` | pick work back up (native resume or bundle) |
+| `voyager switch <agent> [--thread T] [--repo] [--goal G] [--budget B] [--delta] [--steal] [--no-launch] [--plan]` | switch the active WorkThread to another agent (D13 lease). `<agent>` is `claude`, `codex` or `grok` only; every other indexed agent is a `--to` target of `continue` / `handoff` |
 | `voyager doctor [--json] [--fix] [--dry-run]` | installation health check; `--fix` runs only SAFE_DERIVED_REPAIR (O4, D17) |
 | `voyager verify [provider] [--all] [-v] [--json] [--matrix]` | read-only verification status: declared vs observed vs effective (O5, D18) |
 | `voyager thread list\|show\|create\|attach\|close\|unlock` | manage WorkThreads (unlock releases a lease) |
@@ -35,6 +37,14 @@ Global option: `--db PATH` overrides the index location
 
 Session ids accept prefixes; ambiguous prefixes list candidates and exit
 with code 2.
+
+Session rows returned by `voyager list --json`, `voyager search --json` and
+`voyager show --json`, and by the bridge / MCP session reads, carry three
+additive resume fields that are re-derived when you ask, never copied from a
+stored flag: `can_resume` (`1` / `0`), `resume_cmd`, and `resume_blocked` —
+`null` when the answer is yes, otherwise `source_missing`, `surface` or
+`unsupported`. What each agent can be used for is the
+[capability level](CAPABILITY_LEVELS.md).
 
 ## Python API
 
@@ -156,6 +166,8 @@ res["context_path"]  # the file that was written (None before the bundle step)
 res["lease_token"]   # held only when work actually changed hands
 res["pending_recorded"]
 res["style"]         # "package" or "continuation" — what was ACTUALLY built
+res["provider_write"]  # True only when a transcript was written to the provider
+res["transcript_path"] # the transcript that was written (None otherwise)
 res["warnings"]      # dirty tree, refused lease, released lease, …
 ```
 
@@ -167,8 +179,13 @@ handing off one member of a thread still leases that thread. A WorkThread is
 never created here.
 
 The engine never prints (MCP's JSON-RPC rides stdout), never launches, never
-raises for expected paths, never writes a provider file and never creates a
-WorkThread. It returns `argv`; the caller launches and owns the
+raises for expected paths and never creates a WorkThread. It writes a provider
+file in exactly one case — the opt-in `transcript` action — and says so with
+`provider_write: true`; a failed transcript write releases the lease, discards
+the partial file and returns `action: "error"`. It executes the action the plan
+selected and no other: `native-resume` runs the member's `resume_cmd`
+(`continuity.concrete_resume` decides per session), and the transcript is never
+chosen automatically. It returns `argv`; the caller launches and owns the
 release-the-lease-on-failure policy (`voyager.cli._handoff_launch`).
 
 ### Timeline (`voyager.timeline`)
@@ -276,6 +293,11 @@ action, context mode, reason/warning codes, predicted side effects and a stable
 fingerprint. Execution recomputes from current state; a preview is advisory and
 is not persisted. `plan_version` is independent of Bridge/Store versions. See
 [SWITCH_PLANNER.md](SWITCH_PLANNER.md) for the full contract.
+
+In a preview, `side_effects` is all `false` because the call itself does
+nothing, while `pending_attach_would_be_written` and `provider_write` are
+predictions of what execution would do. `effective_action` is what execution
+does: the plan never selects one transport and executes another.
 
 ### Handoff (`voyager.handoff`)
 

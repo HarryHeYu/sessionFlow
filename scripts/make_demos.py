@@ -24,6 +24,7 @@ from pathlib import Path
 REPO = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(REPO))
 
+from voyager.demo import demo_resume                     # noqa: E402
 from voyager.model import new_event, new_session          # noqa: E402
 from voyager.store import Store                            # noqa: E402
 
@@ -40,6 +41,10 @@ def demo_dir() -> Path:
     d = scratch_root() / "rc1-demo"
     d.mkdir(parents=True, exist_ok=True)
     return d
+
+
+def demo_index() -> Path:
+    return demo_dir() / "index.db"
 
 
 MORNING = time.mktime((2026, 10, 5, 9, 0, 0, 0, 0, -1))
@@ -61,7 +66,7 @@ def seed(index: Path) -> str:
             title=title, started_at=started, updated_at=started + 600,
             cwd=root, repo_root=root, message_count=len(events),
             tool_count=sum(1 for e in events if e["kind"] == "tool_call"),
-            can_resume=True, resume_cmd=f"{provider} resume {native}",
+            **demo_resume(provider, native),
         ), events, provider, src)
 
     # Morning: Codex implements the migration
@@ -123,9 +128,14 @@ def seed(index: Path) -> str:
 
 
 def run(args: list[str]) -> str:
+    # The verification evidence follows VOYAGER_DB, not --db (the hook handlers
+    # have no --db). Without this the transcripts would embed the generating
+    # machine's live readings beside the synthetic index's empty ones.
+    env = dict(os.environ, VOYAGER_DB=str(demo_index()))
+    env.pop("PYTHONPATH", None)
     r = subprocess.run([sys.executable, "-m", "voyager.cli"] + args,
                        capture_output=True, text=True, encoding="utf-8",
-                       cwd=str(REPO), timeout=120)
+                       cwd=str(REPO), env=env, timeout=120)
     out = (r.stdout or "") + (("\n" + r.stderr) if r.stderr.strip() else "")
     return out.strip()
 

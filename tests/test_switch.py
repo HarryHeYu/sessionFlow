@@ -42,7 +42,13 @@ def thread_db(tmp_path):
              "can_resume": prov == "codex",
              "can_fork": False,
              "resume_cmd": f"codex resume m{i}" if prov == "codex" else None,
-             "metadata": {}, "raw_metadata": {}}
+             "metadata": {},
+             # A resumable Codex member is a terminal-UI rollout; the resume
+             # answer is re-derived from these labels at read time.
+             "raw_metadata": ({"originator": "codex-tui", "source": "vscode",
+                               "surface": "cli",
+                               "surface_evidence": "session_meta.originator"}
+                              if prov == "codex" else {})}
         store.replace_session(
             s, [{"sid": s["id"], "ts": 2000.0 + i, "seq": 0,
                  "kind": "user", "content": f"switch test work {i}"}],

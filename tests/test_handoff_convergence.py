@@ -41,7 +41,13 @@ def _add(store, src, sid, prov, i, can_resume):
          "message_count": 2, "tool_count": 1,
          "can_resume": can_resume, "can_fork": False,
          "resume_cmd": ("codex resume " + sid.split(":")[-1]) if can_resume else None,
-         "metadata": {}, "raw_metadata": {}}
+         "metadata": {},
+         # A resumable Codex member is a terminal-UI rollout; the resume answer
+         # is re-derived from these labels at read time.
+         "raw_metadata": ({"originator": "codex-tui", "source": "vscode",
+                           "surface": "cli",
+                           "surface_evidence": "session_meta.originator"}
+                          if can_resume else {})}
     store.replace_session(
         s, [{"sid": sid, "ts": 2000.0 + i, "seq": 0, "kind": "user",
              "content": "conv work {0}".format(i)}], prov, src)

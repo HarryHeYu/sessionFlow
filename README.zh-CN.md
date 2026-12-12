@@ -23,7 +23,7 @@
 | **2 分钟试用** | `voyager demo` —— 合成数据，不需要任何 Agent —— [快速上手](#快速上手) · [5 分钟上手指南](docs/QUICKSTART.md) |
 | **最短试用路径** | [五分钟试用](docs/TRY-SESSIONFLOW.md) —— 先跑合成 demo，再决定是否扫描真实历史 |
 | **当前版本** | [v1.8.1](https://github.com/HarryHeYu/sessionFlow/releases/tag/v1.8.1) · Python ≥ 3.10 · Windows / macOS / Linux |
-| **已知限制** | Native resume **尚未**端到端验证 —— 见 [支持的平台](#支持的平台) |
+| **已知限制** | Native resume **尚未**端到端验证 —— 见 [平台适配器](#平台适配器) |
 | **反馈** | [Issue 表单](https://github.com/HarryHeYu/sessionFlow/issues/new/choose) —— bug / provider 兼容 / 接续质量 / 功能建议 |
 
 > **当前正式版：** Core 1.8.1 已作为 `v1.8.1` Tag 发布，并附 wheel 与 sdist 资产。上面的安装命令安装的就是这个不可变 Tag。仍在开发中的改动位于 `main` 或候选分支，不会在此处被当作已发布版本。
@@ -57,7 +57,7 @@ sessionFlow 把它们归并成**一份本地索引**——纯本地运行，无�
 
 ![sessionFlow 演示：跨 Agent 检索、时间线、续接、doctor 修复](docs/assets/demo.gif)
 
-跨 Agent 接续层已内置：跨会话合并上下文，在任意 Agent 里接着干
+跨 Agent 接续层已内置：跨会话合并上下文，把工作交给另一个 Agent 接着干
 （`voyager merge` / `switch` / `continue`）——已交付范围见
 [docs/ROADMAP.zh-CN.md](docs/ROADMAP.zh-CN.md)，后续计划见
 [docs/POST-1.0.md](docs/POST-1.0.md)。
@@ -73,12 +73,17 @@ sessionFlow 把它们归并成**一份本地索引**——纯本地运行，无�
 
 sessionFlow:
   找回当时的推理        -> voyager search "sqlite migration"
-  恢复完整上下文        -> voyager continue <thread>
-  切到另一个 Agent      -> voyager handoff claude --from codex
+  接着上次的活干        -> voyager continue
+  交给另一个 Agent      -> voyager switch codex
 ```
 
+每一行都是真实存在的命令。`switch` 只能**拉起** `claude`、`codex` 和 `grok`；
+DSH 没有拉起路径，也没有启动 hook，所以"晚上"那一步是
+`voyager continue <id> --to dsh`——它写出供 DSH 读取的接续包。
+[能力分级](docs/CAPABILITY_LEVELS.md) 逐个说明每个 Agent 到底能做到哪一级。
+
 不会向任何地方上传数据：sessionFlow 只读取各 Agent 已经写好的会话文件，
-归一化成一份 SQLite 索引——可搜索、可恢复、可交接，也可以在 Agent 里
+归一化成一份 SQLite 索引——可搜索、可接续、可交接，也可以在 Agent 里
 通过 MCP 或 DSH 插件直接查询。
 
 ![跨 Agent 检索](docs/assets/search.png)
@@ -259,11 +264,11 @@ voyager watch --interval 300    # 每 5 分钟自动重扫，常驻运行
 
 ```sh
 voyager export <id> --format md   # 或 --format json（含原始事件）
-voyager resume <id>         # 调起原 Agent 恢复该会话
+voyager resume <id>         # 原生恢复——仅对真正支持它的会话
 voyager handoff <id> --to codex   # 生成给另一个 agent 的上下文包
-voyager continue            # 一条命令接着上次干（原生恢复或自动接力）
+voyager continue            # 一条命令接着上次干
 voyager thread list         # WorkThread：以任务为中心的会话组
-voyager switch codex        # 把当前 thread 切到另一个 agent
+voyager switch codex        # 把当前 thread 切到 claude、codex 或 grok
 voyager skill install       # 教其他 agent 认识 voyager
 voyager brief               # 最近 48h 所有 agent 在忙什么的摘要
 voyager files <id>          # 该会话碰过哪些文件
@@ -278,8 +283,16 @@ tool state 或 cached reasoning）。`voyager handoff <id> --to codex` 会把
 `claude`、`codex`、`grok` 可直接拉起；其他目标给出文件手动粘贴。
 同一平台的续聊仍然走原生 resume（`codex resume` 等）。
 
+**可拉起的目标只有三个。** `voyager switch` 只接受 `claude`、`codex` 和
+`grok`，其他 Agent 一律按名字拒绝——因为只有这三个能带着"读这个文件然后
+接着干"的提示词启动。任何已索引的 Agent 仍然可以是
+`voyager continue <id> --to <agent>` 或 `voyager handoff <id> --to <agent>`
+的**目标**：Voyager 写出接续包、记录 pending attach 并打印路径——同时明确
+说明没有拉起路径，接续包需要手动粘贴进那个 Agent。
+
 **一条命令继续**：`voyager continue` 自动挑你最新的会话并做对的事——
-codex/claude/dsh/grok 走原生恢复，其余自动生成接力包。它是**写操作，不是读**：
+会话真正支持时走原生恢复（Claude Code、Grok CLI 和 Codex 终端会话），
+其余自动生成接力包。它是**写操作，不是读**：
 会先刷新索引（对你所有 provider 目录做一次增量扫描）、工作期间占用 WorkThread
 租约、并产出一个文件——`--no-launch` 只打印命令不启动，`-o` 决定包写到哪里。
 `voyager continue
@@ -287,9 +300,16 @@ codex/claude/dsh/grok 走原生恢复，其余自动生成接力包。它是**�
 （`voyager merge A B C` 会把工作聚合成 **WorkThread**）；跨 agent 切换是
 一条命令（`voyager switch codex`——租约感知）。`--goal` 按目标给证据排序，
 `--budget` 限制上下文包大小；`--mode transcript` 为选择性实验功能
-（仅 codex/grok），默认仍是 Continuation Bundle。这是**工作接续**，
+（仅 codex/grok），默认仍是 Continuation Bundle，而且接续包不会替你选它：
+只有用 `--mode transcript` 或 `--strategy transcript` 明确要求时才会执行。
+这是**工作接续**，
 不是把 Session 原样搬过去——见
 [docs/ROADMAP.zh-CN.md](docs/ROADMAP.zh-CN.md)。
+
+**先看再跑**：`switch`、`continue` 和 `handoff` 上的 `--plan` 是同一次决策的
+只读预览——会执行哪个动作、为什么、会写什么、是否会触碰 provider 自己的
+会话存储。计划绝不选一种传输、执行却走另一种：它的 `effective_action`
+就是执行时做的事。
 
 `switch` / `continue` / `handoff` / `merge` 是**同一个引擎**的四种说法
 （`continuity.handoff_thread`，见 [docs/DECISIONS.md](docs/DECISIONS.md) D14），
@@ -303,7 +323,12 @@ thread）、以及在工作区脏时只警告、绝不 stash。`handoff` 是「�
 2915 条消息的 DSH 会话导成 20MB Markdown），`continue` / `handoff` 接着干。
 完整配方见 [docs/WORKFLOWS.md](docs/WORKFLOWS.md)。
 
-会话 ID 支持前缀匹配；前缀有歧义时会列出候选并退出，不会猜。
+会话 ID 支持前缀匹配；前缀有歧义时会列出候选并退出，不会猜。`resume` 运行
+原生 Agent 自己的命令（例如 `codex resume <id>`）；没有 CLI 恢复路径的
+provider 会明说，而不是装作可以。答案为"否"的会话同样如此：这个决定是
+**按会话**、在你询问时做出的——源文件已消失的会话，或所处界面不支持恢复的
+会话（对 Codex 来说：终端 UI 以外的一切），都会带着原因被拒绝，不管旧索引行
+是怎么标的。
 
 ## 自动接续层（Zero-Touch Startup Continuity）
 
@@ -317,8 +342,8 @@ Voyager 在同一个仓库里切换 Agent 时会自动接续工作：
 
 **产品状态**：
 
-**核心功能**：完整可用。  
-**运行时自动触发**：Claude Code 有原生 `SessionStart` hook，Voyager 会注册它。Claude Code 触发 hook 已在 **2026-09-24 真机验证通过** —— provider 自己的 `session_id` 抵达了 hook，随后该会话在**没有任何 Voyager 命令**的情况下自动挂进了它的 WorkThread。
+**核心功能**：已实现并有测试覆盖；哪些 Agent 无需任何操作就能用，见下表。  
+**运行时自动触发**：Claude Code、Grok CLI 和 Codex CLI 都有原生 `SessionStart` hook，Voyager 会注册它们。Claude Code 触发 hook 已在 **2026-09-24 真机验证通过**，Grok 是 **2026-09-25**，**Codex CLI 是 2026-09-28**：在同一仓库里正常启动的 Codex CLI 会话，在第一轮之前就收到了 `tiered-v1` 上下文，并在一句裸的 `继续` 之后接着干当前的 WorkThread。这一结论只覆盖该界面；IDE、桌面版、Remote、Cloud 和普通的 ChatGPT Chat 都不在那次运行之内。
 
 `startup_continuity()` 能正确发现 WorkThread、自动挂接会话、编译接续上下文。各家 provider 的差别在于：会话启动时能不能**在你什么都不做**的前提下走到这个函数。
 
@@ -327,13 +352,15 @@ Voyager 在同一个仓库里切换 Agent 时会自动接续工作：
 | Provider | Skill | MCP | Status                | 含义                                   |
 |----------|-------|-----|-----------------------|----------------------------------------|
 | Claude   | Y     | R   | `H` — hook 已注册      | 已安装原生 `SessionStart` hook；provider **已**在真机触发过（2026-09-24）。`H` 是静态能力读数，不代表 live 证据 |
-| Codex    | Y     | R   | `A` — 启动辅助         | 无原生 hook，需要显式调用               |
+| Codex CLI | Y     | R   | `H` — hook 已注册      | 已安装原生 `SessionStart` hook；**Codex CLI** 已在真机触发过（2026-09-28），且一句裸的 `继续` 在没有任何 Voyager 命令的情况下接续了 WorkThread。其他 Codex 界面不在覆盖范围内。 |
 | Grok CLI | Y     | N   | `H` — hook 已注册      | 已安装原生 `SessionStart` hook；provider **已**在真机触发过（2026-09-25）。`H` 是静态能力读数，不代表 live 证据 |
-| DSH      | Y     | N   | `N` — 无机制           | Best effort                            |
+| DSH      | Y     | N   | `N` — 无机制           | 没有启动 hook，也没有原生恢复。只拉不推：`voyager continue --plan`，或 DSH 插件的工具 |
 
 Legend：**Y** = ready/installed，**R** = ready/auto-configured，**N** = unsupported。
 
-启动状态：**`Y`** = 零触达已真机验证，**`H`** = 原生 hook 已注册，**`A`** = 启动辅助，**`N`** = 无 hook。这个字母**只由静态能力与配置推导** —— Voyager 不保存任何持久化的 live 证据状态，所以 CLI 无法反映人工观测结果，也就没有任何 provider 会显示 `Y`。Claude Code 的触发（2026-09-24）与 Grok 的触发（2026-09-25）**都已**在真机观察到，但两者仍然显示 `H`。你机器上的配置情况，跑 `voyager integrate status` 即可。
+启动状态：**`Y`** = 零触达已真机验证，**`H`** = 原生 hook 已注册，**`A`** = 启动辅助，**`N`** = 无 hook。这个字母**只由静态能力与配置推导**。
+
+Live 验证现在是一件独立的、被持久化的事：`voyager verify` 按 provider 报告*声明*状态（代码支持什么）、*观测*状态（这台机器上实际看到过什么，由一张只追加的 `verification_events` 表推导）和*生效*状态（两者中较弱的一个）。观测只能降低一个声明，绝不会把它抬到代码所支持的之上；`voyager verify` 是严格只读的——它无法制造自己报告的证据。全貌请跑 `voyager doctor`。Claude Code 的触发（2026-09-24）与 Grok 的触发（2026-09-25）**都已**在真机观察到，但两者仍然显示 `H`。你机器上的配置情况，跑 `voyager integrate status` 即可。
 
 ### Claude Code hook 在这里怎么工作
 
@@ -367,17 +394,17 @@ claude --debug hooks --init-only     # 期望看到：Found 1 hook matchers in s
 **推荐 workflow**（按自动化程度排序）：
 
 1. **原生 hook（Claude Code）**：`voyager integrate install claude`，然后重启 Claude Code。之后不需要任何操作 —— 如果 hook 触发，上下文会在你第一轮输入之前注入。
-2. **Explicit commands**：`voyager switch <agent>` 或 `voyager continue [id]`
+2. **Explicit commands**：`voyager switch <agent>`（可拉起 `claude`、`codex` 或 `grok`）或 `voyager continue [id]`
 3. **MCP-assisted**：在 agent 内调用工具 `voyager_startup(provider="codex", cwd="$PWD")`
 4. **Skill guidance**：读该 agent skill 目录下的 `SKILL.md`
 
 ### `A`（启动辅助）的含义
 
-Provider 支持 Voyager 集成（Skill 已装、MCP 配置可用），但**运行时不会自己走到 Voyager**。Codex 在会话启动时不会自动调用 `voyager_startup` —— 必须用上面任一 workflow 显式触发。MCP 注册是全自动的，启动调用不是。
+运行时不会自己走到 Voyager，所以必须通过上面任一 workflow 显式触发。对 Codex CLI 来说，一旦 `voyager integrate install codex` 注册了原生 `SessionStart` hook（2026-09-28 在 Codex CLI 上真机验证），这一点不再适用：hook 在第一轮之前就到达 Voyager，所以不需要、也不应该调用 `voyager_startup` —— 启动上下文是 hook 的职责，skill 只做检索。
 
 ```sh
 voyager integrate install claude   # skill + MCP + 原生 SessionStart hook
-voyager integrate install codex    # skill + MCP（~/.codex/config.toml）
+voyager integrate install codex    # skill + MCP + 原生 SessionStart hook
 voyager integrate status           # 逐 provider 的真实状态，含 hook 是否已注册
 voyager integrate remove claude    # 只删 Voyager 自己的条目，你的 hook 原样保留
 ```
@@ -418,14 +445,20 @@ voyager continue --thread thr_xxxx     # 或 voyager switch claude --thread ...
 
 **"最近活动"只能作为默认候选，不能证明你想继续的是哪条线。**
 
-## 支持的平台
+<a id="支持的平台"></a>
+## 平台适配器
+
+"有适配器"是能力分级里**最低**的一级：它表示这个 Agent 的会话已被索引、可检索。
+它不说明工作能否交给这个 Agent、它能否带着接续包被拉起、这些是否被观察到真的
+跑通过——那些是另外的级别，[docs/CAPABILITY_LEVELS.md](docs/CAPABILITY_LEVELS.md)
+逐个说明每个 Agent 所处的级别。
 
 | 平台 | 数据源 | 消息 | 工具调用 | Shell 退出码 | 文件 diff | Token | 恢复 |
 |---|---|---|---|---|---|---|---|
-| Codex（CLI/VSCode/桌面版） | rollout JSONL | ✅ | ✅ | ✅ | ❌ | ✅ | ✅ `codex resume` |
+| Codex（终端 UI / VS Code / 桌面版） | rollout JSONL | ✅ | ✅ | ✅ | ❌ | ✅ | ⚠️ 仅终端 UI 会话（`codex resume`） |
 | Claude Code | project JSONL + file-history | ✅ | ✅ | ✅ | ✅ 版本链 | ✅ | ✅ `claude --resume` |
 | ZCode | SQLite（`~/.zcode/cli/db`） | ✅ | ✅ | ✅ | ⚠️ 文件事件（编辑内容在 raw 里） | ✅ 用量表 | ❌ 仅桌面端 |
-| DSH | zstd JSONL（`~/.dsh/sessions`） | ✅ | ✅ | ❌ | ❌ | ❌ | ❌ 需要 `--profile` |
+| DSH | zstd JSONL（`~/.dsh/sessions`） | ✅ | ✅ | ❌ | ❌ | ❌ | ❌ 无原生恢复 |
 | Grok CLI | `chat_history.jsonl` + `summary.json` | ✅ | ✅ | ❌ | ❌ | ❌ | ✅ `grok -r` |
 | Cursor | `state.vscdb`（SQLite） | ✅ | ✅ | ❌ | ⚠️ 在 raw 里 | ⚠️ | ❌ 仅 IDE |
 | Kiro IDE | workspace-session JSON | ✅ | ❌ 未持久化 | ❌ | ❌ | ❌ | ❌ 仅 IDE |
@@ -437,6 +470,12 @@ voyager continue --thread thr_xxxx     # 或 voyager switch claude --thread ...
 **不**说明有人观察到 resume 真的成功过。目前**没有任何 provider 的 native resume 被端到端跑过**，
 所以在那张验证表出现对应行之前，请把这一列的每个 `✅` 都当作 `NOT VERIFIED`。
 （`*_continuity_verdict.md` 覆盖的是 hook 注入，那是另一种能力。）
+
+Resume 还是**按会话**决定的，从不按 provider。对 Codex 来说，只有终端 UI 产生的
+会话可恢复；VS Code 扩展、Codex 桌面版、`codex exec` 和 guardian 子 agent 线程的
+会话会被索引，但恢复请求会被拒绝。对每个 provider 来说，源文件已消失的会话都会被
+拒绝，不管旧索引行还写着什么——答案在你每次询问时重新推导，`--json` 输出里带着
+原因（`resume_blocked`）。
 
 OpenCode 从它的 SQLite 数据库**只读**索引，覆盖它实际存在的三种表结构：
 `session_v2` + `session_part`（v2.2.x）、`session_v2` + 消息内容内联在

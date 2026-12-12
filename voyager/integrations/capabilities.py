@@ -444,7 +444,8 @@ def _detect_dsh_capabilities(home: Path) -> ProviderCapabilities:
     """DSH (DeepSeek Harness) capability audit.
     
     Investigation findings:
-    - Provides CLI: dsh --resume
+    - No native session resume Voyager can build: `dsh --resume` needs a
+      `--profile` that a session does not record
     - Storage: zstd-compressed JSONL in ~/.dsh/sessions
     - NO confirmed MCP support
     - NO native session-start hook

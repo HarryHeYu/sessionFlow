@@ -1484,6 +1484,42 @@ def is_live(row) -> bool:
         return True
 
 
+def concrete_resume(row) -> Tuple[bool, Optional[str], Optional[str]]:
+    """``(can_resume, resume_cmd, reason)`` for one indexed session, as of now.
+
+    The stored columns are a cache of what a past scan concluded, and two
+    things make that cache wrong afterwards. Retention keeps ``can_resume``
+    when the source file disappears -- the provider then has nothing to
+    resume. And the rule that produced a value can have been corrected since
+    the row was written. So every reader asks here instead of reading the
+    columns; nothing is rewritten, and a retained row is never edited to make
+    a claim go away.
+
+    ``reason`` is None when the session is resumable, otherwise
+    ``source_missing``, ``unsupported`` or ``surface``. Anything unreadable
+    about a row reads as not resumable.
+    """
+    def _get(key):
+        try:
+            return row[key] if key in row.keys() else row.get(key)
+        except (AttributeError, TypeError, IndexError, KeyError):
+            return None
+
+    try:
+        if not is_live(row):
+            return False, None, "source_missing"
+        if _get("provider") == "codex":
+            # The one adapter whose answer depends on evidence the row still
+            # carries: it re-derives the contract, in both directions.
+            from .adapters.codex import resume_contract_for_row
+            return resume_contract_for_row(row)
+        if _get("can_resume") and _get("resume_cmd"):
+            return True, _get("resume_cmd"), None
+        return False, None, "unsupported"
+    except Exception:
+        return False, None, "unsupported"
+
+
 def resolve_handoff_source(
     store: Store,
     thread: Any = None,
@@ -1646,6 +1682,10 @@ def handoff_thread(
         "bundle_path": None, "context_path": None, "context_chars": None,
         "pending_recorded": False, "warnings": [], "error": None,
         "error_code": None, "exit_code": None,
+        # R30.1: what execution *did*, next to the plan's prediction
+        # (`provider_write` on a preview plan is "would"). True only after a
+        # transcript was written; a bundle is a Voyager file, not a provider's.
+        "provider_write": False, "transcript_path": None,
         "scope": src.get("scope"), "style": style,
         "source_provider": src.get("source_provider"),
         "source_session": src.get("source_session"),
@@ -1821,16 +1861,35 @@ def handoff_thread(
             res["lease_token"] = None
             res["lease_holder"] = None
 
-    # -- same-provider native resume (D7 priority) -------------------------
-    resumable = [m for m in members
-                 if target and m["provider"] == target
-                 and m["can_resume"] and m["resume_cmd"]
-                 # O2: never native-resume a session whose source is gone —
-                 # the provider has nothing to resume.
-                 and is_live(m)]
-    if (resumable and mode == "bundle" and not force_bundle
-            and plan.effective_action == "native-resume"):
-        cand = max(resumable, key=lambda x: x["updated_at"] or 0)
+    # -- same-provider native resume (D7) -----------------------------------
+    # R30.1: transport selection lives in the planner (D23). The engine
+    # executes the action the plan reports; it does not derive a second one
+    # from `mode` / `force_bundle`, which is how `--plan` and execution came
+    # to disagree.
+    #
+    # A member is a candidate only if `concrete_resume` says so now: the
+    # stored `can_resume` may predate the surface rule or outlive the source
+    # file (O2: never native-resume a session whose source is gone).
+    resumable = []
+    for m in members:
+        if not (target and m["provider"] == target):
+            continue
+        can, cmd, _why = concrete_resume(m)
+        if can and cmd:
+            resumable.append((m, cmd))
+    if plan.effective_action == "native-resume":
+        if not resumable:
+            # Unreachable while planner and engine read the same members; a
+            # value, never a silent change of transport (D23).
+            release_lease("native-resume-unavailable")
+            res["action"] = "refused"
+            res["effective_action"] = "refused"
+            res["error_code"] = "NATIVE_RESUME_UNAVAILABLE"
+            res["error"] = ("no live resumable {0} session to resume".format(target))
+            res["exit_code"] = 1
+            return res
+        cand, resume_cmd = max(
+            resumable, key=lambda pair: pair[0]["updated_at"] or 0)
         if tid:
             _, lease = store.thread_lease_acquire(
                 tid, target, native_session_id=cand["native_id"],
@@ -1838,36 +1897,61 @@ def handoff_thread(
             res["lease_token"] = lease["lease_token"]
         res["action"] = "native-resume"
         res["effective_action"] = "native-resume"
-        res["argv"] = cand["resume_cmd"].split()
+        res["argv"] = resume_cmd.split()
         res["launch_supported"] = True
         return res
 
     # -- opt-in transcript transplant (#10, gated) -------------------------
-    if mode == "transcript" and (
-            plan.effective_action == "transcript"
-            or requested_action == "transcript"):
+    # Entered exactly when the plan selected an explicitly requested
+    # transcript, or refused that explicit request. The refusal detail is
+    # produced here because the writer owns the per-provider reason.
+    if (plan.effective_action == "transcript"
+            or plan.refusal_reason == "transcript_unavailable"):
         from .writers import write_transcript, writer_supported
-        if not writer_supported(target):
-            reason = UNSUPPORTED_REASON_SHORT.get(target, "unverified")
-            if tid and lease_token:
-                store.thread_lease_release(tid, lease_token,
-                                           reason="transcript-unsupported")
+        if not target:
             res["action"] = "refused"
             res["effective_action"] = "refused"
+            res["error_code"] = "TRANSCRIPT_UNAVAILABLE"
+            res["error"] = ("transcript transplant needs a target agent (--to)")
+            return res
+        if not writer_supported(target):
+            reason = UNSUPPORTED_REASON_SHORT.get(target, "unverified")
+            release_lease("transcript-unsupported")
+            res["action"] = "refused"
+            res["effective_action"] = "refused"
+            res["error_code"] = "TRANSCRIPT_UNAVAILABLE"
             res["error"] = ("transcript transplant unsupported for "
                             "{0}: {1}".format(target, reason))
             return res
         if not tid:
             res["action"] = "refused"
             res["effective_action"] = "refused"
+            res["error_code"] = "TRANSCRIPT_UNAVAILABLE"
             res["error"] = ("transcript transplant needs a WorkThread — pass "
                             "--thread, or `voyager merge` the sessions first")
             return res
-        w = write_transcript(store, tid, target)
+        try:
+            w = write_transcript(store, tid, target)
+        except Exception as e:
+            # The writer's gates (lease, round-trip, unsupported format) fail
+            # loudly. A dangling live lease would refuse the *next* handoff of
+            # this thread for a whole heartbeat window, so give it back and
+            # report the failure as a value. `write_transcript` has already
+            # removed the file it created when its round-trip gate rejected it.
+            release_lease("transcript-write-failed")
+            res["action"] = "error"
+            res["effective_action"] = "error"
+            res["error_code"] = "TRANSCRIPT_WRITE_FAILED"
+            res["error"] = "cannot write {0} transcript: {1}".format(target, e)
+            res["exit_code"] = 2
+            return res
         res["action"] = "transcript"
         res["effective_action"] = "transcript"
         res["argv"] = w["resume_cmd"].split()
         res["native_session_id"] = w["native_session_id"]
+        res["transcript_path"] = str(w["path"])
+        # Actual provider write, as opposed to the plan's prediction.
+        res["provider_write"] = True
         res["launch_supported"] = True
         return res
 

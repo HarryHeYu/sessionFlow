@@ -118,20 +118,29 @@ When no explicit action is requested:
 requested_action = auto
 ```
 
-The Planner may choose the first eligible action:
+The Planner chooses between two actions:
 
 ```text
-1. native resume
-2. transcript
-3. bundle
+1. native resume   — a live, resumable member of the target provider exists
+2. bundle          — otherwise
 ```
 
-This order is a preference, not a promise. Each step has hard gates. A zero
-result for native resume and transcript falls back to `bundle` **only in auto
-mode**.
+**Automatic mode never selects `transcript`.** D11 keeps the transcript
+transplant opt-in, so only `--strategy transcript` or `--mode transcript`
+reaches it. (Before R30.1 the documented automatic order was native resume →
+transcript → bundle while execution wrote a bundle under `auto`, so `--plan`
+could report a transcript that execution never wrote.)
+
+`--delta` under `auto` selects `bundle` (`delta_requires_bundle`): delta is a
+context mode of the bundle action and a native resume cannot carry one. An
+explicit `--strategy native-resume` still wins.
 
 An explicit `bundle` request always suppresses native resume, even when a live
 resumable candidate exists.
+
+The selection is made once, in `planner._select_action`. The plan, its launch
+preview and — through the plan — the engine all read that one answer; nothing
+may pick a transport again from `mode`, `force_bundle` or CLI flags.
 
 ---
 
@@ -150,21 +159,31 @@ budget must be valid
 Store reads must succeed
 ```
 
+`voyager switch` accepts only the three launch targets — `claude`, `codex`,
+`grok` (`continuity.PROMPT_TARGETS`) — and refuses any other name with exit
+code 2 before a plan exists. Every other indexed agent is reached as a `--to`
+target of `continue` or `handoff`; for those the plan is `bundle` with the
+`NO_LAUNCH_PATH` warning. Which agent can be used for what is the
+[capability level](CAPABILITY_LEVELS.md).
+
 ### Native resume
 
 All must hold:
 
 ```text
-concrete session candidate exists
-can_resume is true for that session
+a concrete session candidate exists for the target provider
+the per-session resume contract answers yes (continuity.concrete_resume)
+  — the source is present, and for Codex the session is a terminal-UI session
 resume_cmd / argv is valid
-source is live where the current contract requires it
 target provider matches the candidate
 ```
 
-A provider-level declaration never makes every session resumable. Concrete
-session capability wins. A surface conflict matters only when the adapter turns
-it into no `resume_cmd`.
+A provider-level declaration never makes every session resumable, and neither
+does a stored `can_resume` flag: the contract is re-derived from the row when
+the plan is made, so a `SOURCE_MISSING` session or a Codex session from a
+non-resumable surface is refused however an older index row was labelled.
+Concrete session capability wins. A surface conflict matters only when the
+adapter turns it into no `resume_cmd`.
 
 ### Transcript
 
@@ -255,7 +274,7 @@ At API boundaries it may be converted to a plain dict.
   "effective_action": "bundle",
   "requested_context_mode": "full",
   "effective_context_mode": "full",
-  "reason_code": "no_resumable_session",
+  "reason_code": "bundle_fallback",
   "session_id": "codex:...",
   "scan_required": true,
   "scan_scope": "codex",
@@ -264,7 +283,7 @@ At API boundaries it may be converted to a plain dict.
   "lease_conflict": false,
   "steal_requested": false,
   "launch_supported": true,
-  "launch_argv_preview": ["codex"],
+  "launch_argv_preview": ["codex", "<continuation instruction> Continuation bundle: <path>"],
   "pending_attach_would_be_written": true,
   "provider_write": false,
   "fallback_reason": null,
@@ -283,7 +302,10 @@ At API boundaries it may be converted to a plain dict.
 }
 ```
 
-`launch_argv_preview` is structured argv, not a shell string.
+`launch_argv_preview` is structured argv, not a shell string. It follows the
+selected action: the member's `resume_cmd` for `native-resume`, the bundle
+command for `bundle`, `["<transcript-writer>", target]` for `transcript`, and an
+empty list when nothing executes.
 
 ### Side-effect model
 
@@ -291,6 +313,27 @@ The plan must distinguish local index writes from provider-native writes. A
 transcript writer may write a provider store; that is reported as
 `provider_write: true`. Bundle writing, lease writing and pending attach are
 sessionFlow-local writes and are reported separately.
+
+Two fields answer two different questions and must not be read as one:
+
+| Field | Question | In `--plan` |
+|---|---|---|
+| `side_effects` | what does **this call** do? | every member `false` — preview is read-only |
+| `pending_attach_would_be_written`, `provider_write` | what would **executing** this decision do? | the prediction, independent of preview |
+
+Before R30.1 the predictions were copied from the all-False preview side
+effects, so `--plan` reported "no pending attach, no provider write" for a
+handoff that then performed both. They are now computed from the decision
+itself, and `--plan` states them as what will happen.
+
+### Execution result
+
+The engine result carries the same `requested_action`, `effective_action`,
+`plan_reason_code` and `planner_warnings`, plus two additive fields that report
+what was actually done: `provider_write` (`true` only when a transcript was
+written into the provider's store) and `transcript_path` (the file written).
+A transcript write that fails releases the lease, discards the partial file and
+returns `action: "error"` with `TRANSCRIPT_WRITE_FAILED`.
 
 ---
 
@@ -334,23 +377,41 @@ fingerprints and refuse with `STALE_PLAN` on mismatch.
 
 ## 8. Stable codes
 
-Reason codes are stable machine-facing identifiers:
+Reason codes are stable machine-facing identifiers. Every code below is emitted
+by `voyager/planner.py`; `tests/test_r301_docs_truth.py` checks the list against
+the source.
+
+Action reason codes (`reason_code`):
 
 ```text
 native_resume_available
-no_resumable_session
-transcript_writer_available
-transcript_unavailable
 bundle_fallback
 explicit_bundle_selected
+delta_requires_bundle
 delta_frontier_available
-delta_fallback
-lease_conflict
-explicit_action_unavailable
-thread_ambiguous
-thread_not_found
-no_live_members
+transcript_writer_available
+```
+
+Refusal reasons (`refusal_reason`; `effective_action` is then `refused` and
+`reason_code` is empty):
+
+```text
+bad_argument
+bad_context_mode
 invalid_budget
+thread_not_found
+thread_ambiguous
+no_live_members
+lease_conflict
+native_resume_unavailable
+transcript_unavailable
+```
+
+Delta fallback reasons (`fallback_reason`):
+
+```text
+no_checkpoint
+legacy_checkpoint_without_frontier
 ```
 
 Warning codes are also stable:
@@ -485,3 +546,17 @@ voyager handoff
 Given the same indexed state and no new explicit intent, the effective action
 and context mode must match pre-R28 behavior unless a real bug is being fixed
 and the change is called out in tests and the final report.
+
+**R30.1 call-outs** — each is a planner/execution inconsistency that was fixed,
+and each is pinned by `tests/test_r301_continuity_truth.py`:
+
+- Under `auto` a plan never reports `transcript`; execution never wrote one
+  (D11). The transcript is reached only by an explicit request.
+- `--plan` reports the pending attach and the provider write that execution
+  will perform, instead of copying the all-False preview side effects.
+- `--delta` under `auto` plans `bundle`, and its launch preview is the bundle
+  command rather than the member's resume command.
+- A plan for a target without a launch path shows an empty launch preview
+  rather than a transcript-writer placeholder.
+- A native-resume candidate is a session whose resume contract currently
+  answers yes; a stored `can_resume` flag is not enough.

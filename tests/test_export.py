@@ -36,7 +36,7 @@ def test_export_json_is_lossless_and_parsable(indexed_store, codex_row):
 
     assert data["session"]["id"] == row["id"]
     assert data["session"]["metadata"]["usage_totals"] == {"input": 100, "output": 20}
-    assert data["session"]["raw_metadata"]["originator"] == "codex_vscode"
+    assert data["session"]["raw_metadata"]["originator"] == "codex-tui"
     assert len(data["events"]) == len(events) == 6
     kinds = [e["kind"] for e in data["events"]]
     assert kinds == ["user", "reasoning", "tool_call", "tool_result", "error",

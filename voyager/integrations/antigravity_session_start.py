@@ -39,16 +39,20 @@ from typing import Any, Dict, List, Optional
 
 try:
     from voyager.continuity import CONTEXT_FORMAT_TIERED
-    from voyager.integrations.hook_payload import cap_tiered_with_note, payload_len
+    from voyager.integrations.hook_payload import (
+        cap_tiered_with_note, payload_len, repair_decoding)
     from voyager.integrations.hook_result import build_result, classify
-    from voyager.verification_harness import begin_hook, note_result
+    from voyager.verification_harness import (
+        begin_hook, note_context_emitted, note_result)
     from voyager.startup import startup_continuity
 except ImportError:  # running as a standalone script from the hooks config
     sys.path.insert(0, str(Path(__file__).parent.parent.parent))
     from voyager.continuity import CONTEXT_FORMAT_TIERED
-    from voyager.integrations.hook_payload import cap_tiered_with_note, payload_len
+    from voyager.integrations.hook_payload import (
+        cap_tiered_with_note, payload_len, repair_decoding)
     from voyager.integrations.hook_result import build_result, classify
-    from voyager.verification_harness import begin_hook, note_result
+    from voyager.verification_harness import (
+        begin_hook, note_context_emitted, note_result)
     from voyager.startup import startup_continuity
 
 PROVIDER = "antigravity"
@@ -75,7 +79,9 @@ def _log_event(event: Dict[str, Any]) -> None:
         if log.exists() and log.stat().st_size > LOG_MAX_BYTES:
             log.write_bytes(log.read_bytes()[-LOG_KEEP_BYTES:])
         with open(log, "a", encoding="utf-8") as f:
-            f.write(json.dumps(event, ensure_ascii=False) + "\n")
+            # ASCII-escaped: a path carrying a lone surrogate cannot be written
+            # as UTF-8, and losing the line would hide the run it explains.
+            f.write(json.dumps(event, ensure_ascii=True) + "\n")
     except Exception:
         pass
 
@@ -142,6 +148,7 @@ def handle_antigravity_pre_invocation(
     """One PreInvocation -> tiered-v1 text for the first model call only."""
     if stdin_raw is None:
         stdin_raw = _read_stdin()
+    stdin_raw = repair_decoding(stdin_raw)
     payload = normalize_event(stdin_raw, cwd=cwd)
 
     invocation_num = payload["invocation_num"]
@@ -199,7 +206,10 @@ def handle_antigravity_pre_invocation(
     return {"status": "context_ready", "context": result.context,
             "thread": {"id": result.thread_id, "goal": result.goal,
                        "repo": result.repo_root},
-            "native_session_id": session_id}
+            "native_session_id": session_id,
+            # internal verification metadata: consumed by emit(), never part of
+            # the provider stdout payload
+            "_verification_correlation_id": correlation_id}
 
 
 def emit(result: Dict[str, Any]) -> int:
@@ -207,6 +217,8 @@ def emit(result: Dict[str, Any]) -> int:
 
     Antigravity only accepts conversation steps through ``injectSteps``, so the
     context rides as an ``ephemeralMessage`` (a system message, not a user turn).
+
+    On success, records CONTEXT_EMITTED on the chain ``begin_hook`` opened.
     """
     try:
         if result.get("status") == "context_ready" and result.get("context"):
@@ -216,9 +228,17 @@ def emit(result: Dict[str, Any]) -> int:
                             "original_chars": payload_len(result["context"]),
                             "delivered_chars": payload_len(context),
                             "spilled": str(spilled)})
+            nbytes = len(context.encode("utf-8"))
             payload = {"injectSteps": [{"ephemeralMessage": context}]}
             sys.stdout.write(json.dumps(payload, ensure_ascii=True))
             sys.stdout.flush()
+
+            # Success path: the protocol was really written. This is the
+            # canonical evidence writer; CONTEXT_PREPARED alone never promotes
+            # a chain, so no emission means no LIVE_VERIFIED.
+            correlation_id = result.get("_verification_correlation_id")
+            if correlation_id:
+                note_context_emitted(PROVIDER, correlation_id, nbytes)
     except Exception as e:
         _log_event({"ts": time.time(), "event": "emit_error", "error": str(e)})
     return 0

@@ -37,8 +37,10 @@ def export_markdown(store: Store, srow, events) -> str:
     lines.append(f"- **Messages**: {srow['message_count']} · **Tool calls**: {srow['tool_count']}")
     if meta.get("usage_totals"):
         lines.append(f"- **Usage**: `{json.dumps(meta['usage_totals'], ensure_ascii=False)}`")
-    if srow["resume_cmd"]:
-        lines.append(f"- **Resume**: `{srow['resume_cmd']}`")
+    from .continuity import concrete_resume
+    can_resume, resume_cmd, _blocked = concrete_resume(srow)
+    if can_resume and resume_cmd:
+        lines.append(f"- **Resume**: `{resume_cmd}`")
     lines.append("")
 
     lines.append("## Conversation")

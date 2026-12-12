@@ -28,7 +28,7 @@ verified anywhere".
 | WorkThread / merge / continue work continuity | LIVE-R16 VERIFIED | `INTEGRATION` + `LIVE-R16` | Real Core CLI and real WorkBuddy subagent A→B and A+B→C. Not cross-vendor native provider E2E. |
 | Ambiguous WorkThread write safety | LIVE-R16 VERIFIED for Core CLI/API; DSH Agent path BLOCKED | `INTEGRATION` + `LIVE-R16` + `BLOCKED` | Ambiguous preview has `thread_ambiguous` and candidates, no `selected_thread`; ambiguous continue exits 2 with no side effects. |
 | Claude Code / Grok CLI / Codex CLI startup hook zero-touch | LIVE VERIFIED (2026-09-24/25/28) | `LIVE-HISTORICAL` + `SURFACE-SCOPED` | Dated historical runs. Codex evidence is for **Codex CLI only** (`~/.codex/hooks.json`, bare `继续`); it is not evidence for IDE, Desktop, Remote, Cloud or ordinary ChatGPT Chat. The CLI static letter remains `H`; that is a state-expression design, not a refutation. |
-| ZCode / Cursor / Kiro startup hook | UNIT VERIFIED; live provider firing NOT VERIFIED | `UNIT` | Handler driven with a real payload; no provider-fired run claimed. |
+| ZCode / Cursor / Kiro startup hook | ZCode: UNIT VERIFIED declared; one provider-fired chain in the evidence table (2026-12-12). Cursor / Kiro: UNIT VERIFIED; live provider firing NOT VERIFIED | `UNIT` + one dated evidence-table reading | Handlers driven with a real payload. For ZCode, `voyager verify zcode --json` on the verification machine reported `observed: ZERO_TOUCH_LIVE_VERIFIED` (one complete chain, 2026-12-12); it was read from the table, not re-run or written up, and the declared ceiling is unchanged. No provider-fired run is claimed for Cursor or Kiro. |
 | Evidence Verify five-state API | VERIFIED (historical) | `INTEGRATION` + `LIVE-HISTORICAL` | `MATCH` is reference consistency, not claim truth. |
 | Native Resume | NOT VERIFIED end to end | `NOT VERIFIED` + `BLOCKED` | Commands exist in adapters/help. R16 and R17 did not run authenticated sessions. See [native resume manual verification](native-resume-manual-verification.md). |
 | VSIX package and isolated install | LIVE-R16 VERIFIED | `LIVE-R16` + `INSTALL-ONLY` | `@vscode/vsce` package and isolated `code --install-extension` succeeded. |
@@ -36,6 +36,34 @@ verified anywhere".
 | One-click switch | Implemented; real UI E2E NOT VERIFIED | `BLOCKED` | No real click and resulting thread ID were captured. |
 | Reproducible continuity benchmarks | UNIT/INTEGRATION VERIFIED; live model completion NOT VERIFIED | `UNIT` + `INTEGRATION` | Harnesses are research tools. No live model completion rate is claimed. |
 | Causal continuity with hidden information | LIVE-R17 VERIFIED for E1/E2; E3 partial | `LIVE-R17` | Three falsifiable tasks with CONTROL/SESSIONFLOW. CONTROL 0/3, sessionFlow 2/3 complete. See [causal continuity benchmark](causal-continuity-benchmark.md). |
+| DSH native resume | NOT CLAIMED — no resume command exists to verify | `NOT VERIFIED` (and not pursued) | The adapter sets `can_resume = False`; `--resume` needs a `--profile` that no session records. `voyager resume` refuses a DSH session. This is a contract, not a gap: `tests/test_r301_docs_truth.py` fails if any maintained document claims otherwise. |
+| Per-session resume contract (source present, Codex surface) | UNIT VERIFIED (R30.1) | `UNIT` | `voyager resume`, `show`, `list --json`, `search --json`, the bridge, MCP, export and the planner all derive the answer from `continuity.concrete_resume` at read time. No native resume was run. |
+| Planner / execution consistency | UNIT VERIFIED (R30.1) | `UNIT` | For the same indexed state, the plan's `effective_action` is what `handoff_thread()` executes, and `--plan` predicts the pending attach and provider write execution performs. Pinned by `tests/test_r301_continuity_truth.py`. |
+| Hook evidence fails safe | UNIT VERIFIED (R30.1) | `UNIT` | A lone-surrogate or non-UTF-8 cwd no longer crashes a session-start handler before injection, and a failed evidence write never blocks it. Verified with synthetic payloads and an isolated CJK workspace path. |
+| Antigravity startup hook | UNIT VERIFIED; live continuity NOT VERIFIED | `UNIT` | Handler covered by tests. On the verification machine the evidence table holds many `HOOK_TRIGGERED` chains and **no** recorded emission as of 2026-12-12. R30.1 fixed a crash and a missing evidence call in that handler; no live Antigravity run has been observed since, and none is claimed. |
+
+## Evidence-table reading (2026-12-12)
+
+The rows above are dated records. The other source is `voyager verify
+<provider> --json` on the machine you are on: *declared* (what the code
+supports), *observed* (what this machine's append-only `verification_events`
+table holds) and *effective* (the weaker of the two). The two can disagree
+without either being wrong. On the project's verification machine, on
+2026-12-12:
+
+| Provider | Declared | Observed | Effective | Why it differs from the record |
+|---|---|---|---|---|
+| Claude Code | `ZERO_TOUCH_LIVE_VERIFIED` | `UNIT_VERIFIED` | `UNIT_VERIFIED` | The 2026-09-24 run predates the evidence table; the table holds five later chains, none with a recorded emission |
+| Codex CLI | `ZERO_TOUCH_LIVE_VERIFIED` | `LIVE_VERIFIED` | `LIVE_VERIFIED` | No complete zero-touch chain in the table; the 2026-09-28 run is a written record |
+| Grok CLI | `ZERO_TOUCH_LIVE_VERIFIED` | `LIVE_VERIFIED` | `LIVE_VERIFIED` | Same shape as Codex |
+| ZCode | `UNIT_VERIFIED` | `ZERO_TOUCH_LIVE_VERIFIED` | `UNIT_VERIFIED` | One complete provider-fired chain in the table; the declared ceiling is what caps it |
+| Antigravity | `UNIT_VERIFIED` | `UNIT_VERIFIED` | `UNIT_VERIFIED` | Hook triggered many times, no recorded emission |
+| Cursor, Kiro, DSH | `UNIT_VERIFIED` / `NOT_FOUND_IN_CURRENT_AUDIT` | none | as declared | No chains in the table |
+
+This table is a reading, not a verification: it reports what the instrument
+said on one date. R30.1 changed the evidence wiring in the Claude, Antigravity,
+Cursor and Kiro handlers, so readings for those providers before 2026-12-12 and
+after it are not comparable.
 
 ## Rules when editing other documents
 
@@ -44,3 +72,9 @@ verified anywhere".
 3. Do not turn implementation existence or unit tests into `LIVE VERIFIED`.
 4. Do not turn R16-only evidence into a current public claim without its `LIVE-R16` label.
 5. When this matrix and a feature document disagree, update the feature document.
+6. Quote the source you read. A dated record and a `voyager verify` reading are
+   different sources; name the machine reading as a reading, with its date, and
+   never merge the two into a higher claim.
+7. An observation in the evidence table does not raise what the code declares.
+   Promoting a declared cell is a separate decision that needs a written
+   record; until then the effective state stays where the declaration is.
