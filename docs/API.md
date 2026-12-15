@@ -92,6 +92,16 @@ internals are not public API. Delta mode is explicit (`--delta`); full mode is
 the default and no-checkpoint/legacy-checkpoint threads fall back to full with
 an observable reason.
 
+R34-B adds `checkpoint_available` to the canonical `plan` projection and renders
+checkpoint `notes` in a separate provenance-bound `## State Notes` section.
+Notes are not promoted into Current Task State; missing provenance stays
+explicitly unverified, and long notes are bounded with budget reporting.
+`continue_context` keeps its documented read-only preview contract; the DSH
+Plugin refuses ambiguous actionable calls with
+`context_authority: "DISAMBIGUATION"` and no default-thread context or
+checkpoint state. See [EVIDENCE_AUTHORITY.md](EVIDENCE_AUTHORITY.md). Bridge
+schema remains `1`, and no default Continuation Compiler strategy changed.
+
 ### Writing (used by adapters / tools)
 
 ```python

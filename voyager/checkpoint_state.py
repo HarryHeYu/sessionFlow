@@ -19,6 +19,7 @@ from .store import Store, lease_state
 
 ITEM_MAX_CHARS = 2000
 STATE_MAX_BYTES = 32 * 1024
+NOTE_RENDER_MAX_CHARS = 300
 
 _VERIFICATION_PREFIXES = (
     "pytest", "py.test", "python -m pytest", "ctest", "npm test",
@@ -371,6 +372,56 @@ def _render_item_list(title: str, items: List[Dict[str, Any]]) -> List[str]:
     return lines
 
 
+def _note_provenance(item: Any) -> str:
+    """Conservative provenance label for one checkpoint note.
+
+    A source reference proves where a note was recorded; it does not prove the
+    note is still a current decision or an externally verified fact.
+    """
+    if not isinstance(item, dict):
+        return "UNVERIFIED: missing provenance"
+    if item.get("source") == "explicit":
+        return "source: explicit checkpoint note"
+    sid = item.get("source_session_id")
+    seq = item.get("source_event_seq")
+    event_id = item.get("source_event_id")
+    if sid or seq is not None or event_id is not None:
+        origin = str(sid) if sid else "?"
+        if seq is not None:
+            return "source: {0} seq {1}".format(origin, seq)
+        if event_id is not None:
+            return "source: {0} event {1}".format(origin, event_id)
+        return "source: {0}".format(origin)
+    return "UNVERIFIED: missing provenance"
+
+
+def _render_state_notes(notes: Iterable[Any]) -> List[str]:
+    """Render provenance-bound checkpoint notes outside Current Task State."""
+    rendered: List[str] = []
+    for raw in notes or []:
+        if isinstance(raw, dict):
+            text = str(raw.get("text", "") or "")
+        else:
+            text = str(raw or "")
+        text = " ".join(text.split())
+        if len(text) > NOTE_RENDER_MAX_CHARS:
+            text = (text[:NOTE_RENDER_MAX_CHARS].rstrip()
+                    + " … [note truncated]")
+        if not text:
+            text = "(empty note)"
+        rendered.append("- {0} [{1}]".format(text, _note_provenance(raw)))
+    if not rendered:
+        return []
+    return [
+        "## State Notes",
+        "",
+        "Checkpoint notes are historical, provenance-bound notes and are not "
+        "current decisions or verified facts unless restated in Current Task "
+        "State above.",
+        "",
+    ] + rendered + [""]
+
+
 def render_bundle_section(state: Dict[str, Any], checkpoint_id: Optional[str],
                           meta: Optional[Dict[str, Any]] = None) -> str:
     """The first section of a Continuation Bundle when a checkpoint exists."""
@@ -398,6 +449,9 @@ def render_bundle_section(state: Dict[str, Any], checkpoint_id: Optional[str],
              "source_event_id": verification.get("event_id"),
              "source_event_seq": verification.get("event_id")})))
     lines.append("")
+    note_lines = _render_state_notes(state.get("notes") or [])
+    if note_lines:
+        lines.extend(note_lines)
     return "\n".join(lines).rstrip() + "\n"
 
 
