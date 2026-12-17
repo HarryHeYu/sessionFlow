@@ -368,8 +368,8 @@ When `state["notes"]` is non-empty, a separate provenance-bound section follows
 ```markdown
 ## State Notes
 
-Checkpoint notes are historical, provenance-bound notes and are not current
-decisions or verified facts unless restated in Current Task State above.
+Historical notes; not current decisions or verified facts unless restated in
+Current Task State above.
 
 - <note text> [source: <session> seq <n>]
 - <note text> [UNVERIFIED: missing provenance]

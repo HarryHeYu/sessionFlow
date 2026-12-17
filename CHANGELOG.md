@@ -7,6 +7,8 @@ All notable changes to Voyager are documented here. Format loosely follows
 
 ### Added
 
+- R35: thread-scoped search. `voyager search --thread <id>`, the stdio API `search(thread_id=...)` and the MCP `voyager_search(thread_id=...)` restrict hits to the sessions attached to that WorkThread; an unknown thread matches nothing (a filter, never a fallback selector), and it combines as a conjunction with the existing filters. No schema or index change.
+- R35: `integration_info` advertises additive param-level capability tokens (`continue_context.delta`, `current_work.delta`, `search.thread_id`) alongside the op list, so a thin client can gate an optional parameter before sending it. `ops`, Bridge schema `1` and the CLI/MCP/Plugin tool surface are unchanged; older cores simply omit the tokens.
 - R34-B limited production hardening: checkpoint `state["notes"]` are now rendered in a separate provenance-bound `## State Notes` section (source reference or explicit note marker; missing provenance is `UNVERIFIED: missing provenance`; long notes are bounded and budget trimming is reported). Notes are not promoted into `## Current Task State`; full ESFC is not implemented.
 - The canonical read-only `plan` projection now carries additive `checkpoint_available` (`true`/`false`, or `null` for an ambiguous/invalid thread). Existing requested/effective context mode, delta fallback and refusal fields remain the single planner-owned contract.
 - Additive Agent-facing continuation metadata: `current_work` exposes a lightweight checkpoint summary and `current_work` / `continue_context` expose the canonical read-only planner projection. Bridge schema remains 1, Store schema is unchanged, and execution still uses the single handoff engine.
@@ -17,6 +19,8 @@ All notable changes to Voyager are documented here. Format loosely follows
 
 ### Fixed
 
+- R35: maintained install commands name the `sessionflow` distribution (`sessionflow[all] @ git+…@v1.8.1`). Modern pip rejects `voyager[all] @ git+…` because the built metadata name is `sessionflow` ("inconsistent name"), then falls through to the unrelated PyPI `voyager`; `docs/distribution.md`'s maintained Git path also pins `v1.8.1`. A docs test now forbids the wrong distribution name in maintained direct-URL install commands.
+- R35: `voyager scan --platform` help and `voyager verify` provider choices list all ten providers (verify now accepts `opencode` and `workbuddy`).
 - Checkpoint notes are no longer silently omitted from Full/Tiered/Delta bundles. `render_bundle_section()` now preserves them with provenance while keeping them outside the authoritative Current Task State.
 - Planner previews and `handoff_thread()` now select one canonical transport. Automatic mode never predicts an opt-in transcript write, explicit strategies do not silently fall back, and `provider_write` / `pending_attach` predictions describe the execution that would follow.
 - Hook verification is fail-safe: lone-surrogate or wrongly decoded cwd values cannot crash a SessionStart handler before it emits context, and evidence writes never disable the real hook. All startup handlers record `CONTEXT_EMITTED` only after a successful write.

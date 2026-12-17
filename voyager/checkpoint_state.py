@@ -415,9 +415,8 @@ def _render_state_notes(notes: Iterable[Any]) -> List[str]:
     return [
         "## State Notes",
         "",
-        "Checkpoint notes are historical, provenance-bound notes and are not "
-        "current decisions or verified facts unless restated in Current Task "
-        "State above.",
+        "Historical notes; not current decisions or verified facts unless "
+        "restated in Current Task State above.",
         "",
     ] + rendered + [""]
 

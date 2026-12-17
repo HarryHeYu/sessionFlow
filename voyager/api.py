@@ -334,13 +334,16 @@ def _search_row(r) -> Dict[str, Any]:
 
 def search(db: Optional[Path] = None, query: str = "", provider: Optional[str] = None,
            repo: Optional[str] = None, since: Optional[str] = None,
-           until: Optional[str] = None, limit: int = 20) -> Dict[str, Any]:
+           until: Optional[str] = None, limit: int = 20,
+           thread_id: Optional[str] = None) -> Dict[str, Any]:
     """Substring search over every indexed session.  Read-only.
 
     Runs the same :meth:`Store.search` the CLI runs, with the same time parser
     (:func:`voyager.util.parse_when`), so `voyager search --json` and this op
     cannot return different rows for one query.  ``provider`` is a comma list;
-    ``since`` / ``until`` accept ``2026-09-30`` or ``7d``.
+    ``since`` / ``until`` accept ``2026-09-30`` or ``7d``.  ``thread_id``
+    restricts hits to sessions attached to that WorkThread; an unknown id
+    matches nothing (a filter, never a fallback selector).
     """
     # R20/Q: a NUL in a JSON string reaches SQLite FTS and kills the whole
     # `voyager api` JSON-lines process. Reject it before opening the index.
@@ -356,6 +359,7 @@ def search(db: Optional[Path] = None, query: str = "", provider: Optional[str] =
             "repo": repo,
             "since": parse_when(since),
             "until": parse_when(until),
+            "thread_id": thread_id,
         })
         return {"query": query, "count": len(rows),
                 "results": [_search_row(r) for r in rows]}
@@ -745,14 +749,24 @@ def integration_info() -> Dict[str, Any]:
     A thin client must fail clearly when the core is older than the interface
     it drives, so the bridge ``schema_version`` is reported separately from the
     package version: the former changes only when an op's shape changes.
+    ``ops`` is the dispatchable op list.  ``capabilities`` keeps every op name
+    and adds param-level tokens (``continue_context.delta``,
+    ``current_work.delta``, ``search.thread_id``) so a thin client can tell
+    whether an optional parameter is honoured before sending it; older cores
+    simply omit the tokens.
     """
+    capabilities = sorted(set(_OPS) | {
+        "continue_context.delta",
+        "current_work.delta",
+        "search.thread_id",
+    })
     return {
         "name": "sessionFlow",
         "package": "voyager",
         "version": _package_version(),
         "schema_version": BRIDGE_SCHEMA_VERSION,
         "ops": sorted(_OPS),
-        "capabilities": sorted(_OPS),
+        "capabilities": capabilities,
     }
 
 

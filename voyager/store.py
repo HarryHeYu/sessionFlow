@@ -1508,6 +1508,13 @@ class Store:
                 args.extend(values)
 
         _in("s.provider", f.get("providers"))
+        if f.get("thread_id"):
+            # WorkThread scope: the membership table is authoritative.  An id
+            # that matches no membership yields an empty IN set, so the query
+            # returns nothing instead of falling back to another thread.
+            where.append("s.id IN (SELECT session_id FROM thread_sessions "
+                         "WHERE thread_id = ?)")
+            args.append(str(f["thread_id"]))
         if f.get("repo"):
             where.append("COALESCE(s.repo_root, s.cwd, '') LIKE ?")
             args.append("%" + str(f["repo"]) + "%")
@@ -1595,7 +1602,9 @@ class Store:
 
         Filters narrow *where* to look; they never change what the phrase means.
         Recognised keys: ``providers``, ``repo``, ``since``, ``until``,
-        ``kinds``, ``tool``, ``file``, ``origins``, ``human_only``.
+        ``kinds``, ``tool``, ``file``, ``origins``, ``human_only``,
+        ``thread_id`` (only sessions attached to that WorkThread; an unknown
+        thread matches nothing).
         """
         text = query or ""
         where, fargs = self._search_clause(filters or {})

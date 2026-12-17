@@ -111,13 +111,17 @@ def voyager_brief(hours: float = 48, limit: int = 10) -> str:
 
 
 @mcp.tool()
-def voyager_search(query: str, limit: int = 10) -> str:
+def voyager_search(query: str, limit: int = 10, thread_id: str = "") -> str:
     """Full-text search across ALL agents' session content (messages, tool
     calls, commands, file paths). Chinese and English both work. Use when
-    hunting for where something was said/done."""
+    hunting for where something was said/done.
+
+    Pass ``thread_id`` to search only the sessions attached to that
+    WorkThread; an unknown id matches nothing (it is a filter, not a selector)."""
     store = Store()
     try:
-        rows = store.search(query, limit=limit)
+        filters = {"thread_id": thread_id} if thread_id else None
+        rows = store.search(query, limit=limit, filters=filters)
     except Exception as e:
         store.close()
         return f"search error: {e}"
