@@ -5,13 +5,22 @@ Source: ``$XDG_DATA_HOME/opencode/opencode.db`` (or
 for tests, ``VOYAGER_OPENCODE_DB``.  One database holds many sessions, so this
 adapter overrides ``scan()`` rather than ``parse()`` — the same shape as ZCode.
 
-What was verified upstream (anomalyco/opencode, release v2.2.6 2026-11-06;
-``packages/core/src/session/sql.ts`` is byte-identical to v1.19.5):
+What was verified upstream, and on which build (none of this is a claim
+about a build that was not read):
 
-* The current tables are ``session_v2``, ``session_message``, ``session_part``
-  and ``project``.  ``session_part`` has ``session_id``, ``ordinal``, ``type``
+* Source at release v2.2.6 (2026-11-06; ``packages/core/src/session/sql.ts``
+  is byte-identical to v1.19.5) declares the v2 tables ``session_v2``,
+  ``session_message``, ``session_part`` and ``project``.
+  ``session_part`` has ``session_id``, ``ordinal``, ``type``
   and ``call_id`` columns — the design note in docs/audits/ only listed the
   (message_id, ordinal) primary key.
+* The build ``npm install -g opencode-ai@latest`` gave on 2026-12-19 was
+  **1.19.6** — the registry's ``latest`` was behind GitHub (v2.6.4) — and the
+  runtime reported ``1.19.6``.  On Windows it created ``session`` /
+  ``message`` / ``part`` and an empty ``session_message``, with no
+  ``session_v2`` and no ``session_part``: the pre-v2 shape below.  That is
+  the only real database this adapter has been compared with; no v2 build's
+  database has been read.
 * Timestamps are ``Date.now()`` milliseconds (``database/schema.sql.ts``).
 * A tool call and its result live in ONE part: ``data.state`` carries
   ``status`` (streaming/running/completed/error), ``input``, ``content`` (an
@@ -353,21 +362,26 @@ def _error_text(err: Any) -> Optional[str]:
     """One bounded line for a message-level error: ``<name>: <message>``.
 
     A real 1.19.6 build stores ``{"name": "APIError", "data": {"message": …}}``;
-    a plain string is accepted too.  Nothing is invented when the error carries
-    no text: the caller then emits no event.
+    a plain string is accepted too.  Only text the runtime wrote becomes an
+    event: a number, an object or nothing at all is not an error message, and
+    stringifying it would invent one.  The caller emits no event when no text
+    remains.
     """
     if isinstance(err, str):
         text: Optional[str] = err
     elif isinstance(err, dict):
         data = err.get("data")
-        message = (data.get("message") if isinstance(data, dict)
-                   else data if isinstance(data, str) else None)
-        message = message or err.get("message")
-        parts = [str(x) for x in (err.get("name"), message) if x]
+        message = data.get("message") if isinstance(data, dict) else data
+        if not (isinstance(message, str) and message):
+            message = err.get("message")
+        parts = [x for x in (err.get("name"), message)
+                 if isinstance(x, str) and x]
         text = ": ".join(parts) if parts else None
     else:
         return None
-    text = " ".join(str(text).split())
+    if text is None:
+        return None
+    text = " ".join(text.split())
     return text[:500] if text else None
 
 

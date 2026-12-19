@@ -610,3 +610,180 @@ def test_explicit_override_does_not_probe_the_default_database(oc_env,
     assert candidates and all("named.db" == p.name for p in candidates)
     assert oc_env / "opencode.db" not in candidates
     assert oc_env / "opencode.db" not in oc.OpencodeAdapter().discover()
+
+
+# --- a turn that failed: what the index must keep (release gate) -----------
+
+def _failed_turn(db, mid, t, error, parts=()):
+    """An assistant message carrying `data.error`, with optional content parts."""
+    con = sqlite3.connect(str(db))
+    con.execute("INSERT INTO message VALUES (?,?,?,?,?)",
+                (mid, "ses_legacy", t, t,
+                 json.dumps({"role": "assistant", "modelID": "stub-model",
+                             "error": error,
+                             "tokens": {"input": 0, "output": 0}})))
+    for i, part in enumerate(parts):
+        con.execute("INSERT INTO part VALUES (?,?,?,?,?,?)",
+                    ("prt_%s_%d" % (mid, i), mid, "ses_legacy", t + i + 1,
+                     t + i + 1, json.dumps(part, ensure_ascii=False)))
+    con.commit()
+    con.close()
+
+
+def _errors(evs):
+    return [e for e in evs if e["kind"] == "error"]
+
+
+def test_text_produced_before_a_failure_is_kept_and_the_failure_follows_it(
+        oc_env, adapter):
+    """A turn can produce text and then fail; the error must not depend on
+    the turn having produced nothing."""
+    db = make_legacy(oc_env / "opencode.db")
+    _failed_turn(db, "msg_mixed", T0 + 30,
+                 {"name": "APIError", "data": {"message": "stream closed"}},
+                 parts=[{"type": "text", "text": "Half of the answer"}])
+
+    evs = adapter.scan(lambda p, f: True)[0]["events"]
+    assert [e["kind"] for e in evs] == [
+        "user", "tool_call", "tool_result", "assistant", "error"]
+    text, err = evs[-2], evs[-1]
+    assert text["role"] == "assistant" and text["content"] == "Half of the answer"
+    assert err["content"] == "APIError: stream closed"
+    assert err["seq"] == text["seq"] + 1
+
+
+def test_tool_failure_and_turn_failure_are_two_records_not_duplicates(
+        oc_env, adapter):
+    db = make_legacy(oc_env / "opencode.db")
+    _failed_turn(db, "msg_both", T0 + 30,
+                 {"name": "APIError", "data": {"message": "provider reset the stream"}},
+                 parts=[{"type": "tool", "tool": "bash", "callID": "call_x",
+                         "state": {"status": "error",
+                                   "input": {"command": "false"},
+                                   "error": {"message": "non-zero exit"}}}])
+
+    evs = adapter.scan(lambda p, f: True)[0]["events"]
+    assert [e["content"] for e in _errors(evs)] == [
+        "APIError: provider reset the stream"]
+    results = [e for e in evs if e["kind"] == "tool_result"]
+    assert len(results) == 2                    # the fixture's read, and bash
+    assert "non-zero exit" in results[-1]["tool_output"]
+    assert len({(e["kind"], e["seq"]) for e in evs}) == len(evs)
+
+
+@pytest.mark.parametrize("error, expected", [
+    (None, None),
+    ("", None),
+    (0, None),
+    ({}, None),
+    ({"message": ""}, None),
+    ({"message": {"nested": True}}, None),        # nothing textual: no event
+    ({"data": {"message": ["not", "text"]}}, None),
+    ({"name": 5, "message": "m"}, "m"),           # a non-text name is not text
+    ("plain string", "plain string"),
+    ({"message": "m"}, "m"),
+    ({"data": "raw"}, "raw"),
+    ({"name": "APIError", "data": {"message": "m"}}, "APIError: m"),
+    ({"data": {"message": "x" * 2000}}, "x" * 500),   # bounded
+    ("  line one\n\tline two  ", "line one line two"),  # one line
+])
+def test_error_field_shapes_make_or_break_an_event_honestly(
+        oc_env, adapter, error, expected):
+    """A missing or malformed `error` must neither crash nor invent text."""
+    db = make_legacy(oc_env / "opencode.db")
+    _failed_turn(db, "msg_shape", T0 + 30, error)
+
+    evs = adapter.scan(lambda p, f: True)[0]["events"]
+    assert [e["content"] for e in _errors(evs)] == ([] if expected is None else [expected])
+
+
+def test_error_event_carries_only_the_error_name_and_message(oc_env, adapter):
+    """The exposure boundary of the new event.
+
+    The index has no redaction layer for any event kind; what keeps this one
+    narrow is that only the provider's name and message reach it.  The rest of
+    the error object -- here a URL with a key in it, request headers and a
+    body -- must stay out.
+    """
+    db = make_legacy(oc_env / "opencode.db")
+    _failed_turn(db, "msg_meta", T0 + 30, {
+        "name": "APIError",
+        "data": {"message": "Cannot connect to API: ECONNREFUSED",
+                 "isRetryable": True,
+                 "metadata": {"url": "https://provider.invalid/v1?api_key=FAKE_KEY_URL",
+                              "requestHeaders": {"Authorization": "Bearer FAKE_TOKEN"},
+                              "responseBody": "FAKE_BODY"}},
+        "stack": "FAKE_STACK"})
+
+    (err,) = _errors(adapter.scan(lambda p, f: True)[0]["events"])
+    assert err["content"] == "APIError: Cannot connect to API: ECONNREFUSED"
+    assert "FAKE_" not in json.dumps(err, ensure_ascii=False)
+
+
+def test_error_event_is_searchable_verifiable_and_never_a_human_turn(
+        oc_env, monkeypatch, tmp_path):
+    """Adapter -> Store -> search -> evidence reference -> bundle, and back.
+
+    A rescan must neither duplicate the event nor keep one the runtime has
+    since cleared.
+    """
+    from voyager import api
+    from voyager.scanner import run_scan
+    from voyager.store import Store
+    from voyager.util import event_ref
+
+    db = make_legacy(oc_env / "opencode.db")
+    _failed_turn(db, "msg_e", T0 + 30,
+                 {"name": "APIError",
+                  "data": {"message": "Cannot connect to API: ECONNREFUSED"}})
+    monkeypatch.setenv("VOYAGER_OPENCODE_DB", str(db))
+    index = tmp_path / "index.db"
+    store = Store(index)
+    try:
+        run_scan(store, providers=["opencode"], quiet=True)
+        sid = store.q("SELECT id FROM sessions WHERE provider='opencode'")[0]["id"]
+        rows = store.q("SELECT * FROM events WHERE sid=? AND kind='error'", (sid,))
+        assert len(rows) == 1
+        row = rows[0]
+        assert (row["role"], row["origin"]) == ("system", "provider_system")
+
+        hits = [h for h in store.search("ECONNREFUSED") if h["_sid"] == sid]
+        assert [h["_kind"] for h in hits] == ["error"]
+        assert not [h for h in store.search("ECONNREFUSED", filters={"human_only": True})
+                    if h["_sid"] == sid], "an error must never read as a user turn"
+
+        digest = event_ref(row).rsplit("#", 1)[1]
+        verdict = api.evidence_verify(db=index, session_id=sid, seq=row["seq"],
+                                      digest=digest)
+        assert verdict["status"] == "MATCH", verdict
+
+        bundle = api.bundle_preview(db=index, session_refs=[sid])["bundle"]
+        head, _, errors = bundle.rpartition("## Errors encountered")
+        assert "ECONNREFUSED" in errors and "#%s" % digest in errors
+        assert "ECONNREFUSED" not in head, (
+            "a historical error must not be promoted into current state")
+
+        count = store.con.execute("SELECT count(*) FROM events").fetchone()[0]
+        run_scan(store, providers=["opencode"], quiet=True)
+        assert store.con.execute("SELECT count(*) FROM events").fetchone()[0] == count
+    finally:
+        store.close()
+
+    # the runtime rewrites the message: the turn was retried and finished
+    con = sqlite3.connect(str(db))
+    con.execute("UPDATE message SET data=? WHERE id='msg_e'",
+                (json.dumps({"role": "assistant", "modelID": "stub-model",
+                             "tokens": {"input": 3, "output": 5}}),))
+    con.execute("INSERT INTO part VALUES (?,?,?,?,?,?)",
+                ("prt_msg_e", "msg_e", "ses_legacy", T0 + 31, T0 + 31,
+                 json.dumps({"type": "text", "text": "Retried and done."})))
+    con.commit()
+    con.close()
+    store = Store(index)
+    try:
+        run_scan(store, providers=["opencode"], quiet=True)
+        evs = store.q("SELECT kind, content FROM events WHERE sid=? ORDER BY seq", (sid,))
+        assert not [e for e in evs if e["kind"] == "error"]
+        assert "Retried and done." in [e["content"] for e in evs]
+    finally:
+        store.close()
