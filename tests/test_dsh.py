@@ -134,3 +134,65 @@ def test_dsh_same_session_under_both_names_indexes_once(
         assert store.stats()["sessions"] == 1
     finally:
         store.close()
+
+
+def _frames(zstd, lines):
+    """One complete zstd frame per line, the way DSH appends per flush."""
+    cctx = zstd.ZstdCompressor()
+    return [cctx.compress(line) for line in lines]
+
+
+def test_dsh_truncated_zstd_is_reported_not_indexed_as_empty(
+        adapter_of, patch_paths, dsh_fixture):
+    """A session file cut inside its last frame must surface as an error.
+
+    DSH writes one complete zstd frame per flush (measured on a 0.2.0-rc.2
+    runtime: six frames for a 19-row session), and the `session` row is the
+    first row it writes.  A reader that stops at the end of the input without
+    noticing the last frame never closed returns the rows decoded so far, so a
+    file cut anywhere after row one parses to a session with no events.  A
+    re-scan then replaces the previously indexed events with nothing and stamps
+    a fresh fingerprint, which is the opposite of what SCAN_CONSISTENCY case 7
+    promises for a damaged source.
+    """
+    zstd = pytest.importorskip("zstandard", reason="dsh extra not installed")
+    ad = adapter_of("dsh")
+    patch_paths(ad, SESSIONS_DIR=dsh_fixture)
+    f = list(ad.discover())[0]
+    plain = zstd.ZstdDecompressor().decompress(f.read_bytes())
+    header, *events = plain.splitlines(keepends=True)
+    second = _frames(zstd, events)[-1]
+    cut = _frames(zstd, [header]) + [second[: len(second) // 2]]
+    f.write_bytes(b"".join(cut))
+
+    r = ad.parse(f)
+    assert r and "__error__" in r, (
+        "a truncated session parsed as a session with "
+        f"{len((r or {}).get('events', []))} events")
+    assert "truncated" in r["__error__"]
+
+
+def test_dsh_reads_every_frame_of_a_multi_frame_session(
+        adapter_of, patch_paths, dsh_fixture):
+    """Complete multi-frame sessions parse in full, with the rows in order.
+
+    The runtime appends one frame per flush, so a long session is many small
+    frames; a reader that stops after the first one would index its header and
+    nothing else.
+    """
+    zstd = pytest.importorskip("zstandard", reason="dsh extra not installed")
+    ad = adapter_of("dsh")
+    patch_paths(ad, SESSIONS_DIR=dsh_fixture)
+    f = list(ad.discover())[0]
+    plain = zstd.ZstdDecompressor().decompress(f.read_bytes())
+    f.write_bytes(b"".join(_frames(zstd, plain.splitlines(keepends=True))))
+
+    r = ad.parse(f)
+    assert r and "__error__" not in r
+    assert r["session"]["native_session_id"] == "session-dsh-1"
+    # seq 4 is the assistant row, which carries a reasoning and a text block
+    assert [e["seq"] for e in r["events"]] == [1, 2, 3, 4, 4]
+    kinds = [e["kind"] for e in r["events"]]
+    assert kinds.count("user") == 1 and kinds.count("assistant") == 1
+    assert kinds.count("tool_call") == 1 and kinds.count("tool_result") == 1
+    assert kinds.count("reasoning") == 1

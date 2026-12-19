@@ -19,6 +19,7 @@ All notable changes to Voyager are documented here. Format loosely follows
 
 ### Fixed
 
+- A DSH session file truncated inside its last zstd frame is now reported as an error instead of being indexed as a session with no events. DSH appends one complete frame per flush and writes the `session` row first, so the previous reader returned the rows decoded so far for a cut file, and the next scan replaced the indexed events with nothing and stamped a fresh fingerprint. An unclosed frame now fails the parse, which keeps the damaged-source guarantee of `docs/SCAN_CONSISTENCY.md` (case 7): the session is skipped, the old fingerprint stays and the next scan retries.
 - R35: maintained install commands name the `sessionflow` distribution (`sessionflow[all] @ git+…@v1.8.1`). Modern pip rejects `voyager[all] @ git+…` because the built metadata name is `sessionflow` ("inconsistent name"), then falls through to the unrelated PyPI `voyager`; `docs/distribution.md`'s maintained Git path also pins `v1.8.1`. A docs test now forbids the wrong distribution name in maintained direct-URL install commands.
 - R35: `voyager scan --platform` help and `voyager verify` provider choices list all ten providers (verify now accepts `opencode` and `workbuddy`).
 - Checkpoint notes are no longer silently omitted from Full/Tiered/Delta bundles. `render_bundle_section()` now preserves them with provenance while keeping them outside the authoritative Current Task State.

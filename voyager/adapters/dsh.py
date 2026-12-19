@@ -15,6 +15,7 @@ time, and the parser is format-agnostic, so discovery has to accept both.
 from __future__ import annotations
 
 import json
+import os
 import zlib  # noqa: F401  (fallback guard, see below)
 from pathlib import Path
 from typing import Any, Dict, List, Optional
@@ -30,16 +31,45 @@ except ImportError:      # pragma: no cover
 HOME = Path.home()
 SESSIONS_DIR = HOME / ".dsh" / "sessions"
 
+_ZSTD_CHUNK = 1 << 16
+
 
 def _read_zstd(path: Path) -> str:
+    """Decode a DSH session artifact one zstd frame at a time.
+
+    DSH appends one complete frame per flush, so a healthy artifact is a run
+    of closed frames.  A stream reader stops quietly at the end of the input:
+    for an artifact cut inside its last frame it hands back the rows decoded
+    so far and no error.  The ``session`` row is the first one DSH writes, so
+    such a file parses to a session with no events, and the next scan replaces
+    the indexed history with that and stamps a fresh fingerprint.  An unclosed
+    frame is therefore reported as the damage it is.  That keeps
+    SCAN_CONSISTENCY case 7 true: the session is skipped, the old fingerprint
+    stays and the next scan retries.
+    """
     if zstandard is None:
         raise RuntimeError(
             "DSH adapter needs the 'zstandard' package: pip install zstandard"
         )
     dctx = zstandard.ZstdDecompressor()
+    out = bytearray()
     with open(path, "rb") as fh:
-        with dctx.stream_reader(fh) as reader:
-            return reader.read().decode("utf-8", errors="replace")
+        while True:
+            dobj = dctx.decompressobj()
+            chunk = fh.read(_ZSTD_CHUNK)
+            if not chunk:
+                break                      # end of file and every frame closed
+            out += dobj.decompress(chunk)
+            while not dobj.eof:
+                chunk = fh.read(_ZSTD_CHUNK)
+                if not chunk:
+                    raise RuntimeError(
+                        "truncated zstd stream: the last frame never closes")
+                out += dobj.decompress(chunk)
+            if dobj.unused_data:
+                # Bytes past the frame's end belong to the next frame.
+                fh.seek(-len(dobj.unused_data), os.SEEK_CUR)
+    return out.decode("utf-8", errors="replace")
 
 
 def _commands_from_args(name: str, arguments: Any) -> Optional[str]:
