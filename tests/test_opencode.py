@@ -222,6 +222,41 @@ def test_legacy_shape_maps_tool_call_and_result(oc_env, adapter):
     assert bundles[0]["session"]["metadata"]["schema"] == "legacy"
 
 
+def test_failed_assistant_turn_is_recorded_as_an_error_event(oc_env, adapter):
+    """A turn that fails leaves an assistant message with `data.error` and no parts.
+
+    Measured on a real 1.19.6 build whose provider was unreachable: the runtime
+    wrote `{role: assistant, error: {name: APIError, data: {message:
+    "Cannot connect to API: ..."}}, tokens: {input: 0, output: 0}}` and no
+    part rows.  An adapter that reads only parts drops that message, which
+    hides the one fact a continuation most needs: the last turn did not
+    finish.
+    """
+    db = make_legacy(oc_env / "opencode.db")
+    con = sqlite3.connect(str(db))
+    con.execute(
+        "INSERT INTO message VALUES (?,?,?,?,?)",
+        ("msg_l_err", "ses_legacy", T0 + 30, T0 + 30,
+         json.dumps({"role": "assistant", "modelID": "stub-model",
+                     "error": {"name": "APIError",
+                               "data": {"message": "Cannot connect to API: ECONNREFUSED"}},
+                     "tokens": {"input": 0, "output": 0}})))
+    con.commit()
+    con.close()
+
+    bundles = adapter.scan(lambda p, f: True)
+    evs = bundles[0]["events"]
+    errors = [e for e in evs if e["kind"] == "error"]
+    assert len(errors) == 1, [e["kind"] for e in evs]
+    assert errors[0]["role"] == "system"
+    assert errors[0]["origin"] == "provider_system"
+    assert "APIError" in errors[0]["content"]
+    assert "Cannot connect to API: ECONNREFUSED" in errors[0]["content"]
+    # the healthy turns of the same session are unchanged
+    assert [e["kind"] for e in evs if e["kind"] != "error"] == [
+        "user", "tool_call", "tool_result"]
+
+
 def test_malformed_json_rows_are_skipped_not_crashing(oc_env, adapter):
     db = make_v2(oc_env / "opencode.db")
     con = sqlite3.connect(str(db))

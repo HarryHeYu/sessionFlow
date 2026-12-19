@@ -349,6 +349,28 @@ def _tool_exit(state: Dict[str, Any]) -> Optional[int]:
     return None
 
 
+def _error_text(err: Any) -> Optional[str]:
+    """One bounded line for a message-level error: ``<name>: <message>``.
+
+    A real 1.19.6 build stores ``{"name": "APIError", "data": {"message": …}}``;
+    a plain string is accepted too.  Nothing is invented when the error carries
+    no text: the caller then emits no event.
+    """
+    if isinstance(err, str):
+        text: Optional[str] = err
+    elif isinstance(err, dict):
+        data = err.get("data")
+        message = (data.get("message") if isinstance(data, dict)
+                   else data if isinstance(data, str) else None)
+        message = message or err.get("message")
+        parts = [str(x) for x in (err.get("name"), message) if x]
+        text = ": ".join(parts) if parts else None
+    else:
+        return None
+    text = " ".join(str(text).split())
+    return text[:500] if text else None
+
+
 def _command_and_path(tool_input: Any) -> Tuple[Optional[str], Optional[str]]:
     d = _as_dict(tool_input)
     command = None
@@ -625,6 +647,18 @@ class OpencodeAdapter(Adapter):
                                origin="provider_system",
                                raw_event={"type": "assistant",
                                           "part": "inline-text"})
+
+            # A turn that failed leaves an assistant message carrying
+            # `data.error` and no content parts (measured on a real 1.19.6
+            # build whose provider was unreachable: APIError, no part rows).
+            # Reading only parts would drop that message and hide the one fact
+            # a continuation most needs: the last turn did not finish.
+            if mdata.get("error") is not None:
+                detail = _error_text(mdata.get("error"))
+                if detail:
+                    ev(kind="error", role="system", content=detail, ts=mtime,
+                       model=model, origin="provider_system",
+                       raw_event={"type": mtype, "error": True})
 
         if not events and not title:
             return None
