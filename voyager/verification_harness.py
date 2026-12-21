@@ -117,7 +117,8 @@ def log_dir() -> Path:
     override = os.environ.get("VOYAGER_LOG_DIR")
     if override:
         return Path(override).expanduser()
-    return Path.home() / ".voyager" / "logs"
+    from .paths import app_home
+    return app_home() / "logs"
 
 
 def _db_path(explicit: Optional[Path] = None) -> Optional[Path]:

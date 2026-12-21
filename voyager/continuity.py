@@ -145,11 +145,10 @@ def _select_assistant(events, extra: int = _EXTRA_ASST_PER_SESSION):
 def get_bundles_dir() -> Path:
     """Return the default bundle directory, ``~/.voyager/bundles/`` (created).
 
-    Override with ``VOYAGER_BUNDLES_DIR`` — the same convention
-    ``VOYAGER_CONTEXT_DIR`` already uses for the hook spill directory — so a
-    script, a CI job or an MCP server (which has no CLI flags to pass) can be
-    redirected without touching the real home.  The default is unchanged when
-    the variable is unset.
+    ``VOYAGER_HOME`` moves the default application home; ``VOYAGER_BUNDLES_DIR``
+    overrides just this sub-directory (the same convention
+    ``VOYAGER_CONTEXT_DIR`` uses for hook spills). The default is unchanged when
+    neither variable is set.
 
     The override is used verbatim: a relative path resolves against the cwd and
     ``~`` is expanded.  It is never silently replaced with ``Path.home()``.
@@ -158,7 +157,8 @@ def get_bundles_dir() -> Path:
     if override:
         p = Path(override).expanduser()
     else:
-        p = Path.home() / ".voyager" / "bundles"
+        from .paths import app_home
+        p = app_home() / "bundles"
     try:
         p.mkdir(parents=True, exist_ok=True)
     except OSError:

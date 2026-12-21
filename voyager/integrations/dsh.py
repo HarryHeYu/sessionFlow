@@ -3,6 +3,10 @@ from pathlib import Path
 from typing import Any, Dict, Optional
 import shutil
 from .capabilities import ProviderCapabilities, ZeroTouchLevel
+try:
+    from ..paths import app_home
+except ImportError:  # standalone hook/launcher loading
+    from voyager.paths import app_home
 
 
 class DSHIntegration:
@@ -14,7 +18,8 @@ class DSHIntegration:
     def __init__(self, home: Optional[Path] = None):
         self.home = home or Path.home()
         self._capabilities: Optional[ProviderCapabilities] = None
-        self.voyager_bin = self.home / ".voyager/bin"
+        self.voyager_bin = (app_home() / "bin" if home is None
+                            else self.home / ".voyager/bin")
         self.session_dir = self.home / ".dsh/sessions"
     
     def install(self) -> Dict[str, Any]:

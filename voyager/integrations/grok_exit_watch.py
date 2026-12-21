@@ -597,7 +597,11 @@ def _command_line(pid: int) -> Optional[str]:
 def _note(pid: int, outcome: str) -> None:
     if outcome not in ("reaped", "reused"):
         return
-    path = Path.home() / ".voyager" / "logs" / "grok-exit-watch.jsonl"
+    try:
+        from ..paths import app_home
+    except ImportError:
+        from voyager.paths import app_home
+    path = app_home() / "logs" / "grok-exit-watch.jsonl"
     try:
         path.parent.mkdir(parents=True, exist_ok=True)
         with open(path, "a", encoding="utf-8") as fh:

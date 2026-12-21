@@ -19,6 +19,7 @@ import os
 import sqlite3
 import time
 
+from . import paths
 from .model import ORIGIN_UNKNOWN
 from pathlib import Path
 from typing import Any, Dict, Iterable, List, Optional, Tuple
@@ -255,7 +256,13 @@ def _rebuild_fts(con: sqlite3.Connection) -> None:
 
 
 def default_db_path() -> Path:
-    return Path.home() / ".voyager" / "index.db"
+    """The effective default index path (R38/E).
+
+    Kept as a function rather than a constant because the whole test suite
+    patches it, and because ``VOYAGER_DB`` / ``VOYAGER_HOME`` are read at call
+    time. All entry points that need a default go through here.
+    """
+    return paths.resolve_db_path()
 
 
 def open_read(db_path: Optional[Path] = None) -> "Store":
@@ -278,7 +285,7 @@ def open_read(db_path: Optional[Path] = None) -> "Store":
     that do write.  The guarantee is narrower and honest -- a read does not
     *create* a database.
     """
-    path = Path(db_path) if db_path else default_db_path()
+    path = default_db_path() if db_path is None else paths.resolve_db_path(db_path)
     if not path.exists():
         return Store(":memory:")
     return Store(path)
@@ -414,8 +421,10 @@ class Store:
     _SETUP_RETRIES = 3
 
     def __init__(self, db_path: Optional[Path] = None):
-        self.db_path = Path(db_path) if db_path else default_db_path()
-        self.db_path.parent.mkdir(parents=True, exist_ok=True)
+        self.db_path = (default_db_path() if db_path is None
+                        else paths.resolve_db_path(db_path))
+        if str(self.db_path) != paths.IN_MEMORY:
+            self.db_path.parent.mkdir(parents=True, exist_ok=True)
         for attempt in range(self._SETUP_RETRIES):
             self.con = sqlite3.connect(str(self.db_path))
             self.con.row_factory = sqlite3.Row

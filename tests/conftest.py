@@ -136,6 +136,11 @@ def _isolated_from_the_real_machine(tmp_path_factory, monkeypatch):
     root = tmp_path_factory.mktemp("isolated")
     missing = root / "no-agent-storage"
     monkeypatch.setattr(store_mod, "default_db_path", lambda: root / "index.db")
+    # R38/E: a developer's real VOYAGER_HOME/VOYAGER_DB must never leak into a
+    # test that forgot to pass --db. Tests that exercise the resolver opt back
+    # in explicitly with monkeypatch.setenv / setattr.
+    monkeypatch.delenv("VOYAGER_HOME", raising=False)
+    monkeypatch.delenv("VOYAGER_DB", raising=False)
     monkeypatch.chdir(tmp_path_factory.mktemp("cwd"))
     monkeypatch.setenv("HOME", str(root))
     monkeypatch.setenv("USERPROFILE", str(root))

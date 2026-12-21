@@ -69,8 +69,12 @@ def _log(record: Dict[str, Any]) -> None:
     """Append a bounded trace, so "hook never ran" is distinguishable from
     "hook ran and did nothing". Failures here are ignored on purpose."""
     override = os.environ.get("VOYAGER_GROK_HOOK_LOG")
+    try:
+        from ..paths import app_home
+    except ImportError:
+        from voyager.paths import app_home
     path = Path(override) if override else (
-        Path.home() / ".voyager" / "logs" / "grok-session-start.jsonl"
+        app_home() / "logs" / "grok-session-start.jsonl"
     )
     try:
         path.parent.mkdir(parents=True, exist_ok=True)

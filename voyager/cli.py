@@ -15,7 +15,8 @@ from typing import List, Optional
 # Import provider config for integrate command output
 from .skill import PROVIDER_CONFIG, uninstall_integration, check_integration_status
 from .db_health import (cmd_db_backup, cmd_db_check, cmd_db_compact,
-                        cmd_db_repair)
+                        cmd_db_repair, cmd_db_storage)
+from .paths import VoyagerPathError, resolve_db_path
 from .adapters import load_all
 from .adapters.base import enabled_adapters, git_info
 from .auto import resolve_work_thread
@@ -1101,8 +1102,21 @@ def cmd_status(args) -> int:
 
 def cmd_stats(args) -> int:
     store = open_read(args.db)
-    stats = store.stats()
-    print(json.dumps(stats, ensure_ascii=False, indent=2))
+    try:
+        stats = store.stats()
+    finally:
+        store.close()
+    if getattr(args, "storage", False):
+        from .db_health import storage_diagnostics
+        storage = storage_diagnostics(
+            _db_path_arg(args),
+            deep=bool(getattr(args, "deep", False)),
+            budget_ms=int(getattr(args, "budget_ms", 1000)),
+        )
+        print(json.dumps({"stats": stats, "storage": storage},
+                         ensure_ascii=False, indent=2, default=str))
+        return 0
+    print(json.dumps(stats, ensure_ascii=False, indent=2, default=str))
     return 0
 
 
@@ -2560,7 +2574,9 @@ def build_parser() -> argparse.ArgumentParser:
         prog="voyager",
         description="Unified local session manager for AI coding agents",
     )
-    p.add_argument("--db", help=f"index db path (default {default_db_path()})")
+    # Static help: parsing `--help` / `--version` must not validate (or create)
+    # a data path. The effective path is reported by `voyager stats --storage`.
+    p.add_argument("--db", help="index db path (default ~/.voyager/index.db)")
     # `--version` has to answer without touching the index: it is the first
     # thing anyone runs after installing, and it must work before `voyager scan`
     # has ever created a database.  argparse's `version` action exits 0 on its
@@ -3133,10 +3149,16 @@ def build_parser() -> argparse.ArgumentParser:
     lsp.set_defaults(func=lambda args: _run_launcher_prelaunch(args))
 
     sp = sub.add_parser("stats", help="index statistics", parents=[common])
+    sp.add_argument("--storage", action="store_true",
+                    help="include read-only storage diagnostics")
+    sp.add_argument("--deep", action="store_true",
+                    help="with --storage, opt into dbstat space attribution")
+    sp.add_argument("--budget-ms", type=int, default=1000,
+                    help="deep-analysis time budget in milliseconds")
     sp.set_defaults(func=cmd_stats)
 
     # voyager db <subcommand>
-    dbsub = sub.add_parser("db", help="database maintenance: check/backup/repair")
+    dbsub = sub.add_parser("db", help="database maintenance: check/backup/repair/storage")
     dbsub = dbsub.add_subparsers(dest="db_cmd", required=True)
 
     # voyager db check
@@ -3165,6 +3187,17 @@ def build_parser() -> argparse.ArgumentParser:
     dbcompact.add_argument("--json", action="store_true")
     dbcompact.set_defaults(func=lambda a: cmd_db_compact(db_path=_db_path_arg(a), json_output=a.json))
 
+    # voyager db storage -- read-only operational visibility; --deep is opt-in
+    dbstorage = dbsub.add_parser("storage", help="read-only storage diagnostics")
+    dbstorage.add_argument("--json", action="store_true")
+    dbstorage.add_argument("--deep", action="store_true",
+                           help="opt into dbstat space attribution")
+    dbstorage.add_argument("--budget-ms", type=int, default=1000,
+                           help="deep-analysis time budget in milliseconds")
+    dbstorage.set_defaults(func=lambda a: cmd_db_storage(
+        db_path=_db_path_arg(a), json_output=a.json, deep=a.deep,
+        budget_ms=a.budget_ms))
+
     return p
 
 
@@ -3177,10 +3210,31 @@ def main(argv=None) -> int:
     argv = _normalise_thread_checkpoint_argv(argv)
     args = build_parser().parse_args(argv)
     _expand_path_args(args)
+    if getattr(args, "db", None) is not None:
+        # Freeze an explicit relative path at the invocation boundary. A
+        # long-lived process that chdirs must not silently move to a second
+        # database; env paths are handled by the same resolver when a default
+        # is needed.
+        try:
+            args.db = resolve_db_path(args.db)
+        except VoyagerPathError as e:
+            _emit_json_error("DB_PATH_INVALID", str(e),
+                             {"suggested_action": "use an absolute --db path"})
+            return 2
     if not getattr(args, "cmd", None):
         return _print_onboarding()
     try:
         return args.func(args)
+    except VoyagerPathError as e:
+        # R38/E: an invalid data path is a configuration error, not a missing
+        # index. Give it a stable code instead of a traceback or a silent
+        # fallback to the default database.
+        if getattr(args, "json", False):
+            _emit_json_error("DB_PATH_INVALID", str(e),
+                             {"suggested_action": "unset or correct VOYAGER_DB/VOYAGER_HOME"})
+        else:
+            print("error: {0}".format(e), file=sys.stderr)
+        return 2
     except IndexUnreadableError as e:
         # A corrupt/unusable index: the situation `doctor` and `db check`
         # already render as a clean error. Every command that merely opens
