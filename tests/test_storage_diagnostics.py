@@ -101,3 +101,84 @@ def test_stats_storage_cli(tmp_path, capsys):
 
     assert out["stats"]["sessions"] == 1
     assert out["storage"]["database"]["sessions"]["value"] == 1
+
+
+def test_missing_database_is_not_created(tmp_path):
+    db = tmp_path / "missing.db"
+    report = db_health.storage_diagnostics(db)
+    assert report["database"]["size_bytes"]["status"] == "unavailable"
+    assert report["database"]["sessions"]["status"] == "unavailable"
+    assert not db.exists()
+
+
+def test_old_schema_is_not_migrated_or_initialized(tmp_path):
+    db = tmp_path / "old.db"
+    con = sqlite3.connect(str(db))
+    con.execute("CREATE TABLE sessions(id TEXT)")
+    con.commit()
+    con.close()
+    before = db.read_bytes()
+
+    report = db_health.storage_diagnostics(db)
+    assert report["database"]["sessions"]["status"] == "unavailable"
+    assert report["database"]["events"]["status"] == "unavailable"
+    assert db.read_bytes() == before
+
+
+def test_corrupt_database_reports_error_without_modification(tmp_path):
+    db = tmp_path / "corrupt.db"
+    db.write_bytes(b"this is not a sqlite database")
+    before = db.read_bytes()
+
+    report = db_health.storage_diagnostics(db)
+    assert report["database"]["size_bytes"]["status"] == "observed"
+    assert report["database"]["journal_mode"]["status"] == "unavailable"
+    assert db.read_bytes() == before
+
+
+def test_zero_budget_returns_not_checked_without_partial_spaces(tmp_path):
+    db = _seed_db(tmp_path / "index.db")
+    report = db_health.storage_diagnostics(db, deep=True, budget_ms=0)
+    assert report["deep"]["status"] == "not_checked"
+    assert report["deep"]["spaces"] == []
+    assert report["deep"]["budget_scope"] == "deep_dbstat_stage"
+
+
+def test_progress_handler_is_installed_and_cleared(tmp_path, monkeypatch):
+    db = _seed_db(tmp_path / "index.db")
+    real_connect = db_health._readonly_connect
+    proxies = []
+
+    class Proxy:
+        def __init__(self, con):
+            self._con = con
+            self.handlers = []
+            self.closed = False
+
+        def execute(self, *args, **kwargs):
+            return self._con.execute(*args, **kwargs)
+
+        def set_progress_handler(self, fn, steps):
+            self.handlers.append((fn, steps))
+            return self._con.set_progress_handler(fn, steps)
+
+        def close(self):
+            self.closed = True
+            return self._con.close()
+
+    def connect(path):
+        proxy = Proxy(real_connect(path))
+        proxies.append(proxy)
+        return proxy
+
+    monkeypatch.setattr(db_health, "_readonly_connect", connect)
+    report = db_health.storage_diagnostics(db, deep=True, budget_ms=2000)
+    assert report["deep"]["status"] == "observed"
+    assert len(proxies) == 1
+    assert proxies[0].handlers[0][0] is not None
+    assert proxies[0].handlers[-1] == (None, 0)
+    assert proxies[0].closed is True
+
+    # A later query on a fresh connection still works; no reader was leaked.
+    again = db_health.storage_diagnostics(db)
+    assert again["database"]["sessions"]["value"] == 1

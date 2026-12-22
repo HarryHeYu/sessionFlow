@@ -38,11 +38,17 @@ REAL_DATA_DIRS = tuple(
 
 
 def _under(child: Path, parent: Path) -> bool:
-    try:
-        child.resolve().relative_to(parent.resolve())
-        return True
-    except ValueError:
-        return False
+    # Compare both the literal path and the resolved path.  A real profile may
+    # contain a directory Junction (e.g. ~/.voyager -> another drive); resolving
+    # only the child would make a literal child of the profile look outside it.
+    for c in (child, child.resolve()):
+        for p in (parent, parent.resolve()):
+            try:
+                c.relative_to(p)
+                return True
+            except ValueError:
+                pass
+    return False
 
 
 def _in_real_data(path: Path) -> bool:

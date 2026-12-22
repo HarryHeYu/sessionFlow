@@ -496,6 +496,7 @@ def storage_diagnostics(db_path: Optional[Path] = None, *, deep: bool = False,
         "deep": {
             "status": "not_checked",
             "budget_ms": budget_ms,
+            "budget_scope": "deep_dbstat_stage",
             "elapsed_ms": 0,
             "spaces": [],
             "fts_bytes": _metric("not_checked", None),

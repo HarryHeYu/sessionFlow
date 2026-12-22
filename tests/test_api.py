@@ -120,6 +120,33 @@ def test_bridge_round_trip(db):
         p.wait(timeout=10)
 
 
+def test_bridge_subprocess_inherits_voyager_db(db):
+    """MCP/API host env must reach the stdio bridge without a --db flag."""
+    import os
+
+    checkout = Path(__file__).resolve().parents[1]
+    env = dict(os.environ)
+    env.pop("VOYAGER_HOME", None)
+    env["VOYAGER_DB"] = str(db)
+    env["VOYAGER_NO_SYNC"] = "1"
+    env["PYTHONDONTWRITEBYTECODE"] = "1"
+    env["PYTHONPATH"] = str(checkout)
+    p = subprocess.Popen(
+        [sys.executable, "-m", "voyager.api", "serve"],
+        stdin=subprocess.PIPE, stdout=subprocess.PIPE,
+        stderr=subprocess.PIPE, text=True, encoding="utf-8",
+        cwd=str(checkout), env=env)
+    try:
+        p.stdin.write(json.dumps({"id": 1, "op": "overview",
+                                  "params": {}}) + "\n")
+        p.stdin.flush()
+        answer = json.loads(p.stdout.readline())
+        assert answer["result"]["stats"]["sessions"] == 1
+    finally:
+        p.terminate()
+        p.wait(timeout=10)
+
+
 def test_bridge_survives_a_malformed_op_and_answers_the_next_request(db):
     """One bad request envelope must not kill a long-lived bridge process.
 
