@@ -60,7 +60,11 @@ def _log_dir() -> Path:
     override = os.environ.get("VOYAGER_LOG_DIR")
     if override:
         return Path(override).expanduser()
-    return Path.home() / ".voyager" / "logs"
+    try:
+        from ..paths import app_home
+    except ImportError:  # loaded as a standalone hook file by the e2e harness
+        from voyager.paths import app_home
+    return app_home() / "logs"
 
 
 def _utc_iso() -> str:
@@ -318,7 +322,11 @@ def _spill_dir() -> Path:
     override = os.environ.get("VOYAGER_CONTEXT_DIR")
     if override:
         return Path(override).expanduser()
-    return Path.home() / ".voyager" / "context"
+    try:
+        from ..paths import app_home
+    except ImportError:
+        from voyager.paths import app_home
+    return app_home() / "context"
 
 
 def _spill_context(context: str):

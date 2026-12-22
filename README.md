@@ -309,9 +309,13 @@ voyager repo E:/code/myproj # cross-agent timeline for a repository
 
 `voyager scan` walks every supported agent's local storage and builds the
 index at `~/.voyager/index.db`; it is incremental and only re-reads what
-changed. To keep the index current with zero manual steps, run a watcher in
-the background (OS autostart, or your own launcher script — voyager does not
-install one for you), polling every 5 minutes:
+changed. The application home and index path can be moved with `VOYAGER_HOME`
+and `VOYAGER_DB`; provider source directories are never redirected. See
+[storage operations](docs/STORAGE_OPERATIONS.md) for path precedence, safe
+backup/restore, read-only diagnostics and watcher semantics. To keep the index
+current with zero manual steps, run a watcher in the background (OS autostart,
+or your own launcher script — voyager does not install one for you), polling
+every 5 minutes:
 
 ```sh
 voyager watch --interval 300    # re-scan every 5 minutes, forever
@@ -549,6 +553,7 @@ voyager verify [provider] [--json]   # declared / observed / effective per provi
 voyager integrate status --deep      # every capability dimension, with its evidence
 
 voyager db check   [--json]          # read-only integrity diagnosis
+voyager db storage [--json] [--deep] # read-only size/space diagnostics
 voyager db backup  [--json]          # consistent snapshot via SQLite's backup API
 voyager db repair  [--json]          # plan by default; --apply runs the safe steps
 voyager db compact [--json]          # VACUUM (maintenance, deliberately not "repair")

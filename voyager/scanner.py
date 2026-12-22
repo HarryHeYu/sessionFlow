@@ -34,6 +34,16 @@ from .store import Store
 #: grinding through 100k sessions to print 100k warnings hides it.
 MAX_WRITE_FAILURES = 25
 
+
+def _incremental_codex_enabled() -> bool:
+    """R38/M: opt-in append-only diff for Codex JSONL rollouts.
+
+    Default off. The full-rebuild path remains authoritative for every other
+    provider and whenever this flag is unset.
+    """
+    return os.environ.get("VOYAGER_INCREMENTAL_CODEX", "").strip().lower() in (
+        "1", "true", "yes", "on")
+
 #: ...but a count alone cannot tell a lock that will clear from an index that
 #: never will.  Measured (`E:\sessionflow-scratch\p14\probe_lockcost.py`): a
 #: write blocked by another process fails *immediately* (SQLite refuses to wait
@@ -44,11 +54,23 @@ MAX_WRITE_FAILURES = 25
 WRITE_FAILURE_GRACE_SECONDS = 30.0
 
 
+def _is_disk_full(exc: BaseException) -> bool:
+    text = str(exc).lower()
+    return ("database or disk is full" in text
+            or "sqlite_full" in text
+            or "no space left on device" in text
+            or "enospc" in text)
+
+
 def _note_write_failure(name: str, exc: BaseException, count: int) -> None:
     """Report a failed session write, bounded so a systemic failure stays readable."""
     if count <= 3:
-        print(f"  ! {name}: write failed ({exc}); will retry on the next scan",
-              file=sys.stderr)
+        if _is_disk_full(exc):
+            print(f"  ! {name}: write failed ({exc}); free disk space, then "
+                  "retry on the next scan", file=sys.stderr)
+        else:
+            print(f"  ! {name}: write failed ({exc}); will retry on the next scan",
+                  file=sys.stderr)
 
 
 def _describe_write_failure(db_path: Path, exc: BaseException) -> str:
@@ -72,6 +94,8 @@ def _describe_write_failure(db_path: Path, exc: BaseException) -> str:
                 unwritable.append(f.name)
         except OSError:
             pass
+    if _is_disk_full(exc):
+        parts.append("index volume is full; free space before retrying")
     if unwritable:
         parts.append("unwritable: " + ", ".join(sorted(set(unwritable))))
     elif "readonly" in str(exc).lower() or "read-only" in str(exc).lower():
@@ -349,11 +373,18 @@ def run_scan(store: Store, providers: Optional[List[str]] = None,
                     print(f"  ! {src.name}: {result['__error__']}", file=sys.stderr)
                     continue
                 try:
-                    store.replace_session(
-                        result["session"], result["events"], ad.provider,
-                        src, result.get("extra_sources"),
-                        fingerprints=pre_fp,
-                    )
+                    if ad.provider == "codex" and _incremental_codex_enabled():
+                        store.replace_session_diff(
+                            result["session"], result["events"], ad.provider,
+                            src, result.get("extra_sources"),
+                            fingerprints=pre_fp,
+                        )
+                    else:
+                        store.replace_session(
+                            result["session"], result["events"], ad.provider,
+                            src, result.get("extra_sources"),
+                            fingerprints=pre_fp,
+                        )
                 except Exception as e:
                     # One source, one transaction: isolating the failure keeps
                     # the other sources of this provider, and the source row was

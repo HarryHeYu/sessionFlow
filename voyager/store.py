@@ -19,7 +19,9 @@ import os
 import sqlite3
 import time
 
+from . import paths
 from .model import ORIGIN_UNKNOWN
+from .util import event_digest
 from pathlib import Path
 from typing import Any, Dict, Iterable, List, Optional, Tuple
 
@@ -255,7 +257,13 @@ def _rebuild_fts(con: sqlite3.Connection) -> None:
 
 
 def default_db_path() -> Path:
-    return Path.home() / ".voyager" / "index.db"
+    """The effective default index path (R38/E).
+
+    Kept as a function rather than a constant because the whole test suite
+    patches it, and because ``VOYAGER_DB`` / ``VOYAGER_HOME`` are read at call
+    time. All entry points that need a default go through here.
+    """
+    return paths.resolve_db_path()
 
 
 def open_read(db_path: Optional[Path] = None) -> "Store":
@@ -278,7 +286,7 @@ def open_read(db_path: Optional[Path] = None) -> "Store":
     that do write.  The guarantee is narrower and honest -- a read does not
     *create* a database.
     """
-    path = Path(db_path) if db_path else default_db_path()
+    path = default_db_path() if db_path is None else paths.resolve_db_path(db_path)
     if not path.exists():
         return Store(":memory:")
     return Store(path)
@@ -414,8 +422,10 @@ class Store:
     _SETUP_RETRIES = 3
 
     def __init__(self, db_path: Optional[Path] = None):
-        self.db_path = Path(db_path) if db_path else default_db_path()
-        self.db_path.parent.mkdir(parents=True, exist_ok=True)
+        self.db_path = (default_db_path() if db_path is None
+                        else paths.resolve_db_path(db_path))
+        if str(self.db_path) != paths.IN_MEMORY:
+            self.db_path.parent.mkdir(parents=True, exist_ok=True)
         for attempt in range(self._SETUP_RETRIES):
             self.con = sqlite3.connect(str(self.db_path))
             self.con.row_factory = sqlite3.Row
@@ -700,6 +710,162 @@ class Store:
                 pass  # COMMIT itself failed: sqlite already rolled back
             raise
 
+    def _diff_event_digest(self, ev: Dict[str, Any]) -> str:
+        """Digest of the row `replace_session` would store for `ev`.
+
+        The diff path must compare against the *stored representation*, not the
+        raw adapter payload: truncation is part of what `event_ref` fingerprints.
+        """
+        return event_digest(
+            ev.get("kind"),
+            _truncate(ev.get("content"), CONTENT_TRUNCATE),
+            ev.get("command"),
+            _truncate(ev.get("tool_output"), CONTENT_TRUNCATE),
+            ev.get("tool_call_id"),
+            ev.get("exit_code"),
+        )
+
+    def replace_session_diff(
+        self,
+        session: Dict[str, Any],
+        events: Iterable[Dict[str, Any]],
+        provider: str,
+        source_path: Path,
+        extra_sources: Optional[List[Path]] = None,
+        fingerprints: Optional[Dict[str, Any]] = None,
+    ) -> bool:
+        """Append-only fast path for an already indexed session.
+
+        Returns True when the diff was applied, False when the caller must fall
+        back to :meth:`replace_session`. Any history change, duplicate sequence,
+        missing session, retained/archived state, or write failure falls back
+        to the full transaction. No new schema or metadata is used.
+
+        This is deliberately limited to appending events whose ``(sid, seq)``
+        and content digest are not already indexed. It never rewrites, deletes,
+        or renumbers historical events, so Evidence references stay valid.
+        """
+        class _DiffFallback(Exception):
+            pass
+
+        sid = session["id"]
+        evs = list(events)
+        if not evs:
+            return False
+        seen_at = time.time()
+        self.con.execute("BEGIN")
+        try:
+            prev = self.con.execute(
+                "SELECT source_state FROM sessions WHERE id=?", (sid,)).fetchone()
+            if prev is None or prev["source_state"] != "ACTIVE_SOURCE":
+                raise _DiffFallback()
+            stored = {}
+            for row in self.q(
+                    "SELECT seq, kind, content, command, tool_output,"
+                    " tool_call_id, exit_code FROM events WHERE sid=?", (sid,)):
+                stored[row["seq"]] = event_digest(
+                    row["kind"], row["content"], row["command"],
+                    row["tool_output"], row["tool_call_id"], row["exit_code"])
+            seen_seq = set()
+            new_events = []
+            for ev in evs:
+                seq = ev.get("seq")
+                if seq is None or seq in seen_seq:
+                    raise _DiffFallback()
+                seen_seq.add(seq)
+                digest = self._diff_event_digest(ev)
+                if seq in stored:
+                    if stored[seq] != digest:
+                        raise _DiffFallback()
+                else:
+                    new_events.append(ev)
+
+            if new_events:
+                for ev in new_events:
+                    cur = self.con.execute(
+                        """INSERT INTO events(
+                               sid, ts, seq, kind, role, content, tool_name,
+                               tool_call_id, tool_input, tool_output, command,
+                               stdout, stderr, exit_code, file_path, old_content,
+                               new_content, diff, files_json, model, usage_json,
+                               origin, raw_json)
+                           VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)""",
+                        (
+                            sid, ev.get("ts"), ev.get("seq"), ev.get("kind"),
+                            ev.get("role"),
+                            _truncate(ev.get("content"), CONTENT_TRUNCATE),
+                            ev.get("tool_name"), ev.get("tool_call_id"),
+                            _truncate(ev.get("tool_input"), CONTENT_TRUNCATE),
+                            _truncate(ev.get("tool_output"), CONTENT_TRUNCATE),
+                            ev.get("command"),
+                            _truncate(ev.get("stdout"), CONTENT_TRUNCATE),
+                            _truncate(ev.get("stderr"), CONTENT_TRUNCATE),
+                            ev.get("exit_code"), ev.get("file_path"), None, None,
+                            ev.get("diff"),
+                            json.dumps(ev.get("files") or [], ensure_ascii=False),
+                            ev.get("model"),
+                            json.dumps(ev.get("usage") or {}, ensure_ascii=False)
+                            if ev.get("usage") else None,
+                            _fold_origin(ev.get("origin")),
+                            _truncate(
+                                json.dumps(ev.get("raw_event"), ensure_ascii=False)
+                                if ev.get("raw_event") is not None else None,
+                                RAW_TRUNCATE),
+                        ))
+                    body = " ".join(
+                        x for x in (
+                            _truncate(ev.get("content"), CONTENT_TRUNCATE),
+                            _truncate(ev.get("tool_input"), CONTENT_TRUNCATE),
+                            _truncate(ev.get("tool_output"), CONTENT_TRUNCATE),
+                            ev.get("command"),
+                            _truncate(ev.get("stdout"), CONTENT_TRUNCATE),
+                        ) if x)[:FTS_BODY_CAP]
+                    self.con.execute(
+                        "INSERT INTO event_fts(rowid, body, file_path, command, sid)"
+                        " VALUES (?,?,?,?,?)",
+                        (cur.lastrowid, body,
+                         ev.get("file_path") or " ".join(ev.get("files") or []),
+                         ev.get("command") or "", sid))
+
+            raw_meta = session.get("raw_metadata") or {}
+            meta = session.get("metadata") or {}
+            self.con.execute(
+                "UPDATE sessions SET title=?, started_at=?, updated_at=?, cwd=?,"
+                " repo_root=?, git_remote=?, git_branch=?, git_commit=?, model=?,"
+                " message_count=?, tool_count=?, can_resume=?, can_fork=?,"
+                " resume_cmd=?, metadata_json=?, raw_metadata_json=? WHERE id=?",
+                (session.get("title"), session.get("started_at"),
+                 session.get("updated_at"), session.get("cwd"),
+                 session.get("repo_root"), session.get("git_remote"),
+                 session.get("git_branch"), session.get("git_commit"),
+                 session.get("model"), session.get("message_count", 0),
+                 session.get("tool_count", 0),
+                 1 if session.get("can_resume") else 0,
+                 1 if session.get("can_fork") else 0, session.get("resume_cmd"),
+                 json.dumps(meta, ensure_ascii=False),
+                 json.dumps(raw_meta, ensure_ascii=False), sid))
+            self._write_source_row(provider, source_path, sid, seen_at,
+                                   strict=True, fingerprints=fingerprints)
+            for p in extra_sources or []:
+                self._write_source_row(provider, p, sid, seen_at,
+                                       strict=False, fingerprints=fingerprints)
+            self.con.execute("COMMIT")
+            return True
+        except _DiffFallback:
+            try:
+                self.con.execute("ROLLBACK")
+            except sqlite3.Error:
+                pass
+            self.replace_session(session, evs, provider, source_path,
+                                 extra_sources, fingerprints=fingerprints)
+            return False
+        except Exception:
+            try:
+                self.con.execute("ROLLBACK")
+            except sqlite3.Error:
+                pass
+            raise
+
     def _write_source_row(self, provider: str, path: Path, sid: str,
                           seen_at: float, strict: bool,
                           fingerprints: Optional[Dict[str, Any]] = None) -> bool:
@@ -812,30 +978,33 @@ class Store:
         import time as _time
         now = _time.time()
         rows = self.con.execute(
-            "SELECT id, source_state FROM sessions WHERE provider=?", (provider,)
+            "SELECT id, source_state, source_missing_since FROM sessions"
+            " WHERE provider=?", (provider,)
         ).fetchall()
         marked = []
         for r in rows:
             sid = r["id"]
             src_rows = self.q(
-                "SELECT path FROM sources WHERE provider=? AND sid=?",
+                "SELECT path, missing_since FROM sources WHERE provider=? AND sid=?",
                 (provider, sid),
             )
             if not src_rows:
                 continue  # manually seeded; not ours to manage
             all_missing = not any(sr["path"] in disk_paths for sr in src_rows)
             if all_missing:
-                # per-source history first: this is what lets doctor/timeline
-                # explain why the history was retained
+                newly_missing = r["source_state"] != "SOURCE_MISSING"
+                # R38/G: an unchanged scan must not take the write lock. Only
+                # write rows whose state is actually changing; a second scan
+                # over the same disk_paths is then a true no-op (zero changes,
+                # zero WAL growth).
                 for sr in src_rows:
-                    self.con.execute(
-                        "UPDATE sources SET missing_since=COALESCE(missing_since, ?)"
-                        " WHERE provider=? AND path=? AND sid=?",
-                        (now, provider, sr["path"], sid))
-                self.con.execute(
-                    "UPDATE sources SET last_seen=? WHERE provider=? AND sid=?"
-                    " AND missing_since IS NULL", (now, provider, sid))
-                if r["source_state"] != "SOURCE_MISSING":
+                    if sr["missing_since"] is None:
+                        self.con.execute(
+                            "UPDATE sources SET missing_since=?"
+                            " WHERE provider=? AND path=? AND sid=?"
+                            " AND missing_since IS NULL",
+                            (now, provider, sr["path"], sid))
+                if newly_missing:
                     marked.append(sid)
                     # O3: record the episode when it happens.  Once the source
                     # comes back nothing else remembers it was ever gone, and
@@ -849,30 +1018,37 @@ class Store:
                             detail={"missing_sources": sorted(
                                 str(sr["path"]) for sr in src_rows)},
                             commit=False)
-                self.con.execute(
-                    "UPDATE sessions SET source_state='SOURCE_MISSING',"
-                    " source_missing_since=COALESCE(source_missing_since, ?)"
-                    " WHERE id=?", (now, sid))
+                if (newly_missing
+                        or r["source_missing_since"] is None):
+                    self.con.execute(
+                        "UPDATE sessions SET source_state='SOURCE_MISSING',"
+                        " source_missing_since=COALESCE(source_missing_since, ?)"
+                        " WHERE id=?", (now, sid))
             else:
-                # at least one source is back: clear both markers.  Per-source
-                # updates instead of a giant IN clause: disk_paths can outrun
-                # SQLite's variable limit at six-figure session counts (O1
-                # found "too many SQL variables" at 100k sources).
+                # At least one source is back. Per-source updates instead of a
+                # giant IN clause: disk_paths can outrun SQLite's variable limit
+                # at six-figure session counts (O1 found "too many SQL
+                # variables" at 100k sources). Only clear a marker that is
+                # actually set; do not touch last_seen on an unchanged scan.
                 for sr in src_rows:
                     if sr["path"] in disk_paths:
+                        if sr["missing_since"] is not None:
+                            self.con.execute(
+                                "UPDATE sources SET last_seen=?, missing_since=NULL"
+                                " WHERE provider=? AND sid=? AND path=?"
+                                " AND missing_since IS NOT NULL",
+                                (now, provider, sid, sr["path"]))
+                    elif sr["missing_since"] is None:
                         self.con.execute(
-                            "UPDATE sources SET last_seen=?, missing_since=NULL"
-                            " WHERE provider=? AND sid=? AND path=?",
+                            "UPDATE sources SET missing_since=?"
+                            " WHERE provider=? AND sid=? AND path=?"
+                            " AND missing_since IS NULL",
                             (now, provider, sid, sr["path"]))
-                    else:
-                        self.con.execute(
-                            "UPDATE sources SET missing_since=COALESCE("
-                            "missing_since, ?) WHERE provider=? AND sid=?"
-                            " AND path=?",
-                            (now, provider, sr["path"], sid))
-                self.con.execute(
-                    "UPDATE sessions SET source_state='ACTIVE_SOURCE',"
-                    " source_missing_since=NULL WHERE id=?", (sid,))
+                if (r["source_state"] != "ACTIVE_SOURCE"
+                        or r["source_missing_since"] is not None):
+                    self.con.execute(
+                        "UPDATE sessions SET source_state='ACTIVE_SOURCE',"
+                        " source_missing_since=NULL WHERE id=?", (sid,))
                 if r["source_state"] == "SOURCE_MISSING":
                     # O3: the return is a timeline fact with nowhere else to
                     # live -- clearing the marker erases the only trace of it.

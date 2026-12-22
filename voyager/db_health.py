@@ -440,6 +440,305 @@ def _readonly_connect(db_path: Path) -> sqlite3.Connection:
     return con
 
 
+# --- R38/F: read-only storage diagnostics ---------------------------------
+#
+# Every metric carries its own status. An estimate is never dressed up as a
+# measurement, and "not checked" is never rendered as zero. Nothing here
+# executes VACUUM, checkpoint, prune, or any other maintenance operation.
+
+def _metric(status: str, value: Any = None, note: Optional[str] = None) -> Dict[str, Any]:
+    return {"status": status, "value": value, "note": note}
+
+
+def _dbstat_available(con: sqlite3.Connection) -> bool:
+    """Whether this SQLite build exposes the read-only dbstat virtual table."""
+    try:
+        con.execute("SELECT 1 FROM dbstat LIMIT 1").fetchone()
+        return True
+    except sqlite3.Error:
+        return False
+
+
+def _human_bytes(size: Optional[int]) -> str:
+    if size is None:
+        return "unavailable"
+    value = float(size)
+    for unit in ("B", "KiB", "MiB", "GiB", "TiB"):
+        if abs(value) < 1024 or unit == "TiB":
+            return f"{value:.0f} {unit}" if unit == "B" else f"{value:.1f} {unit}"
+        value /= 1024
+    return f"{size} B"
+
+
+def storage_diagnostics(db_path: Optional[Path] = None, *, deep: bool = False,
+                        budget_ms: int = 1000) -> Dict[str, Any]:
+    """Operational visibility for one database. Strictly read-only.
+
+    ``deep=True`` opts into dbstat attribution. It is bounded by ``budget_ms``
+    between queries, holds no long-lived reader outside this call, reads no
+    session body, and degrades to ``unsupported``/``not_checked`` rather than
+    guessing.
+    """
+    from . import paths
+
+    budget_ms = max(0, int(budget_ms))
+    report: Dict[str, Any] = {
+        "schema_version": 1,
+        "paths": {
+            "home": _metric("not_checked", None, "path resolver did not run"),
+            "db": _metric("not_checked", None, "path resolver did not run"),
+            "conflicts": [],
+        },
+        "database": {},
+        "watcher": _metric(
+            "not_checked", None,
+            "no watcher status channel; check the process list or the watcher log"),
+        "deep": {
+            "status": "not_checked",
+            "budget_ms": budget_ms,
+            "budget_scope": "deep_dbstat_stage",
+            "elapsed_ms": 0,
+            "spaces": [],
+            "fts_bytes": _metric("not_checked", None),
+            "freelist_bytes": _metric("not_checked", None),
+            "largest_source": _metric("not_checked", None),
+            "recommendations": [],
+        },
+        "recommendations": [],
+    }
+
+    try:
+        resolved = paths.resolve_db_path() if db_path is None else paths.resolve_db_path(db_path)
+        path_info = paths.path_report(db_path)
+        path_error = None
+    except paths.VoyagerPathError as e:
+        resolved = None
+        path_info = None
+        path_error = str(e)
+
+    if path_info is None:
+        report["paths"]["home"] = _metric("unavailable", None, path_error)
+        report["paths"]["db"] = _metric("unavailable", None, path_error)
+        report["recommendations"].append(
+            "Resolve the invalid VOYAGER_HOME/VOYAGER_DB before trusting any other metric.")
+    else:
+        report["paths"]["home"] = _metric(
+            "observed", path_info["home"]["value"],
+            f"source={path_info['home']['source']}")
+        report["paths"]["db"] = _metric(
+            "observed", path_info["db"]["value"],
+            f"source={path_info['db']['source']}")
+        report["paths"]["conflicts"] = path_info["conflicts"]
+        for conflict in path_info["conflicts"]:
+            report["recommendations"].append(f"Data path conflict: {conflict}")
+
+    if resolved is not None and str(resolved) != paths.IN_MEMORY:
+        try:
+            from .watcher_lock import watcher_status
+            ws = watcher_status(resolved)
+            note = "database-scoped OS lock probe"
+            if ws.get("holder"):
+                note += f"; pid={ws['holder'].get('pid')}"
+            if ws.get("note"):
+                note += f"; {ws['note']}"
+            status = ws.get("status")
+            report["watcher"] = _metric(
+                "observed" if status in ("running", "stopped") else "unavailable",
+                status, note)
+        except Exception as e:
+            report["watcher"] = _metric("unavailable", None, str(e))
+
+    db = report["database"]
+    if resolved is None or str(resolved) == paths.IN_MEMORY:
+        for key in ("size_bytes", "wal_bytes", "shm_bytes",
+                    "filesystem_available_bytes", "page_count", "freelist_count",
+                    "page_size", "journal_mode", "sessions", "events"):
+            db[key] = _metric("unavailable", None, "no on-disk database path")
+        return report
+
+    path = Path(resolved)
+    exists = path.exists()
+    db["size_bytes"] = (_metric("observed", path.stat().st_size)
+                        if exists else
+                        _metric("unavailable", None, "database not found"))
+    for suffix, key in (("-wal", "wal_bytes"), ("-shm", "shm_bytes")):
+        side = Path(str(path) + suffix)
+        db[key] = (_metric("observed", side.stat().st_size)
+                   if side.exists() else
+                   _metric("observed", 0, "not present"))
+
+    try:
+        usage = shutil.disk_usage(str(path.parent))
+        available = int(usage.free)
+        db["filesystem_available_bytes"] = _metric("observed", available)
+        if available < 1024 ** 3:
+            report["recommendations"].append(
+                "Free space on the database volume is below 1 GiB; avoid large scans/backups.")
+    except OSError as e:
+        db["filesystem_available_bytes"] = _metric("unavailable", None, str(e))
+
+    con = None
+    try:
+        if exists:
+            con = _readonly_connect(path)
+            journal = con.execute("PRAGMA journal_mode").fetchone()
+            page_count = con.execute("PRAGMA page_count").fetchone()
+            freelist = con.execute("PRAGMA freelist_count").fetchone()
+            page_size = con.execute("PRAGMA page_size").fetchone()
+            sessions = con.execute("SELECT COUNT(*) FROM sessions").fetchone()
+            events = con.execute("SELECT COUNT(*) FROM events").fetchone()
+            db["journal_mode"] = _metric("observed", journal[0] if journal else None)
+            db["page_count"] = _metric("observed", int(page_count[0]) if page_count else None)
+            db["freelist_count"] = _metric("observed", int(freelist[0]) if freelist else None)
+            db["page_size"] = _metric("observed", int(page_size[0]) if page_size else None)
+            db["sessions"] = _metric("observed", int(sessions[0]) if sessions else None)
+            db["events"] = _metric("observed", int(events[0]) if events else None)
+
+            wal_size = db["wal_bytes"]["value"] or 0
+            db_size = db["size_bytes"]["value"] or 0
+            if wal_size > 64 * 1024 * 1024 and db_size and wal_size > db_size / 2:
+                report["recommendations"].append(
+                    "WAL is large relative to the database; check for long readers "
+                    "before doing any maintenance.")
+            freelist_count = db["freelist_count"]["value"] or 0
+            pages = db["page_count"]["value"] or 0
+            if pages and freelist_count / pages > 0.2:
+                report["recommendations"].append(
+                    "Freelist exceeds 20% of pages; a manual VACUUM may reclaim space "
+                    "(not performed by diagnostics).")
+        else:
+            for key in ("journal_mode", "page_count", "freelist_count",
+                        "page_size", "sessions", "events"):
+                db[key] = _metric("unavailable", None, "database not found")
+    except sqlite3.Error as e:
+        for key in ("journal_mode", "page_count", "freelist_count",
+                    "page_size", "sessions", "events"):
+            if key not in db:
+                db[key] = _metric("unavailable", None, f"sqlite error: {e}")
+    if not deep:
+        if con is not None:
+            con.close()
+        return report
+
+    deep_started = time.monotonic()
+    deadline = deep_started + budget_ms / 1000
+
+    def _past_budget() -> int:
+        return 1 if time.monotonic() > deadline else 0
+
+    # SQLite itself can interrupt a long dbstat scan between VM steps; checking
+    # only between Python queries let the first cold-cache probe overrun the
+    # budget. The handler is installed for this call only and removed below.
+    con.set_progress_handler(_past_budget, 10000)
+    deep_report = report["deep"]
+    if con is None:
+        if not exists:
+            deep_report["status"] = "unavailable"
+            deep_report["note"] = "database not found"
+        else:
+            deep_report["status"] = "unavailable"
+            deep_report["note"] = "database could not be opened read-only"
+        return report
+
+    try:
+        if time.monotonic() > deadline:
+            deep_report["status"] = "not_checked"
+            deep_report["note"] = "time budget exhausted before analysis"
+            return report
+        if not _dbstat_available(con):
+            deep_report["status"] = "unsupported"
+            deep_report["note"] = "SQLite dbstat is not available"
+            return report
+
+        rows = con.execute(
+            "SELECT name, SUM(pgsize) AS bytes FROM dbstat "
+            "GROUP BY name ORDER BY bytes DESC"
+        ).fetchall()
+        spaces = []
+        for row in rows:
+            if time.monotonic() > deadline:
+                deep_report["status"] = "not_checked"
+                deep_report["note"] = "time budget exhausted during attribution"
+                break
+            spaces.append({
+                "name": row["name"],
+                "bytes": int(row["bytes"]),
+                "status": "observed",
+            })
+        else:
+            deep_report["status"] = "observed"
+
+        deep_report["spaces"] = spaces
+        if deep_report["status"] == "observed":
+            total = sum(s["bytes"] for s in spaces)
+            fts = sum(s["bytes"] for s in spaces
+                      if s["name"].startswith("event_fts_"))
+            deep_report["fts_bytes"] = _metric("observed", fts)
+            deep_report["fts_share"] = _metric(
+                "estimated", (fts / total) if total else 0.0,
+                "derived from observed dbstat page sizes")
+            page_size = db["page_size"]["value"] or 0
+            freelist_count = db["freelist_count"]["value"] or 0
+            deep_report["freelist_bytes"] = _metric(
+                "estimated", freelist_count * page_size,
+                "freelist pages x page size; VACUUM may not reclaim all of it")
+            deep_report["largest_source"] = _metric(
+                "observed", spaces[0]["name"] if spaces else None)
+            if fts and total and fts / total > 0.5:
+                report["recommendations"].append(
+                    "FTS shadow tables are the largest space source; review the "
+                    "event body before changing indexing policy.")
+    except sqlite3.OperationalError as e:
+        if "interrupted" in str(e).lower():
+            deep_report["status"] = "not_checked"
+            deep_report["note"] = "time budget exhausted during dbstat scan"
+        else:
+            deep_report["status"] = "unsupported"
+            deep_report["note"] = f"dbstat query failed: {e}"
+        deep_report["spaces"] = []
+    except sqlite3.Error as e:
+        deep_report["status"] = "unsupported"
+        deep_report["note"] = f"dbstat query failed: {e}"
+        deep_report["spaces"] = []
+    finally:
+        deep_report["elapsed_ms"] = int((time.monotonic() - deep_started) * 1000)
+        con.set_progress_handler(None, 0)
+        con.close()
+
+    return report
+
+
+def cmd_db_storage(db_path: Optional[Path] = None, *, json_output: bool = False,
+                   deep: bool = False, budget_ms: int = 1000) -> int:
+    """CLI-facing read-only storage report."""
+    report = storage_diagnostics(db_path, deep=deep, budget_ms=budget_ms)
+    if json_output:
+        print(json.dumps(report, indent=2, ensure_ascii=False, default=str))
+        return 0
+
+    db = report["database"]
+    print(f"data home : {report['paths']['home']['value']} "
+          f"({report['paths']['home']['note']})")
+    print(f"database  : {report['paths']['db']['value']} "
+          f"({report['paths']['db']['note']})")
+    print(f"size      : {_human_bytes(db['size_bytes']['value'])}")
+    print(f"WAL / SHM : {_human_bytes(db['wal_bytes']['value'])} / "
+          f"{_human_bytes(db['shm_bytes']['value'])}")
+    print(f"free      : {_human_bytes(db['filesystem_available_bytes']['value'])}")
+    print(f"sessions  : {db['sessions']['value']}   events: {db['events']['value']}")
+    print(f"pages     : {db['page_count']['value']}   freelist: "
+          f"{db['freelist_count']['value']}   journal: {db['journal_mode']['value']}")
+    print(f"watcher   : {report['watcher']['status']} — {report['watcher']['note']}")
+    if deep:
+        print(f"deep      : {report['deep']['status']} — "
+              f"{report['deep'].get('note') or ''}")
+    if report["recommendations"]:
+        print("recommendations:")
+        for item in report["recommendations"]:
+            print(f"  - {item}")
+    return 0
+
+
 def repair_plan(db_path: Path) -> List[Dict[str, Any]]:
     """What is wrong, what could be done, and how each step is classified.
 

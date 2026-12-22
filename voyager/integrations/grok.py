@@ -21,6 +21,10 @@ from typing import Any, Dict, Optional
 import shutil
 from .capabilities import ProviderCapabilities, ZeroTouchLevel
 from . import grok_native
+try:
+    from ..paths import app_home
+except ImportError:  # standalone hook/launcher loading
+    from voyager.paths import app_home
 
 
 class GrokIntegration:
@@ -33,7 +37,8 @@ class GrokIntegration:
     def __init__(self, home: Optional[Path] = None):
         self.home = home or Path.home()
         self._capabilities: Optional[ProviderCapabilities] = None
-        self.voyager_bin = self.home / ".voyager/bin"
+        self.voyager_bin = (app_home() / "bin" if home is None
+                            else self.home / ".voyager/bin")
         self.grok_home = self.home / ".grok"
         self.hooks_dir = self.grok_home / "hooks"
         self.hook_json = self.hooks_dir / "voyager.json"

@@ -6,6 +6,11 @@ import shutil
 from pathlib import Path
 from typing import Any, Dict, List, Optional
 
+try:
+    from ..paths import app_home
+except ImportError:  # standalone hook/launcher loading
+    from voyager.paths import app_home
+
 
 class KiroIntegration:
     """Kiro session lifecycle integration (IDE and CLI split).
@@ -29,7 +34,8 @@ class KiroIntegration:
         self.workspace_session = self.home / ".kiro/workspace-session.json"
         
         # CLI launcher wrapper
-        self.cli_launcher = self.home / ".voyager/bin/kiro-cli"
+        self.cli_launcher = (app_home() / "bin/kiro-cli" if home is None
+                             else self.home / ".voyager/bin/kiro-cli")
     
     def _create_ide_hook_script(self) -> Path:
         """Create Kiro IDE SessionStart hook wrapper."""

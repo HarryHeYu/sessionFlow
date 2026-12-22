@@ -99,7 +99,11 @@ def spill_dir() -> Path:
     override = os.environ.get("VOYAGER_CONTEXT_DIR")
     if override:
         return Path(override).expanduser()
-    return Path.home() / ".voyager" / "context"
+    try:
+        from ..paths import app_home
+    except ImportError:
+        from voyager.paths import app_home
+    return app_home() / "context"
 
 
 def spill_bundle(context: str, provider: str) -> Optional[Path]:
