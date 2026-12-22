@@ -357,8 +357,11 @@ def checkpoint_list(
         params.append(phase)
 
     # An immutable checkpoint is ordered by creation, not by mutable update
-    # time (old rows may still carry a changed updated_at).
-    query += " ORDER BY created_at DESC, id DESC LIMIT ?"
+    # time (old rows may still carry a changed updated_at). Windows clocks can
+    # return the same value for two back-to-back appends, so rowid is the
+    # deterministic tie-breaker: a later append is always newer. The random
+    # suffix in the id must never decide creation order.
+    query += " ORDER BY created_at DESC, rowid DESC, id DESC LIMIT ?"
     params.append(limit)
 
     rows = conn.execute(query, params).fetchall()

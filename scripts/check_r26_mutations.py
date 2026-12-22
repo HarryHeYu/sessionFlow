@@ -41,8 +41,8 @@ MUTATIONS: List[Dict[str, object]] = [
         "description": "latest checkpoint selector returns the oldest row",
         "replacements": [
             ("voyager/checkpoint.py",
-             'query += " ORDER BY created_at DESC, id DESC LIMIT ?"',
-             'query += " ORDER BY created_at ASC, id ASC LIMIT ?"', 1),
+             'query += " ORDER BY created_at DESC, rowid DESC, id DESC LIMIT ?"',
+             'query += " ORDER BY created_at ASC, rowid ASC, id ASC LIMIT ?"', 1),
             ("voyager/checkpoint_state.py",
              'ORDER BY created_at DESC, id DESC LIMIT 1',
              'ORDER BY created_at ASC, id ASC LIMIT 1', 1),
