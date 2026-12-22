@@ -12,8 +12,19 @@ from voyager.scanner import _incremental_codex_enabled
 from voyager.store import Store
 from voyager.util import event_digest
 
-TMP_ROOT = Path(os.environ.get(
-    "SESSIONFLOW_TEST_TMPDIR", r"E:\sessionflow-scratch\r38\pytest-tmp"))
+def _default_tmp_root() -> Path:
+    configured = os.environ.get("SESSIONFLOW_TEST_TMPDIR")
+    if configured:
+        return Path(configured)
+    # Keep the local E: preference, but do not assume an E: drive exists on
+    # CI or on another contributor's machine. TemporaryDirectory below still
+    # removes the per-test directory in every case.
+    if os.name == "nt" and Path("E:/").exists():
+        return Path(r"E:\sessionflow-scratch\r38\pytest-tmp")
+    return Path(tempfile.gettempdir()) / "sessionflow-r38-tests"
+
+
+TMP_ROOT = _default_tmp_root()
 
 
 def make_events(sid, count, prefix="event"):

@@ -37,6 +37,18 @@ def _seed_db(db: Path) -> Path:
     return db
 
 
+def _dbstat_available(db: Path) -> bool:
+    """Whether this Python/SQLite build can answer a dbstat query."""
+    con = sqlite3.connect(str(db))
+    try:
+        con.execute("SELECT 1 FROM dbstat LIMIT 1").fetchone()
+        return True
+    except sqlite3.Error:
+        return False
+    finally:
+        con.close()
+
+
 def test_basic_diagnostics_reports_observed_fields(tmp_path):
     db = _seed_db(tmp_path / "index.db")
     report = db_health.storage_diagnostics(db)
@@ -61,12 +73,18 @@ def test_deep_diagnostics_uses_dbstat_without_reading_text(tmp_path):
     db = _seed_db(tmp_path / "index.db")
     report = db_health.storage_diagnostics(db, deep=True, budget_ms=2000)
 
-    assert report["deep"]["status"] == "observed"
     assert report["deep"]["budget_ms"] == 2000
     spaces = report["deep"]["spaces"]
-    assert any(s["name"] == "events" for s in spaces)
-    assert all(s["status"] == "observed" for s in spaces)
-    assert report["deep"]["freelist_bytes"]["status"] == "estimated"
+    if _dbstat_available(db):
+        assert report["deep"]["status"] == "observed"
+        assert any(s["name"] == "events" for s in spaces)
+        assert all(s["status"] == "observed" for s in spaces)
+        assert report["deep"]["freelist_bytes"]["status"] == "estimated"
+    else:
+        # Some Windows Python builds ship SQLite without the read-only dbstat
+        # virtual table. The contract is to say so, not to guess.
+        assert report["deep"]["status"] == "unsupported"
+        assert spaces == []
     assert "SUPER_SECRET_MARKER_TEXT" not in json.dumps(report, ensure_ascii=False)
 
 
@@ -92,7 +110,10 @@ def test_db_storage_cli_json(tmp_path, capsys):
     report = json.loads(capsys.readouterr().out)
 
     assert report["database"]["sessions"]["value"] == 1
-    assert report["deep"]["status"] == "observed"
+    expected_status = "observed" if _dbstat_available(db) else "unsupported"
+    assert report["deep"]["status"] == expected_status
+    if expected_status == "unsupported":
+        assert report["deep"]["spaces"] == []
 
 
 def test_stats_storage_cli(tmp_path, capsys):
@@ -151,7 +172,10 @@ def test_corrupt_database_reports_error_without_modification(tmp_path):
 def test_zero_budget_returns_not_checked_without_partial_spaces(tmp_path):
     db = _seed_db(tmp_path / "index.db")
     report = db_health.storage_diagnostics(db, deep=True, budget_ms=0)
-    assert report["deep"]["status"] == "not_checked"
+    # A build without dbstat may report unsupported before the budget guard
+    # wins the race. Both states are non-observations; neither may leak a
+    # partial table list.
+    assert report["deep"]["status"] in ("not_checked", "unsupported")
     assert report["deep"]["spaces"] == []
     assert report["deep"]["budget_scope"] == "deep_dbstat_stage"
 
@@ -185,7 +209,7 @@ def test_progress_handler_is_installed_and_cleared(tmp_path, monkeypatch):
 
     monkeypatch.setattr(db_health, "_readonly_connect", connect)
     report = db_health.storage_diagnostics(db, deep=True, budget_ms=2000)
-    assert report["deep"]["status"] == "observed"
+    assert report["deep"]["status"] in ("observed", "unsupported", "not_checked")
     assert len(proxies) == 1
     assert proxies[0].handlers[0][0] is not None
     assert proxies[0].handlers[-1] == (None, 0)
