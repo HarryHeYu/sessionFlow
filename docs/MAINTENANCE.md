@@ -183,7 +183,7 @@ kind of operation and `continue` is a write.
 
 ```sh
 # --- stage 1: synthetic only, nothing real is opened ---
-pipx install "voyager[all] @ git+https://github.com/HarryHeYu/sessionFlow.git@v1.8.1"
+pipx install "sessionflow[all] @ git+https://github.com/HarryHeYu/sessionFlow.git@v1.8.1"
 voyager --version        # must print 1.8.1
 voyager demo             # seeds ~/.voyager/demo.db, separate from the real index
 voyager --db ~/.voyager/demo.db search "authentication"

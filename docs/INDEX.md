@@ -52,6 +52,7 @@ one is a compatibility decision, not an edit.
 |---|---|---|---|
 | [architecture.md](architecture.md) | ARCHITECTURE | maintainer | maintained |
 | [WORKTHREAD_STATE.md](WORKTHREAD_STATE.md) | ARCHITECTURE | maintainer | maintained — WorkThread checkpoint / structured current state contract |
+| [EVIDENCE_AUTHORITY.md](EVIDENCE_AUTHORITY.md) | ARCHITECTURE | maintainer | maintained — R34-B provenance notes, explicit fallback and Agent-facing ambiguity refusal boundaries |
 | [DELTA_CONTINUATION.md](DELTA_CONTINUATION.md) | ARCHITECTURE | maintainer | maintained — checkpoint-based incremental continuation contract |
 | [SWITCH_PLANNER.md](SWITCH_PLANNER.md) | ARCHITECTURE | maintainer | maintained — capability-aware decision layer; planner is not an execution engine |
 | [CAPABILITY_LEVELS.md](CAPABILITY_LEVELS.md) | REFERENCE | everyone | maintained — the six capability levels and where each provider stands; implemented and observed kept separate |

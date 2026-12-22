@@ -105,6 +105,7 @@ SECTION_PRIORITY = [
     # R26: goal stays the single highest band; explicit current state is next.
     "## Goal",
     "## Current Task State",
+    "## State Notes",
     "## User goal / instructions",
     # --- backed by evidence ------------------------------------------------
     "## Current repository state (live snapshot)",

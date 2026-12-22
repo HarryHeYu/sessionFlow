@@ -71,8 +71,8 @@ distribution-name fallbacks ordered `sessionflow` then legacy `voyager`.
 Until production PyPI publication:
 
 ```sh
-pipx install "voyager[all] @ git+https://github.com/HarryHeYu/sessionFlow.git@v1.8.0"
-python -m pip install "voyager[all] @ git+https://github.com/HarryHeYu/sessionFlow.git@v1.8.0"
+pipx install "sessionflow[all] @ git+https://github.com/HarryHeYu/sessionFlow.git@v1.8.1"
+python -m pip install "sessionflow[all] @ git+https://github.com/HarryHeYu/sessionFlow.git@v1.8.1"
 ```
 
 A bare `pip install voyager` is never a sessionFlow install instruction.
@@ -100,7 +100,7 @@ The immutable tag install remains a supported fallback and reproducible legacy
 path for at least one release cycle after PyPI publication:
 
 ```sh
-pipx install "voyager[all] @ git+https://github.com/HarryHeYu/sessionFlow.git@v1.8.1"
+pipx install "sessionflow[all] @ git+https://github.com/HarryHeYu/sessionFlow.git@v1.8.1"
 ```
 
 GitHub Release wheel/sdist assets remain published. PyPI and GitHub Release are

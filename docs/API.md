@@ -10,7 +10,7 @@ as a small Python API. This page documents both.
 | `voyager scan [--platform A,B] [--force]` | discover and index agent sessions (incremental) |
 | `voyager list [--platform] [--repo] [--since N] [--json]` | list sessions, newest first |
 | `voyager show <id> [--json]` | full event timeline of one session |
-| `voyager search "query" [--limit N]` | FTS5 full-text search across all events |
+| `voyager search "query" [--limit N] [--thread T]` | FTS5 full-text search across all events; `--thread` restricts to a WorkThread's sessions |
 | `voyager repo <pattern>` | cross-agent timeline grouped by repository |
 | `voyager export <id> [--format md\|json] [-o FILE]` | export one session |
 | `voyager resume <id> [--print]` | launch the native agent on that session; refused per session with a reason (`source_missing`, `surface`, `unsupported`) |
@@ -91,6 +91,24 @@ Handoff results include the same additive context-mode fields. Raw frontier
 internals are not public API. Delta mode is explicit (`--delta`); full mode is
 the default and no-checkpoint/legacy-checkpoint threads fall back to full with
 an observable reason.
+
+R34-B adds `checkpoint_available` to the canonical `plan` projection and renders
+checkpoint `notes` in a separate provenance-bound `## State Notes` section.
+Notes are not promoted into Current Task State; missing provenance stays
+explicitly unverified, and long notes are bounded with budget reporting.
+`continue_context` keeps its documented read-only preview contract; the DSH
+Plugin refuses ambiguous actionable calls with
+`context_authority: "DISAMBIGUATION"` and no default-thread context or
+checkpoint state. See [EVIDENCE_AUTHORITY.md](EVIDENCE_AUTHORITY.md). Bridge
+schema remains `1`, and no default Continuation Compiler strategy changed.
+
+R35 adds `thread_id` as an optional search filter on `search` (API/CLI/MCP):
+hits are restricted to the sessions attached to that WorkThread, and an unknown
+id matches nothing. `integration_info` keeps `ops` unchanged and adds
+param-level `capabilities` tokens (`continue_context.delta`,
+`current_work.delta`, `search.thread_id`) so thin clients can check whether an
+optional parameter is honoured; older cores omit the tokens. Bridge schema
+remains `1`.
 
 ### Writing (used by adapters / tools)
 

@@ -334,13 +334,16 @@ def _search_row(r) -> Dict[str, Any]:
 
 def search(db: Optional[Path] = None, query: str = "", provider: Optional[str] = None,
            repo: Optional[str] = None, since: Optional[str] = None,
-           until: Optional[str] = None, limit: int = 20) -> Dict[str, Any]:
+           until: Optional[str] = None, limit: int = 20,
+           thread_id: Optional[str] = None) -> Dict[str, Any]:
     """Substring search over every indexed session.  Read-only.
 
     Runs the same :meth:`Store.search` the CLI runs, with the same time parser
     (:func:`voyager.util.parse_when`), so `voyager search --json` and this op
     cannot return different rows for one query.  ``provider`` is a comma list;
-    ``since`` / ``until`` accept ``2026-09-30`` or ``7d``.
+    ``since`` / ``until`` accept ``2026-09-30`` or ``7d``.  ``thread_id``
+    restricts hits to sessions attached to that WorkThread; an unknown id
+    matches nothing (a filter, never a fallback selector).
     """
     # R20/Q: a NUL in a JSON string reaches SQLite FTS and kills the whole
     # `voyager api` JSON-lines process. Reject it before opening the index.
@@ -356,6 +359,7 @@ def search(db: Optional[Path] = None, query: str = "", provider: Optional[str] =
             "repo": repo,
             "since": parse_when(since),
             "until": parse_when(until),
+            "thread_id": thread_id,
         })
         return {"query": query, "count": len(rows),
                 "results": [_search_row(r) for r in rows]}
@@ -516,7 +520,9 @@ def current_work(db: Optional[Path] = None, repo: Optional[str] = None,
     repo has more than one active WorkThread the reply carries
     ``thread_ambiguous: true`` and every candidate (``thread_candidates``), and
     the ``thread`` field is labelled as a default rather than presented as the
-    answer.  With exactly one thread nothing is added, so the common case stays
+    answer.  No continuation preview is compiled in that case: the plan refuses
+    with ``thread_ambiguous`` and a caller must retry with an explicit
+    ``thread_id``.  With exactly one thread nothing is added, so the common case stays
     quiet.  Naming ``thread_id`` is an explicit choice: it is honoured even if
     it belongs to another repo (reported as ``thread_out_of_scope``), and a
     ``thread_id`` that does not exist is reported as ``thread_not_found``
@@ -536,6 +542,7 @@ def current_work(db: Optional[Path] = None, repo: Optional[str] = None,
         resolved = _resolve_thread(store, repo=repo, thread_id=thread_id,
                                    repo_strict=True)
         thread = resolved["thread"]
+        ambiguous = bool(resolved.get("status") == "ambiguous")
         out: Dict[str, Any] = {"repo": repo, "has_thread": thread is not None}
 
         if resolved["explicit"]:
@@ -575,7 +582,11 @@ def current_work(db: Optional[Path] = None, repo: Optional[str] = None,
                 out["session"] = _row(row)
                 refs = [row["id"]]
         out["scope"] = refs
-        if refs:
+        # Ambiguity is a verdict, not a default choice. The planner refuses in
+        # this case; compiling a preview anyway would hand a client a bundle
+        # that contradicts the plan and can be mistaken for the selected thread.
+        # Display-only fields (thread/candidates/default reason) stay present.
+        if refs and not ambiguous:
             out["continuation"] = bundle_preview(
                 db, session_refs=refs, goal=goal or (thread["goal"] if thread else None),
                 budget=budget, target=target,
@@ -738,14 +749,24 @@ def integration_info() -> Dict[str, Any]:
     A thin client must fail clearly when the core is older than the interface
     it drives, so the bridge ``schema_version`` is reported separately from the
     package version: the former changes only when an op's shape changes.
+    ``ops`` is the dispatchable op list.  ``capabilities`` keeps every op name
+    and adds param-level tokens (``continue_context.delta``,
+    ``current_work.delta``, ``search.thread_id``) so a thin client can tell
+    whether an optional parameter is honoured before sending it; older cores
+    simply omit the tokens.
     """
+    capabilities = sorted(set(_OPS) | {
+        "continue_context.delta",
+        "current_work.delta",
+        "search.thread_id",
+    })
     return {
         "name": "sessionFlow",
         "package": "voyager",
         "version": _package_version(),
         "schema_version": BRIDGE_SCHEMA_VERSION,
         "ops": sorted(_OPS),
-        "capabilities": sorted(_OPS),
+        "capabilities": capabilities,
     }
 
 

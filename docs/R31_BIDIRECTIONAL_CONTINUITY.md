@@ -71,8 +71,13 @@ It attaches only when all of these hold:
 
 Ambiguity is a verdict, not a guess: two pendings claiming one session leave
 the session unattached and mark both pendings `ambiguous`. Multiple active
-WorkThreads in one repo are reported as `thread_ambiguous`; an unqualified
-`current_work` does not pick one. A repeated scan cannot duplicate an attach.
+WorkThreads in one repo are reported as `thread_ambiguous` with
+`thread_candidates` and `thread_default_reason`; the `thread` field may identify
+the most recently active candidate for display, but an unqualified
+`current_work` does not compile a continuation preview and its plan is refused
+with `refusal_reason=thread_ambiguous`. A caller must check `thread_ambiguous`
+and retry with an explicit `thread_id`. A repeated scan cannot duplicate an
+attach.
 
 Native session identity is the DSH adapter's `dsh:<native-id>`. L1 deliberately
 parses a synthetic DSH artifact through the real adapter; only the zstd

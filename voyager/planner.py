@@ -118,6 +118,7 @@ class PlanFacts:
     thread_not_found: bool = False
     retained_members: int = 0
     surface_evidence_limited: bool = False
+    checkpoint_available: Optional[bool] = None
 
 
 @dataclass(frozen=True)
@@ -145,6 +146,7 @@ class SwitchPlan:
     refusal_reason: Optional[str]
     delta_available: Optional[bool]
     delta_event_count: int
+    checkpoint_available: Optional[bool] = None
     warnings: Tuple[PlanWarning, ...] = field(default_factory=tuple)
     side_effects: PlanSideEffects = field(default_factory=PlanSideEffects)
     fingerprint: str = ""
@@ -174,6 +176,7 @@ class SwitchPlan:
             "refusal_reason": self.refusal_reason,
             "delta_available": self.delta_available,
             "delta_event_count": self.delta_event_count,
+            "checkpoint_available": self.checkpoint_available,
             "warnings": [w.as_dict() for w in self.warnings],
             "side_effects": self.side_effects.as_dict(),
             "fingerprint": self.fingerprint,
@@ -270,6 +273,7 @@ def plan_from_facts(request: PlanRequest, facts: PlanFacts) -> SwitchPlan:
     effective_mode = "full"
     fallback_reason: Optional[str] = None
     delta_available: Optional[bool] = None
+    checkpoint_available: Optional[bool] = None
 
     steal_requested = bool(request.steal or facts.steal_requested)
     lease_conflict = bool(
@@ -309,6 +313,7 @@ def plan_from_facts(request: PlanRequest, facts: PlanFacts) -> SwitchPlan:
                 and effective_action == "bundle"):
             reason_code = "delta_requires_bundle"
         if not refusal_reason and effective_action == "bundle":
+            checkpoint_available = facts.checkpoint_available
             if requested_mode == "delta":
                 delta_available = facts.delta_available
                 if facts.delta_available:
@@ -392,6 +397,7 @@ def plan_from_facts(request: PlanRequest, facts: PlanFacts) -> SwitchPlan:
         delta_available=delta_available,
         delta_event_count=facts.delta_event_count if delta_available else 0,
         delta_fallback_reason=fallback_reason,
+        checkpoint_available=checkpoint_available,
         lease_required=facts.lease_required,
         lease_held=bool(facts.lease_state.get("held")),
         lease_expired=bool(facts.lease_state.get("expired")),
@@ -431,6 +437,7 @@ def plan_from_facts(request: PlanRequest, facts: PlanFacts) -> SwitchPlan:
         refusal_reason=refusal_reason,
         delta_available=delta_available,
         delta_event_count=facts.delta_event_count if delta_available else 0,
+        checkpoint_available=checkpoint_available,
         warnings=tuple(warnings),
         side_effects=side_effects,
         fingerprint=fp,
@@ -539,6 +546,16 @@ def collect_plan_facts(store: Any, request: PlanRequest) -> PlanFacts:
         else:
             delta_fallback_reason = "no_checkpoint"
 
+    checkpoint_available: Optional[bool] = None
+    if request.thread_ambiguous or request.thread_not_found or src.get("error"):
+        checkpoint_available = None
+    elif thread_id:
+        from .checkpoint_state import latest_checkpoint_state
+        cid, state, _meta = latest_checkpoint_state(store, thread_id)
+        checkpoint_available = bool(cid and isinstance(state, dict))
+    else:
+        checkpoint_available = False
+
     # The lease protects the WorkThread that will actually be handed off —
     # for a session-scope request that is the thread that owns the sessions
     # (adoption), the same thread the engine leases. Predicting from the
@@ -592,6 +609,7 @@ def collect_plan_facts(store: Any, request: PlanRequest) -> PlanFacts:
         thread_not_found=bool(request.thread_not_found or src.get("error")),
         retained_members=retained,
         surface_evidence_limited=any(_surface_limited(m) for m in live),
+        checkpoint_available=checkpoint_available,
     )
 
 

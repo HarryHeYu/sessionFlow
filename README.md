@@ -62,7 +62,7 @@ See the [causal continuity protocol](docs/causal-continuity-benchmark.md) and th
 
 | Start here | |
 |---|---|
-| **Install** | `pipx install "voyager[all] @ git+https://github.com/HarryHeYu/sessionFlow.git@v1.8.1"` — [details](#install) |
+| **Install** | `pipx install "sessionflow[all] @ git+https://github.com/HarryHeYu/sessionFlow.git@v1.8.1"` — [details](#install) |
 | **Current release** | [v1.8.1](https://github.com/HarryHeYu/sessionFlow/releases/tag/v1.8.1) · Python ≥ 3.10 · Windows / macOS / Linux |
 | **Verification truth** | [Canonical verification matrix](docs/verification-matrix.md) separates UNIT, INTEGRATION, historical live, R16/R17-only, BLOCKED and NOT VERIFIED claims. |
 | **Maintaining it** | [Known issues, compatibility matrix, release checklist](docs/MAINTENANCE.md) |
@@ -141,10 +141,10 @@ Voyager makes that history *one* thing you can query.
 
 ```sh
 # isolated CLI install — no virtualenv juggling (recommended)
-pipx install "voyager[all] @ git+https://github.com/HarryHeYu/sessionFlow.git@v1.8.1"
+pipx install "sessionflow[all] @ git+https://github.com/HarryHeYu/sessionFlow.git@v1.8.1"
 
 # or with pip (user-level); `python -m pip` on Windows, where `pip` may not be on PATH
-python -m pip install "voyager[all] @ git+https://github.com/HarryHeYu/sessionFlow.git@v1.8.1"
+python -m pip install "sessionflow[all] @ git+https://github.com/HarryHeYu/sessionFlow.git@v1.8.1"
 ```
 
 **Voyager is not yet published on PyPI.** The `voyager` name there belongs to an
@@ -183,9 +183,9 @@ voyager --version        # must print 1.8.1
 optional and only needed for those features:
 
 ```sh
-pip install "voyager @ git+https://github.com/HarryHeYu/sessionFlow.git@v1.8.1"          # core
-pip install "voyager[dsh] @ git+https://github.com/HarryHeYu/sessionFlow.git@v1.8.1"     # + DSH
-pip install "voyager[mcp] @ git+https://github.com/HarryHeYu/sessionFlow.git@v1.8.1"     # + MCP server
+pip install "sessionflow @ git+https://github.com/HarryHeYu/sessionFlow.git@v1.8.1"          # core
+pip install "sessionflow[dsh] @ git+https://github.com/HarryHeYu/sessionFlow.git@v1.8.1"     # + DSH
+pip install "sessionflow[mcp] @ git+https://github.com/HarryHeYu/sessionFlow.git@v1.8.1"     # + MCP server
 ```
 
 Working on Voyager itself:

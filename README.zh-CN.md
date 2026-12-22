@@ -19,7 +19,7 @@
 |---|---|
 | **是什么** | 在编码 Agent 已经写到磁盘上的会话历史之上，加一层本地索引 + 接续层。 |
 | **为什么用** | 你的历史分散在九种格式里。sessionFlow 让它变成一件可以检索、总结、导出、接续的东西——而且接续包里的每一条结论都标着它出自哪个事件，可以核对。 |
-| **安装** | `pipx install "voyager[all] @ git+https://github.com/HarryHeYu/sessionFlow.git@v1.8.1"` —— [详见](#安装) |
+| **安装** | `pipx install "sessionflow[all] @ git+https://github.com/HarryHeYu/sessionFlow.git@v1.8.1"` —— [详见](#安装) |
 | **2 分钟试用** | `voyager demo` —— 合成数据，不需要任何 Agent —— [快速上手](#快速上手) · [5 分钟上手指南](docs/QUICKSTART.md) |
 | **最短试用路径** | [五分钟试用](docs/TRY-SESSIONFLOW.md) —— 先跑合成 demo，再决定是否扫描真实历史 |
 | **当前版本** | [v1.8.1](https://github.com/HarryHeYu/sessionFlow/releases/tag/v1.8.1) · Python ≥ 3.10 · Windows / macOS / Linux |
@@ -118,10 +118,10 @@ JSONL。你每天都在跨这些工具干活——Voyager 把这些历史变成*
 
 ```sh
 # 用 pipx 装成独立 CLI（推荐，不用折腾虚拟环境）
-pipx install "voyager[all] @ git+https://github.com/HarryHeYu/sessionFlow.git@v1.8.1"
+pipx install "sessionflow[all] @ git+https://github.com/HarryHeYu/sessionFlow.git@v1.8.1"
 
 # 或者用 pip 装到用户目录（Windows 上用 `python -m pip`，`pip` 常常不在 PATH 里）
-python -m pip install "voyager[all] @ git+https://github.com/HarryHeYu/sessionFlow.git@v1.8.1"
+python -m pip install "sessionflow[all] @ git+https://github.com/HarryHeYu/sessionFlow.git@v1.8.1"
 ```
 
 **Voyager 尚未发布到 PyPI。** PyPI 上的 `voyager` 是一个毫不相干的最近邻搜索库，
@@ -152,9 +152,9 @@ voyager --version        # 应当输出 1.8.1
 `[all]` = DSH 支持（`zstandard`）+ MCP server（`mcp`），两者都是可选能力：
 
 ```sh
-pip install "voyager @ git+https://github.com/HarryHeYu/sessionFlow.git@v1.8.1"          # 核心
-pip install "voyager[dsh] @ git+https://github.com/HarryHeYu/sessionFlow.git@v1.8.1"     # + DSH
-pip install "voyager[mcp] @ git+https://github.com/HarryHeYu/sessionFlow.git@v1.8.1"     # + MCP server
+pip install "sessionflow @ git+https://github.com/HarryHeYu/sessionFlow.git@v1.8.1"          # 核心
+pip install "sessionflow[dsh] @ git+https://github.com/HarryHeYu/sessionFlow.git@v1.8.1"     # + DSH
+pip install "sessionflow[mcp] @ git+https://github.com/HarryHeYu/sessionFlow.git@v1.8.1"     # + MCP server
 ```
 
 想改 Voyager 本身：
@@ -416,7 +416,7 @@ voyager integrate remove claude    # 只删 Voyager 自己的条目，你的 hoo
 Voyager 自带 MCP server，让 agent 用原生工具查询统一索引，而不需要跑命令：
 
 ```sh
-pip install -e ".[mcp]"     # 或：pip install "voyager[mcp]"
+pip install -e ".[mcp]"     # 或：pip install "sessionflow[mcp]"
 voyager-mcp                 # 等价于 python -m voyager.mcp_server
 ```
 

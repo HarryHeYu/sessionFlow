@@ -480,6 +480,7 @@ def _search_filters(args) -> dict:
         "file": getattr(args, "file", None),
         "origins": [o.strip() for o in (getattr(args, "origin", None) or "").split(",") if o.strip()],
         "human_only": bool(getattr(args, "human_only", False)),
+        "thread_id": getattr(args, "thread", None),
     }
 
 
@@ -2582,7 +2583,9 @@ def build_parser() -> argparse.ArgumentParser:
 
     sp = sub.add_parser("scan", help="discover and index agent sessions",
                         parents=[common])
-    sp.add_argument("--platform", help="comma list: codex,claude,zcode,dsh")
+    sp.add_argument("--platform",
+                    help="comma list: codex, claude, grok, zcode, cursor, kiro, "
+                         "antigravity, opencode, workbuddy, dsh")
     sp.add_argument("--force", action="store_true", help="re-parse even if unchanged")
     sp.set_defaults(func=cmd_scan)
 
@@ -2662,6 +2665,7 @@ def build_parser() -> argparse.ArgumentParser:
     sp.add_argument("--origin", help="comma list: human,provider_bootstrap,...")
     sp.add_argument("--human-only", dest="human_only", action="store_true",
                     help="only turns a human actually wrote")
+    sp.add_argument("--thread", help="only sessions attached to this WorkThread id")
     sp.set_defaults(func=cmd_search)
 
     sp = sub.add_parser("repo", help="timeline of all agent sessions for a repo",
@@ -3011,7 +3015,7 @@ def build_parser() -> argparse.ArgumentParser:
     sp = sub.add_parser("verify", help="view automatic verification status for providers")
     sp.add_argument("provider", nargs="?", default=None,
                     choices=["codex", "claude", "grok", "zcode", "cursor",
-                            "kiro", "antigravity", "dsh"],
+                            "kiro", "antigravity", "opencode", "workbuddy", "dsh"],
                     help="provider to check; omit or use --all for all providers")
     sp.add_argument("--all", action="store_true",
                     help="show all providers (default when no provider given)")

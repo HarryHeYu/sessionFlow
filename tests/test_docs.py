@@ -275,7 +275,37 @@ class TestInstallInstructions(unittest.TestCase):
         self.assertEqual(
             offenders, [],
             "a bare `pip install voyager` fetches an unrelated PyPI project; "
-            "use `voyager @ git+https://github.com/HarryHeYu/sessionFlow.git`:\n  "
+            "use `sessionflow @ git+https://github.com/HarryHeYu/sessionFlow.git`:\n  "
+            + "\n  ".join(offenders))
+
+    DIRECT_URL = re.compile(
+        r"(?:pip|pipx|python -m pip)\s+install\s+[\"']?voyager"
+        r"(?:\s*\[[a-z,]+\])?\s*@\s*git\+")
+
+    def test_direct_url_install_uses_the_distribution_name(self):
+        """Since v1.8.1 the distribution is `sessionflow`, not `voyager`.
+
+        `pip install "voyager[all] @ git+…"` worked on old pip only because the
+        name mismatch was a warning; modern pip (verified on 26.1.2) discards
+        the requirement: "expected 'voyager', but metadata has 'sessionflow'"
+        and then falls through to the unrelated PyPI `voyager`.  Maintained
+        documents must name the distribution (`sessionflow[...] @ git+…`);
+        historical release notes are excluded by `repository_docs()`.
+
+        Every line is checked, not only fenced code blocks: the install table
+        at the top of the README also carries a copyable command.
+        """
+        offenders = []
+        for md in repository_docs():
+            for lineno, line in enumerate(
+                    md.read_text(encoding="utf-8", errors="ignore").splitlines(), 1):
+                if self.DIRECT_URL.search(line):
+                    offenders.append("%s:%d  %s" % (md.relative_to(ROOT), lineno,
+                                                    line.strip()))
+        self.assertEqual(
+            offenders, [],
+            "a direct-URL install must name the `sessionflow` distribution "
+            "(`sessionflow[all] @ git+…`); naming `voyager` fails on modern pip:\n  "
             + "\n  ".join(offenders))
 
     def test_the_install_hint_points_at_the_repository(self):

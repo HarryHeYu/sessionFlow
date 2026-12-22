@@ -421,8 +421,11 @@ def test_l1_wrong_workthread_is_reported_not_silently_selected(tmp_path):
     current = api.current_work(db=db, repo=str(repo), target="dsh")
     assert current["thread_ambiguous"] is True
     assert len(current["thread_candidates"]) == 2
-    # Ambiguity stops before a default bundle is fabricated.
-    assert "continuity" not in current
+    # Ambiguity stops before a default bundle is fabricated. The planner and
+    # the response must agree: no continuation preview, and an explicit refusal.
+    assert "continuation" not in current
+    assert current["plan"]["effective_action"] == "refused"
+    assert current["plan"]["refusal_reason"] == "thread_ambiguous"
 
     explicit = api.current_work(db=db, repo=str(repo), thread_id=tid,
                                 target="dsh")

@@ -14,6 +14,7 @@ time, and the parser is format-agnostic, so discovery has to accept both.
 
 from __future__ import annotations
 
+import io
 import json
 import zlib  # noqa: F401  (fallback guard, see below)
 from pathlib import Path
@@ -30,16 +31,97 @@ except ImportError:      # pragma: no cover
 HOME = Path.home()
 SESSIONS_DIR = HOME / ".dsh" / "sessions"
 
+_ZSTD_MAGIC = 0xFD2FB528
+_ZSTD_SKIPPABLE = range(0x184D2A50, 0x184D2A60)   # frames a decoder may skip
+_ZSTD_HEADER_MAX = 18        # magic, descriptor, window, dictionary id, size
+
+
+def _assert_frames_close(data: bytes) -> None:
+    """Fail unless every zstd frame in ``data`` ends with its last block.
+
+    Only the framing is read; nothing is decoded: the magic, the frame header,
+    then each 3-byte block header up to the one flagged as last.  That is
+    enough to tell a complete file from one cut anywhere inside a frame.
+    """
+    total = len(data)
+    pos = 0
+    while pos < total:
+        if total - pos < 4:
+            raise ValueError("truncated zstd stream: cut inside a frame header")
+        magic = int.from_bytes(data[pos:pos + 4], "little")
+        if magic in _ZSTD_SKIPPABLE:
+            if total - pos < 8:
+                raise ValueError(
+                    "truncated zstd stream: cut inside a skippable frame")
+            pos += 8 + int.from_bytes(data[pos + 4:pos + 8], "little")
+            continue
+        if magic != _ZSTD_MAGIC:
+            raise ValueError(
+                f"corrupt zstd stream: no frame starts at byte {pos}")
+        head = data[pos:pos + _ZSTD_HEADER_MAX]
+        try:
+            header = zstandard.frame_header_size(head)
+        except Exception as e:
+            raise ValueError(
+                f"corrupt zstd stream: bad frame header at byte {pos} ({e})") from e
+        if header > total - pos:
+            raise ValueError("truncated zstd stream: cut inside a frame header")
+        checksum = bool(head[4] & 0x04)
+        pos += header
+        while True:
+            if total - pos < 3:
+                raise ValueError(
+                    "truncated zstd stream: cut inside a block header")
+            block = int.from_bytes(data[pos:pos + 3], "little")
+            kind = (block >> 1) & 3
+            if kind == 3:
+                raise ValueError(
+                    f"corrupt zstd stream: reserved block type at byte {pos}")
+            # Block_Size is the number of bytes a block regenerates.  A raw
+            # or compressed block stores that many; a run-length block stores
+            # one byte and repeats it.
+            pos += 3 + (1 if kind == 1 else block >> 3)
+            if pos > total:
+                raise ValueError("truncated zstd stream: cut inside a block")
+            if block & 1:
+                pos += 4 if checksum else 0
+                break
+        if pos > total:
+            raise ValueError(
+                "truncated zstd stream: frame content without its checksum")
+
 
 def _read_zstd(path: Path) -> str:
+    """Decode a DSH session artifact, refusing one that is cut inside a frame.
+
+    DSH appends one complete frame per flush, so a healthy artifact is a run
+    of closed frames.  A stream reader stops quietly at the end of the input:
+    for an artifact cut inside its last frame it hands back the rows decoded
+    so far and no error.  The ``session`` row is the first one DSH writes, so
+    such a file parses to a session with no events, and the next scan replaces
+    the indexed history with that and stamps a fresh fingerprint.  An unclosed
+    frame is therefore reported as the damage it is.  That keeps
+    SCAN_CONSISTENCY case 7 true: the session is skipped, the old fingerprint
+    stays and the next scan retries.
+
+    The framing is checked on the same bytes that are then decoded, so a
+    writer appending meanwhile can only make the next scan re-read the file.
+    The file is read once; decoding stays with the streaming reader, which
+    emits fixed-size chunks.  Decoding frame by frame with a decompression
+    object was measured and dropped: it re-read most of every chunk once per
+    frame, and its output buffer grows in small steps, so a frame restoring
+    256 MiB took 126 s instead of 0.24 s.
+    """
     if zstandard is None:
         raise RuntimeError(
             "DSH adapter needs the 'zstandard' package: pip install zstandard"
         )
-    dctx = zstandard.ZstdDecompressor()
     with open(path, "rb") as fh:
-        with dctx.stream_reader(fh) as reader:
-            return reader.read().decode("utf-8", errors="replace")
+        data = fh.read()
+    _assert_frames_close(data)
+    dctx = zstandard.ZstdDecompressor()
+    with dctx.stream_reader(io.BytesIO(data)) as reader:
+        return reader.read().decode("utf-8", errors="replace")
 
 
 def _commands_from_args(name: str, arguments: Any) -> Optional[str]:

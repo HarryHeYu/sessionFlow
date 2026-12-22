@@ -86,7 +86,7 @@ NOTES
 | `blockers` | Conditions preventing progress. | Explicit `--blocker`. |
 | `last_verification` | Most recent meaningful verification. | Deterministic scan of recent thread events. |
 | `files` | Relevant files, with reliable classification only. | Deterministic from indexed file events and git state. |
-| `notes` | Explicit supplementary state. | Explicit `--note`. |
+| `notes` | Explicit supplementary state; rendered separately with provenance, never promoted into current decisions. | Explicit `--note`. |
 
 Every item is stored as a structure, not a bare string:
 
@@ -361,6 +361,28 @@ This section appears before bulk history evidence. Provenance is retained:
 derived items cite their source event; explicit items say `explicit checkpoint
 state`. When budget is tight, checkpoint constraints, blockers and goal stay in
 a top-priority band.
+
+When `state["notes"]` is non-empty, a separate provenance-bound section follows
+`## Current Task State`:
+
+```markdown
+## State Notes
+
+Historical notes; not current decisions or verified facts unless restated in
+Current Task State above.
+
+- <note text> [source: <session> seq <n>]
+- <note text> [UNVERIFIED: missing provenance]
+```
+
+The notes section is shared by Full, Tiered and Delta. It never moves notes
+into Current Task State; explicit notes show `explicit checkpoint note`, sourced
+notes show their session/seq, missing provenance stays `UNVERIFIED`, and long
+notes are bounded to 300 characters per rendered line with an explicit
+truncation marker. `## State Notes` is included in the budget keep-order and
+any trimming is named in `## Budget notes`. With no notes, no section is
+emitted. See [EVIDENCE_AUTHORITY.md](EVIDENCE_AUTHORITY.md) for the R34-B
+contract and non-claims.
 
 ## 11. Example
 

@@ -307,6 +307,12 @@ selected action: the member's `resume_cmd` for `native-resume`, the bundle
 command for `bundle`, `["<transcript-writer>", target]` for `transcript`, and an
 empty list when nothing executes.
 
+R34-B adds the additive `checkpoint_available` field to the normalized plan:
+`true`/`false` for a resolved bundle thread, and `null` for an ambiguous or
+invalid thread where no authoritative thread is selected. It is a fact for the
+existing planner projection, not a second fallback or state machine. See
+[EVIDENCE_AUTHORITY.md](EVIDENCE_AUTHORITY.md).
+
 ### Side-effect model
 
 The plan must distinguish local index writes from provider-native writes. A
