@@ -25,6 +25,7 @@ wrong; it is history, and it should not be quoted as current state.
 | Document | Kind | Audience | Status |
 |---|---|---|---|
 | [FAQ.md](FAQ.md) | USER_GUIDE | user | maintained |
+| [STORAGE_OPERATIONS.md](STORAGE_OPERATIONS.md) | USER_GUIDE | user | maintained — data paths, read-only diagnostics, watcher locking, backup/restore and opt-in Codex diff writes |
 | [native-resume-manual-verification.md](native-resume-manual-verification.md) | DEVELOPER_GUIDE | user | maintained — safe manual procedure; status remains NOT VERIFIED |
 | [WORKFLOWS.md](WORKFLOWS.md) | USER_GUIDE | user | maintained — pinned by `tests/test_workflows.py` |
 | [use-cases.md](use-cases.md) | USER_GUIDE | prospective user | maintained |
