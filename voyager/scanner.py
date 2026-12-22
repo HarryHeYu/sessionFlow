@@ -34,6 +34,16 @@ from .store import Store
 #: grinding through 100k sessions to print 100k warnings hides it.
 MAX_WRITE_FAILURES = 25
 
+
+def _incremental_codex_enabled() -> bool:
+    """R38/M: opt-in append-only diff for Codex JSONL rollouts.
+
+    Default off. The full-rebuild path remains authoritative for every other
+    provider and whenever this flag is unset.
+    """
+    return os.environ.get("VOYAGER_INCREMENTAL_CODEX", "").strip().lower() in (
+        "1", "true", "yes", "on")
+
 #: ...but a count alone cannot tell a lock that will clear from an index that
 #: never will.  Measured (`E:\sessionflow-scratch\p14\probe_lockcost.py`): a
 #: write blocked by another process fails *immediately* (SQLite refuses to wait
@@ -363,11 +373,18 @@ def run_scan(store: Store, providers: Optional[List[str]] = None,
                     print(f"  ! {src.name}: {result['__error__']}", file=sys.stderr)
                     continue
                 try:
-                    store.replace_session(
-                        result["session"], result["events"], ad.provider,
-                        src, result.get("extra_sources"),
-                        fingerprints=pre_fp,
-                    )
+                    if ad.provider == "codex" and _incremental_codex_enabled():
+                        store.replace_session_diff(
+                            result["session"], result["events"], ad.provider,
+                            src, result.get("extra_sources"),
+                            fingerprints=pre_fp,
+                        )
+                    else:
+                        store.replace_session(
+                            result["session"], result["events"], ad.provider,
+                            src, result.get("extra_sources"),
+                            fingerprints=pre_fp,
+                        )
                 except Exception as e:
                     # One source, one transaction: isolating the failure keeps
                     # the other sources of this provider, and the source row was
