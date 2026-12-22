@@ -532,6 +532,22 @@ def storage_diagnostics(db_path: Optional[Path] = None, *, deep: bool = False,
         for conflict in path_info["conflicts"]:
             report["recommendations"].append(f"Data path conflict: {conflict}")
 
+    if resolved is not None and str(resolved) != paths.IN_MEMORY:
+        try:
+            from .watcher_lock import watcher_status
+            ws = watcher_status(resolved)
+            note = "database-scoped OS lock probe"
+            if ws.get("holder"):
+                note += f"; pid={ws['holder'].get('pid')}"
+            if ws.get("note"):
+                note += f"; {ws['note']}"
+            status = ws.get("status")
+            report["watcher"] = _metric(
+                "observed" if status in ("running", "stopped") else "unavailable",
+                status, note)
+        except Exception as e:
+            report["watcher"] = _metric("unavailable", None, str(e))
+
     db = report["database"]
     if resolved is None or str(resolved) == paths.IN_MEMORY:
         for key in ("size_bytes", "wal_bytes", "shm_bytes",

@@ -85,6 +85,23 @@ def test_cli_json_reports_readonly_database_without_traceback(
     assert "Traceback" not in streams.err
 
 
+def test_cli_json_reports_full_database_without_traceback(
+        monkeypatch, tmp_path, capsys):
+    class FullStore:
+        def __init__(self, *a, **kw):
+            raise sqlite3.OperationalError("database or disk is full")
+
+    monkeypatch.setattr(cli, "Store", FullStore)
+    rc = cli.main(["--db", str(tmp_path / "index.db"), "continue", "--json",
+                   "--thread", "t", "--no-launch"])
+    payload, streams = _json_stdout(capsys)
+    assert rc == 1
+    assert payload["ok"] is False
+    assert payload["error_code"] == "DB_FULL"
+    assert "free disk space" in payload["error"].lower()
+    assert "Traceback" not in streams.err
+
+
 def test_cli_json_reports_locked_database_without_traceback(
         monkeypatch, tmp_path, capsys):
     class LockedStore:

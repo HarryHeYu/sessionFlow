@@ -821,30 +821,33 @@ class Store:
         import time as _time
         now = _time.time()
         rows = self.con.execute(
-            "SELECT id, source_state FROM sessions WHERE provider=?", (provider,)
+            "SELECT id, source_state, source_missing_since FROM sessions"
+            " WHERE provider=?", (provider,)
         ).fetchall()
         marked = []
         for r in rows:
             sid = r["id"]
             src_rows = self.q(
-                "SELECT path FROM sources WHERE provider=? AND sid=?",
+                "SELECT path, missing_since FROM sources WHERE provider=? AND sid=?",
                 (provider, sid),
             )
             if not src_rows:
                 continue  # manually seeded; not ours to manage
             all_missing = not any(sr["path"] in disk_paths for sr in src_rows)
             if all_missing:
-                # per-source history first: this is what lets doctor/timeline
-                # explain why the history was retained
+                newly_missing = r["source_state"] != "SOURCE_MISSING"
+                # R38/G: an unchanged scan must not take the write lock. Only
+                # write rows whose state is actually changing; a second scan
+                # over the same disk_paths is then a true no-op (zero changes,
+                # zero WAL growth).
                 for sr in src_rows:
-                    self.con.execute(
-                        "UPDATE sources SET missing_since=COALESCE(missing_since, ?)"
-                        " WHERE provider=? AND path=? AND sid=?",
-                        (now, provider, sr["path"], sid))
-                self.con.execute(
-                    "UPDATE sources SET last_seen=? WHERE provider=? AND sid=?"
-                    " AND missing_since IS NULL", (now, provider, sid))
-                if r["source_state"] != "SOURCE_MISSING":
+                    if sr["missing_since"] is None:
+                        self.con.execute(
+                            "UPDATE sources SET missing_since=?"
+                            " WHERE provider=? AND path=? AND sid=?"
+                            " AND missing_since IS NULL",
+                            (now, provider, sr["path"], sid))
+                if newly_missing:
                     marked.append(sid)
                     # O3: record the episode when it happens.  Once the source
                     # comes back nothing else remembers it was ever gone, and
@@ -858,30 +861,37 @@ class Store:
                             detail={"missing_sources": sorted(
                                 str(sr["path"]) for sr in src_rows)},
                             commit=False)
-                self.con.execute(
-                    "UPDATE sessions SET source_state='SOURCE_MISSING',"
-                    " source_missing_since=COALESCE(source_missing_since, ?)"
-                    " WHERE id=?", (now, sid))
+                if (newly_missing
+                        or r["source_missing_since"] is None):
+                    self.con.execute(
+                        "UPDATE sessions SET source_state='SOURCE_MISSING',"
+                        " source_missing_since=COALESCE(source_missing_since, ?)"
+                        " WHERE id=?", (now, sid))
             else:
-                # at least one source is back: clear both markers.  Per-source
-                # updates instead of a giant IN clause: disk_paths can outrun
-                # SQLite's variable limit at six-figure session counts (O1
-                # found "too many SQL variables" at 100k sources).
+                # At least one source is back. Per-source updates instead of a
+                # giant IN clause: disk_paths can outrun SQLite's variable limit
+                # at six-figure session counts (O1 found "too many SQL
+                # variables" at 100k sources). Only clear a marker that is
+                # actually set; do not touch last_seen on an unchanged scan.
                 for sr in src_rows:
                     if sr["path"] in disk_paths:
+                        if sr["missing_since"] is not None:
+                            self.con.execute(
+                                "UPDATE sources SET last_seen=?, missing_since=NULL"
+                                " WHERE provider=? AND sid=? AND path=?"
+                                " AND missing_since IS NOT NULL",
+                                (now, provider, sid, sr["path"]))
+                    elif sr["missing_since"] is None:
                         self.con.execute(
-                            "UPDATE sources SET last_seen=?, missing_since=NULL"
-                            " WHERE provider=? AND sid=? AND path=?",
+                            "UPDATE sources SET missing_since=?"
+                            " WHERE provider=? AND sid=? AND path=?"
+                            " AND missing_since IS NULL",
                             (now, provider, sid, sr["path"]))
-                    else:
-                        self.con.execute(
-                            "UPDATE sources SET missing_since=COALESCE("
-                            "missing_since, ?) WHERE provider=? AND sid=?"
-                            " AND path=?",
-                            (now, provider, sr["path"], sid))
-                self.con.execute(
-                    "UPDATE sessions SET source_state='ACTIVE_SOURCE',"
-                    " source_missing_since=NULL WHERE id=?", (sid,))
+                if (r["source_state"] != "ACTIVE_SOURCE"
+                        or r["source_missing_since"] is not None):
+                    self.con.execute(
+                        "UPDATE sessions SET source_state='ACTIVE_SOURCE',"
+                        " source_missing_since=NULL WHERE id=?", (sid,))
                 if r["source_state"] == "SOURCE_MISSING":
                     # O3: the return is a timeline fact with nowhere else to
                     # live -- clearing the marker erases the only trace of it.

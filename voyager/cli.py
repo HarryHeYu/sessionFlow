@@ -1202,29 +1202,53 @@ def _watch_sleep(args, store) -> float:
     return interval
 
 
+def _watch_backoff(interval: float, failures: int) -> float:
+    """Bounded exponential backoff for a failing watch loop."""
+    base = max(10.0, float(interval))
+    exponent = min(max(int(failures), 0), 6)
+    return min(base * (2 ** exponent), 3600.0)
+
+
 def cmd_watch(args) -> int:
     """Keep the index in sync automatically: scan on a fixed interval."""
     import time as _time
+    from .watcher_lock import WatcherAlreadyRunning, WatcherLock
     store = Store(args.db)
+    lock = WatcherLock(store.db_path)
+    try:
+        lock.acquire()
+    except WatcherAlreadyRunning as e:
+        store.close()
+        print(f"watch already running: {e}", file=sys.stderr)
+        return 1
     print(f"watching for agent session changes every {max(10, args.interval)}s "
           f"(Ctrl+C to stop)", flush=True)
-    while True:
-        try:
-            args.force = False
-            before = store.stats()
-            cmd_scan(args)
-            after = store.stats()
-            if after["sessions"] != before["sessions"]:
-                print(f"  ↳ {after['sessions'] - before['sessions']:+d} sessions")
-            from .auto import continuity_cycle
-            cyc = continuity_cycle(store, quiet=False)
-            _time.sleep(_watch_sleep(args, store))
-        except KeyboardInterrupt:
-            print("\nwatch stopped")
-            return 0
-        except Exception as e:
-            print(f"  ! scan error: {e}; retrying in {interval}s", file=sys.stderr)
-            _time.sleep(max(10, args.interval))
+    failures = 0
+    try:
+        while True:
+            try:
+                args.force = False
+                before = store.stats()
+                cmd_scan(args)
+                after = store.stats()
+                if after["sessions"] != before["sessions"]:
+                    print(f"  ↳ {after['sessions'] - before['sessions']:+d} sessions")
+                from .auto import continuity_cycle
+                cyc = continuity_cycle(store, quiet=False)
+                failures = 0
+                _time.sleep(_watch_sleep(args, store))
+            except Exception as e:
+                failures += 1
+                delay = _watch_backoff(args.interval, failures)
+                print(f"  ! scan error: {e}; retrying in {delay:.0f}s",
+                      file=sys.stderr)
+                _time.sleep(delay)
+    except KeyboardInterrupt:
+        print("\nwatch stopped")
+        return 0
+    finally:
+        lock.release()
+        store.close()
 
 
 
@@ -3254,7 +3278,12 @@ def main(argv=None) -> int:
         # not a programmer error.  A bare OperationalError used to reach the
         # console as a traceback on ordinary `continue` commands.
         text = str(e).lower()
-        if "readonly" in text or "read-only" in text:
+        if ("database or disk is full" in text or "sqlite_full" in text
+                or "no space left" in text or "enospc" in text):
+            code = "DB_FULL"
+            message = ("index database or disk is full; free disk space before "
+                       "retrying (no partial transaction was committed)")
+        elif "readonly" in text or "read-only" in text:
             code = "DB_READ_ONLY"
             message = ("index database is read-only; restore write permission "
                        "or use a writable --db path")

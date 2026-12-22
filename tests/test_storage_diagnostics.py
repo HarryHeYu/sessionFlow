@@ -52,7 +52,8 @@ def test_basic_diagnostics_reports_observed_fields(tmp_path):
     assert fields["journal_mode"]["status"] == "observed"
     assert fields["page_count"]["status"] == "observed"
     assert fields["freelist_count"]["status"] == "observed"
-    assert report["watcher"]["status"] == "not_checked"
+    assert report["watcher"]["status"] == "observed"
+    assert report["watcher"]["value"] == "stopped"
     assert report["deep"]["status"] == "not_checked"
 
 
@@ -101,6 +102,17 @@ def test_stats_storage_cli(tmp_path, capsys):
 
     assert out["stats"]["sessions"] == 1
     assert out["storage"]["database"]["sessions"]["value"] == 1
+
+
+def test_storage_diagnostics_reports_running_watcher(tmp_path):
+    from voyager.watcher_lock import WatcherLock
+
+    db = _seed_db(tmp_path / "index.db")
+    with WatcherLock(db):
+        report = db_health.storage_diagnostics(db)
+        assert report["watcher"]["status"] == "observed"
+        assert report["watcher"]["value"] == "running"
+        assert "pid=" in report["watcher"]["note"]
 
 
 def test_missing_database_is_not_created(tmp_path):
