@@ -464,6 +464,27 @@ def test_t13_checkpoint_update_appends_new_latest_and_keeps_old(tmp_path, capsys
     assert [i["text"] for i in json.loads(old.state_json)["decisions"]] == ["first"]
 
 
+def test_checkpoint_list_uses_insertion_order_when_timestamps_tie(tmp_path):
+    """A same-tick append must stay newest-first, not depend on a random id."""
+    from voyager.checkpoint import add_checkpoint_schema, checkpoint_list
+
+    db = tmp_path / "tie.db"
+    tid = _make_thread(db, tmp_path)
+    store = Store(db)
+    try:
+        add_checkpoint_schema(store.con)
+        for cid in ("chk_tie:zzzzzzzz", "chk_tie:aaaaaaaa"):
+            store.con.execute(
+                "INSERT INTO checkpoints(id, thread_id, goal, phase, "
+                "created_at, updated_at, state_json) VALUES(?,?,?,?,?,?,?)",
+                (cid, tid, "tie", "analysis", 100.0, 100.0, "{}"))
+        store.con.commit()
+        ids = [cid for cid, _ in checkpoint_list(store, thread_id=tid, limit=10)]
+    finally:
+        store.close()
+    assert ids == ["chk_tie:aaaaaaaa", "chk_tie:zzzzzzzz"]
+
+
 def test_t14_checkpoint_watermark_does_not_drift(tmp_path, capsys):
     db = tmp_path / "watermark.db"
     tid = _make_thread(db, tmp_path)
