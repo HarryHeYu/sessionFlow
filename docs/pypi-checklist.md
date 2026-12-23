@@ -8,7 +8,7 @@ does not create, store or recommend long-lived API tokens.
 
 ```text
 distribution: sessionflow
-version:      1.9.0
+version:      1.8.1
 import:       voyager
 CLI:          voyager
 local state:  ~/.voyager
@@ -86,7 +86,7 @@ Use a new environment. Dependencies may still come from production PyPI:
 python -m pip install \
   --index-url https://test.pypi.org/simple/ \
   --extra-index-url https://pypi.org/simple \
-  "sessionflow[all]==1.9.0"
+  "sessionflow[all]==1.8.1"
 
 voyager --version
 voyager demo
@@ -101,7 +101,7 @@ After the production workflow succeeds:
 
 ```sh
 python -m pip index versions sessionflow
-python -m pip install "sessionflow[all]==1.9.0"
+python -m pip install "sessionflow[all]==1.8.1"
 
 voyager --version
 voyager demo
