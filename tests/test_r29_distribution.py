@@ -23,7 +23,7 @@ def read(relative: str) -> str:
 def test_pyproject_declares_the_final_distribution_identity():
     pyproject = read("pyproject.toml")
     assert re.search(r'^name\s*=\s*"sessionflow"\s*$', pyproject, re.MULTILINE)
-    assert re.search(r'^version\s*=\s*"1\.8\.1"\s*$', pyproject, re.MULTILINE)
+    assert re.search(r'^version\s*=\s*"1\.9\.0"\s*$', pyproject, re.MULTILINE)
     assert re.search(r'^voyager\s*=\s*"voyager\.cli:main"\s*$',
                      pyproject, re.MULTILINE)
     assert re.search(r'^voyager-mcp\s*=\s*"voyager\.mcp_server:main"\s*$',

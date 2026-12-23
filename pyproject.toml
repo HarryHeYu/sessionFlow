@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "sessionflow"
-version = "1.8.1"
+version = "1.9.0"
 description = "Local-first session index and continuity CLI for AI coding agents"
 readme = "README.md"
 requires-python = ">=3.10"
