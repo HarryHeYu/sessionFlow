@@ -23,7 +23,7 @@ def read(relative: str) -> str:
 def test_pyproject_declares_the_final_distribution_identity():
     pyproject = read("pyproject.toml")
     assert re.search(r'^name\s*=\s*"sessionflow"\s*$', pyproject, re.MULTILINE)
-    assert re.search(r'^version\s*=\s*"1\.8\.1"\s*$', pyproject, re.MULTILINE)
+    assert re.search(r'^version\s*=\s*"1\.9\.0"\s*$', pyproject, re.MULTILINE)
     assert re.search(r'^voyager\s*=\s*"voyager\.cli:main"\s*$',
                      pyproject, re.MULTILINE)
     assert re.search(r'^voyager-mcp\s*=\s*"voyager\.mcp_server:main"\s*$',
@@ -107,7 +107,7 @@ def test_maintained_install_family_is_unambiguous():
     readme = read("README.md")
     quickstart = read("docs/QUICKSTART.md")
     for text in (readme, quickstart):
-        assert "sessionFlow.git@v1.8.1" in text
+        assert "sessionFlow.git@v1.9.0" in text
     # The bare PyPI name belongs to an unrelated project.
     for path in ("README.md", "README.zh-CN.md", "docs/QUICKSTART.md"):
         text = read(path)

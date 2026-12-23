@@ -1,4 +1,4 @@
-# Maintenance Guide — sessionFlow v1.8.1
+# Maintenance Guide — sessionFlow v1.9.0
 
 Post-release reference. Nothing here starts new development; it records what is
 known, what is supported, and what a maintainer should check.
@@ -31,13 +31,14 @@ known, what is supported, and what a maintainer should check.
 | Python | 3.10 – 3.13 (CI covers all four on both OS families) |
 | OS | Windows, Linux, macOS. Core CI has **PARTIAL** macOS coverage: package/install smoke on py3.13 is green; the full pytest matrix is not present on macOS. |
 | Agents indexed | Codex, Claude Code, DSH, Grok CLI, ZCode, Kiro, Cursor, Antigravity, OpenCode, WorkBuddy |
-| Distribution | GitHub tag install (`@v1.8.1`). **Not on PyPI** — the name `voyager` there is an unrelated library. |
+| Distribution | GitHub tag install (`@v1.9.0`). **Not on PyPI** — the name `voyager` there is an unrelated library. |
 
 ## Compatibility Matrix
 
 | Core | Plugin | Bridge schema | Notes |
 |---|---|---|---|
-| v1.8.1 | v1.4.1 | 1 | **current released pairing** (tag `v1.8.1`); plugin v1.4.1 has seven tools; minor release with Explainable / Capability-aware Continuation Planning, read-only `--plan` and explicit `--strategy`; no Store schema change; Bridge schema unchanged; Plugin v1.4.0 remains functionally compatible |
+| v1.9.0 | v1.5.0 | 1 | **current released pairing** (tag `v1.9.0`); plugin v1.5.0 has seven tools; minor release with thread-scoped search, optional delta continuation on the read operations, param-level capability tokens and strict context authority (an ambiguous request returns no default continuation); storage operations (`VOYAGER_HOME` / `VOYAGER_DB` / `--db`, read-only diagnostics, watcher lock/backoff, opt-in Codex diff writes default off); two adapter fixes (a DSH session file cut inside a frame, an OpenCode turn that failed); no Store schema change; Bridge schema unchanged; Plugin v1.4.1 remains functionally compatible |
+| v1.8.1 | v1.4.1 | 1 | previous released pairing (tag `v1.8.1`); plugin v1.4.1 has seven tools; minor release with Explainable / Capability-aware Continuation Planning, read-only `--plan` and explicit `--strategy`; no Store schema change; Bridge schema unchanged; Plugin v1.4.0 remains functionally compatible |
 | v1.7.0 | v1.4.1 | 1 | previous released pairing (tag `v1.7.0`); plugin v1.4.1 has seven tools; minor release with WorkThread checkpoints, structured current state and checkpoint-based Delta Continuation; additive Store migration (`state_json`, `through_ts`, `frontier_json`); Bridge schema unchanged; Plugin v1.4.0 remains functionally compatible |
 | v1.6.4 | v1.4.1 | 1 | previous released pairing (tag `v1.6.4`); plugin v1.4.1 has seven tools; backward-compatible patch with additive Codex surface metadata and surface-scoped native resume; no Store/Bridge schema change; Plugin v1.4.0 remains functionally compatible |
 | v1.6.3 | v1.4.1 | 1 | previous released pairing (tag `v1.6.3`); plugin v1.4.1 has seven tools; backward-compatible patch with structured JSON CLI errors, clear read-only/locked DB failures, same-holder lease hardening and `switch --json`; no Store/Bridge schema change; Plugin v1.4.0 remains functionally compatible |
@@ -99,7 +100,7 @@ git archive <previous-tag> | tar -x -C "$SCRATCH/prev"
 `PYTHONPATH`: with it in place, bulk `unlink()` raises and tests fail for a reason
 that has nothing to do with the code.
 
-Core 1.8.1 is **tagged and published** as `v1.8.1`; the published install commands below pin that immutable tag. The steps that follow describe how a *future* release is prepared from a candidate branch — they are the maintained procedure, not a statement that 1.8.1 is unpublished.
+Core 1.9.0 is **tagged and published** as `v1.9.0`; the published install commands below pin that immutable tag. The steps that follow describe how a *future* release is prepared from a candidate branch — they are the maintained procedure, not a statement that 1.9.0 is unpublished.
 
 Release mechanics — the `release` workflow is **automatic**:
 
@@ -183,8 +184,8 @@ kind of operation and `continue` is a write.
 
 ```sh
 # --- stage 1: synthetic only, nothing real is opened ---
-pipx install "sessionflow[all] @ git+https://github.com/HarryHeYu/sessionFlow.git@v1.8.1"
-voyager --version        # must print 1.8.1
+pipx install "sessionflow[all] @ git+https://github.com/HarryHeYu/sessionFlow.git@v1.9.0"
+voyager --version        # must print 1.9.0
 voyager demo             # seeds ~/.voyager/demo.db, separate from the real index
 voyager --db ~/.voyager/demo.db search "authentication"
 voyager --db ~/.voyager/demo.db show codex:demo-auth-01

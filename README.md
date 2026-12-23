@@ -62,13 +62,13 @@ See the [causal continuity protocol](docs/causal-continuity-benchmark.md) and th
 
 | Start here | |
 |---|---|
-| **Install** | `pipx install "sessionflow[all] @ git+https://github.com/HarryHeYu/sessionFlow.git@v1.8.1"` — [details](#install) |
-| **Current release** | [v1.8.1](https://github.com/HarryHeYu/sessionFlow/releases/tag/v1.8.1) · Python ≥ 3.10 · Windows / macOS / Linux |
+| **Install** | `pipx install "sessionflow[all] @ git+https://github.com/HarryHeYu/sessionFlow.git@v1.9.0"` — [details](#install) |
+| **Current release** | [v1.9.0](https://github.com/HarryHeYu/sessionFlow/releases/tag/v1.9.0) · Python ≥ 3.10 · Windows / macOS / Linux |
 | **Verification truth** | [Canonical verification matrix](docs/verification-matrix.md) separates UNIT, INTEGRATION, historical live, R16/R17-only, BLOCKED and NOT VERIFIED claims. |
 | **Maintaining it** | [Known issues, compatibility matrix, release checklist](docs/MAINTENANCE.md) |
 | **Try / feedback** | [5-minute path](docs/TRY-SESSIONFLOW.md) · [issue forms](https://github.com/HarryHeYu/sessionFlow/issues/new/choose) |
 
-> **Current release:** Core 1.8.1 is published as tag `v1.8.1` with wheel and sdist assets. The pins above install that immutable tag. Work still in development lives on `main` or a candidate branch and is never represented here as the published release.
+> **Current release:** Core 1.9.0 is published as tag `v1.9.0` with wheel and sdist assets. The pins above install that immutable tag. Work still in development lives on `main` or a candidate branch and is never represented here as the published release.
 
 ## Verification boundary
 
@@ -141,10 +141,10 @@ Voyager makes that history *one* thing you can query.
 
 ```sh
 # isolated CLI install — no virtualenv juggling (recommended)
-pipx install "sessionflow[all] @ git+https://github.com/HarryHeYu/sessionFlow.git@v1.8.1"
+pipx install "sessionflow[all] @ git+https://github.com/HarryHeYu/sessionFlow.git@v1.9.0"
 
 # or with pip (user-level); `python -m pip` on Windows, where `pip` may not be on PATH
-python -m pip install "sessionflow[all] @ git+https://github.com/HarryHeYu/sessionFlow.git@v1.8.1"
+python -m pip install "sessionflow[all] @ git+https://github.com/HarryHeYu/sessionFlow.git@v1.9.0"
 ```
 
 **Voyager is not yet published on PyPI.** The `voyager` name there belongs to an
@@ -154,13 +154,13 @@ PyPI distribution name is `sessionflow`; see the
 [distribution contract](docs/distribution.md). The maintained install command
 changes only after the production package has been verified.
 
-The `@v1.8.1` pins the currently published release tag, which is what makes a
+The `@v1.9.0` pins the currently published release tag, which is what makes a
 reinstall reproducible and is what the released DSH plugin recommends. Drop the
-`@v1.8.1` to follow `main` (which may carry unpublished changes) instead. Check the
+`@v1.9.0` to follow `main` (which may carry unpublished changes) instead. Check the
 installed version with:
 
 ```sh
-voyager --version        # must print 1.8.1
+voyager --version        # must print 1.9.0
 ```
 
 > **Upgrading from v1.2.0 (or v1.1.0) needs no migration.** Your index is read as-is: no
@@ -168,24 +168,27 @@ voyager --version        # must print 1.8.1
 > own speed. Rolling back is safe because nothing was migrated — v1.1.0 reads
 > the same database and ignores the extra index.
 
-> **Core 1.8.1 is the current published release.** It ships Explainable /
-> Capability-aware Continuation Planning. `switch`, `continue` and `handoff`
-> can produce a read-only plan with the selected action, context mode, reason
-> codes, warnings and expected side effects before execution. `--strategy`
-> makes an action explicit, and explicit actions refuse when their hard gates
-> fail instead of silently changing transport. `--plan` never scans providers,
-> writes the Store, acquires a lease, writes a bundle or transcript, writes to
-> a provider, or launches an agent. The change list is under `[1.8.1]` in
-> `CHANGELOG.md` and `docs/releases/v1.8.1.md`; the recommended DSH plugin
-> release remains v1.4.1 (v1.4.0 remains functionally compatible).
+> **Core 1.9.0 is the current published release.** It adds thread-scoped
+> search (`--thread`), optional delta continuation on the read operations and
+> param-level capability tokens, and it does not pick a thread for you: when a
+> repository has more than one active WorkThread, `current_work` returns the
+> candidates instead of a default continuation. It also documents the data
+> directory (`VOYAGER_HOME` / `VOYAGER_DB` / explicit `--db`), adds read-only
+> storage diagnostics (`voyager db storage`), a per-database watcher lock with
+> failure backoff, and an opt-in Codex-only diff write path that is off by
+> default and adds no schema. Two adapter defects are fixed: a DSH session file
+> cut inside a frame is reported instead of being indexed as an empty session,
+> and an OpenCode turn that failed is indexed. The change list is under
+> `[1.9.0]` in `CHANGELOG.md` and `docs/releases/v1.9.0.md`; the recommended
+> DSH plugin release is v1.5.0 (v1.4.1 remains functionally compatible).
 
 `[all]` = DSH support (`zstandard`) + MCP server (`mcp`). The two are
 optional and only needed for those features:
 
 ```sh
-pip install "sessionflow @ git+https://github.com/HarryHeYu/sessionFlow.git@v1.8.1"          # core
-pip install "sessionflow[dsh] @ git+https://github.com/HarryHeYu/sessionFlow.git@v1.8.1"     # + DSH
-pip install "sessionflow[mcp] @ git+https://github.com/HarryHeYu/sessionFlow.git@v1.8.1"     # + MCP server
+pip install "sessionflow @ git+https://github.com/HarryHeYu/sessionFlow.git@v1.9.0"          # core
+pip install "sessionflow[dsh] @ git+https://github.com/HarryHeYu/sessionFlow.git@v1.9.0"     # + DSH
+pip install "sessionflow[mcp] @ git+https://github.com/HarryHeYu/sessionFlow.git@v1.9.0"     # + MCP server
 ```
 
 Working on Voyager itself:
@@ -730,8 +733,12 @@ context — it is **not** native resume, and no resume command, startup hook or
 transcript writer exists for it. All three shapes are covered by synthetic
 fixtures (`tests/test_opencode.py`); discovery and message mapping were also
 observed once on a real v2.0.29 install, recorded in
-`docs/audits/2026-11-opencode-v20x-real-gate.md`. That is one install on one
-platform, so native resume and cross-agent continuation stay unverified. Set
+`docs/audits/2026-11-opencode-v20x-real-gate.md`. A second real read, on the
+build `npm install -g opencode-ai@latest` gave on 2026-12-19 (version 1.19.6,
+which writes the pre-v2 layout), covered four sessions including a tool call
+and a failed turn; the project's releases were on a v2 line (v2.6.4) whose
+database has not been read. Those are two installs on one platform (Windows),
+so native resume and cross-agent continuation stay unverified. Set
 `VOYAGER_OPENCODE_DB` to point at a specific database.
 
 WorkBuddy desktop conversations are indexed **read-only** from the JSONL files
@@ -757,7 +764,7 @@ DeepSeek Harness integration: <https://github.com/HarryHeYu/dsh-sessionflow>
 plugin that exposes search, current work, continuation, merge and evidence
 verification as seven `sessionflow_*` tools, so a DSH agent can pick up work
 from Codex, Claude Code, Grok and the rest without leaving the harness. Its
-current release is **plugin v1.4.1**, tested against **core v1.8.1** over
+current release is **plugin v1.5.0**, tested against **core v1.9.0** over
 **bridge schema 1** — the two repos are versioned independently, and the schema
 is what actually binds them.
 

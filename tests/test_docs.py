@@ -479,11 +479,11 @@ class TestMaintenanceGuide(unittest.TestCase):
         rows = self.rows()
         self.assertTrue(rows, "no compatibility rows found in MAINTENANCE.md")
         self.assertEqual(
-            rows[0][:3], ["v1.8.1", "v1.4.1", "1"],
+            rows[0][:3], ["v1.9.0", "v1.5.0", "1"],
             "the first compatibility row must name the current released pairing")
         self.assertIn(
             "seven", rows[0][3].lower(),
-            "the current row must state that plugin v1.4.1 has seven tools")
+            "the current row must state that plugin v1.5.0 has seven tools")
 
     def test_historical_pairings_are_still_listed(self):
         pairs = {(row[0], row[1]) for row in self.rows()}
@@ -551,17 +551,17 @@ class TestMaintenanceGuide(unittest.TestCase):
         self.assertIn("full pytest matrix is not present on macOS", row)
         self.assertNotIn("**not in CI**", row)
 
-class TestCoreV181ReleaseCandidate(unittest.TestCase):
-    """V181: the candidate tree must tell one coherent 1.8.1 story.
+class TestCoreV190ReleaseCandidate(unittest.TestCase):
+    """V190: the candidate tree must tell one coherent 1.9.0 story.
 
     These checks deliberately stay true in both states of the two-phase
-    release: before the tag the maintained pins still name v1.8.0, and after
-    the final pin patch they name v1.8.1. They pin the facts that must not
+    release: before the tag the maintained pins still name v1.8.1, and after
+    the final pin patch they name v1.9.0. They pin the facts that must not
     drift while the release is being prepared.
     """
 
-    VERSION = "1.8.1"
-    PREVIOUS = "1.8.0"
+    VERSION = "1.9.0"
+    PREVIOUS = "1.8.1"
 
     def test_package_version_is_the_candidate(self):
         text = (ROOT / "pyproject.toml").read_text(encoding="utf-8")
@@ -574,23 +574,24 @@ class TestCoreV181ReleaseCandidate(unittest.TestCase):
         headings = re.findall(r"^## \[([^\]]+)\]", text, re.M)
         self.assertEqual(
             headings.count(self.VERSION), 1,
-            "1.8.1 must appear as exactly one CHANGELOG section")
+            "1.9.0 must appear as exactly one CHANGELOG section")
         released = [h for h in headings if h.lower() != "unreleased"]
         self.assertTrue(released, "no released heading in CHANGELOG")
         self.assertEqual(released[0], self.VERSION,
-                         "the newest released section must be 1.8.1")
+                         "the newest released section must be 1.9.0")
 
     def test_release_notes_name_the_candidate_and_its_boundaries(self):
         notes = ROOT / "docs" / "releases" / ("v%s.md" % self.VERSION)
         self.assertTrue(notes.is_file(), "%s is missing" % notes.name)
         text = notes.read_text(encoding="utf-8")
         for phrase in (
-            "# Release v1.8.1",
-            "Distribution & First-use Experience",
-            "not change the Continuity Engine",
-            "The import package remains `voyager`",
+            "# Release v1.9.0",
+            "returns no default continuation",
+            "It is a minor release with **one behaviour change on",
             "Bridge schema remains `1`",
-            "Plugin v1.4.1",
+            "Plugin v1.5.0",
+            "Not verified:",
+            "Nothing is redacted",
         ):
             self.assertIn(phrase, text, "release notes lost: %s" % phrase)
 
@@ -613,9 +614,9 @@ class TestCoreV181ReleaseCandidate(unittest.TestCase):
                          "all maintained install pins must agree with the "
                          "compatibility matrix")
         if published == self.VERSION:
-            self.assertIn("| v1.8.1 | v1.4.1 | 1 |", guide)
+            self.assertIn("| v1.9.0 | v1.5.0 | 1 |", guide)
         else:
-            self.assertIn("| v1.8.0 | v1.4.1 | 1 |", guide)
+            self.assertIn("| v1.8.1 | v1.4.1 | 1 |", guide)
 
     def test_bridge_schema_is_still_one(self):
         core = (ROOT / "voyager" / "api.py").read_text(encoding="utf-8")
