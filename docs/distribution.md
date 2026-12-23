@@ -17,7 +17,7 @@ remains the immutable GitHub tag documented in `README.md`.
 | CLI executable | `voyager` | `voyager --version`, `voyager demo` — unchanged |
 | Secondary CLI | `voyager-mcp` | unchanged |
 | Local state directory | `~/.voyager` | unchanged; DB schema unchanged |
-| Release version | `1.8.1` | packaging/onboarding patch on `v1.8.0` |
+| Release version | `1.9.0` | minor release on `v1.8.1`: thread-scoped search, delta on the read operations, strict context authority, storage operations, two adapter fixes |
 | Bridge schema | `1` | unchanged |
 | Provider IDs / session IDs | unchanged | unchanged |
 
@@ -71,8 +71,8 @@ distribution-name fallbacks ordered `sessionflow` then legacy `voyager`.
 Until production PyPI publication:
 
 ```sh
-pipx install "sessionflow[all] @ git+https://github.com/HarryHeYu/sessionFlow.git@v1.8.1"
-python -m pip install "sessionflow[all] @ git+https://github.com/HarryHeYu/sessionFlow.git@v1.8.1"
+pipx install "sessionflow[all] @ git+https://github.com/HarryHeYu/sessionFlow.git@v1.9.0"
+python -m pip install "sessionflow[all] @ git+https://github.com/HarryHeYu/sessionFlow.git@v1.9.0"
 ```
 
 A bare `pip install voyager` is never a sessionFlow install instruction.
@@ -100,7 +100,7 @@ The immutable tag install remains a supported fallback and reproducible legacy
 path for at least one release cycle after PyPI publication:
 
 ```sh
-pipx install "sessionflow[all] @ git+https://github.com/HarryHeYu/sessionFlow.git@v1.8.1"
+pipx install "sessionflow[all] @ git+https://github.com/HarryHeYu/sessionFlow.git@v1.9.0"
 ```
 
 GitHub Release wheel/sdist assets remain published. PyPI and GitHub Release are
