@@ -144,6 +144,15 @@ def test_missing_database_is_not_created(tmp_path):
     assert not db.exists()
 
 
+def test_deep_on_missing_database_does_not_crash(tmp_path):
+    db = tmp_path / "missing.db"
+    report = db_health.storage_diagnostics(db, deep=True, budget_ms=2000)
+    assert report["deep"]["status"] == "unavailable"
+    assert report["deep"]["note"] == "database not found"
+    assert not db.exists()
+    assert cli_mod.main(["--db", str(db), "db", "storage", "--json", "--deep"]) == 0
+
+
 def test_old_schema_is_not_migrated_or_initialized(tmp_path):
     db = tmp_path / "old.db"
     con = sqlite3.connect(str(db))

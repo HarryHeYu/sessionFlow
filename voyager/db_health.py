@@ -629,7 +629,6 @@ def storage_diagnostics(db_path: Optional[Path] = None, *, deep: bool = False,
     # SQLite itself can interrupt a long dbstat scan between VM steps; checking
     # only between Python queries let the first cold-cache probe overrun the
     # budget. The handler is installed for this call only and removed below.
-    con.set_progress_handler(_past_budget, 10000)
     deep_report = report["deep"]
     if con is None:
         if not exists:
@@ -639,6 +638,7 @@ def storage_diagnostics(db_path: Optional[Path] = None, *, deep: bool = False,
             deep_report["status"] = "unavailable"
             deep_report["note"] = "database could not be opened read-only"
         return report
+    con.set_progress_handler(_past_budget, 10000)
 
     try:
         if time.monotonic() > deadline:
