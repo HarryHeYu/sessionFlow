@@ -42,6 +42,14 @@ verified anywhere".
 | Hook evidence fails safe | UNIT VERIFIED (R30.1) | `UNIT` | A lone-surrogate or non-UTF-8 cwd no longer crashes a session-start handler before injection, and a failed evidence write never blocks it. Verified with synthetic payloads and an isolated CJK workspace path. |
 | Antigravity startup hook | UNIT VERIFIED; live continuity NOT VERIFIED | `UNIT` | Handler covered by tests. On the verification machine the evidence table holds many `HOOK_TRIGGERED` chains and **no** recorded emission as of 2026-12-12. R30.1 fixed a crash and a missing evidence call in that handler; no live Antigravity run has been observed since, and none is claimed. |
 
+| R31 Full/Delta engineering integration | INTEGRATION VERIFIED | `INTEGRATION` + `UNIT` | R31 bidirectional continuation engineering; no live model completion claim. |
+| R32 / R37 / R39 isolated DSH `sdk-minimal` runtime | INTEGRATION VERIFIED (7/7 tools registered, 10/10 and 12/12 calls, no model) | `INTEGRATION` | Isolated host, no model provider; tool registration and non-model contract calls only, not model-visible input. |
+| R34 authority refusal / Provenance-bound State Notes | UNIT + INTEGRATION VERIFIED | `UNIT` + `INTEGRATION` | DISAMBIGUATION refusal and provenance-bound notes; no live model claim. |
+| R35 capability-gated delta / thread_id | UNIT + INTEGRATION VERIFIED | `UNIT` + `INTEGRATION` | Capability gating on the seven-tool surface; no live model claim. |
+| R38 storage reliability | INTEGRATION + UNIT VERIFIED | `INTEGRATION` + `UNIT` | WAL / low-disk / 102 MiB synthetic DB / diagnostics; see `r38-delivery/runtime-acceptance.md`. |
+| R38-Delivery installed artifact acceptance | INSTALL VERIFIED + L2 INTEGRATION (7/7, 10/10) | `INSTALL-ONLY` + `INTEGRATION` | Installed `dsh-sessionflow-1.5.0.tgz` on isolated DSH `sdk-minimal` host; no model. |
+| R39 real-task benchmark & L1/L2 delivery | UNIT/INTEGRATION VERIFIED (delivery only); L3 NOT VERIFIED | `UNIT` + `INTEGRATION` | 28 tasks / 22 families, B0–B7, real tokenizer; no model effect claim. |
+
 ## Evidence-table reading (2026-12-12)
 
 The rows above are dated records. The other source is `voyager verify

@@ -294,7 +294,7 @@ eight hex characters, not a signature, and the source check compares `mtime` and
 ## 8. Continue inside DeepSeek Harness (1 min, optional)
 
 ```sh
-dsh plugin --profile web add github:HarryHeYu/dsh-sessionflow
+dsh plugin --profile web add github:HarryHeYu/dsh-sessionflow#v1.5.0
 ```
 
 pnpm blocks build scripts for git-hosted packages until you allow them. The first
@@ -419,7 +419,7 @@ calling the install healthy. Run `scan` (or `demo`) first.
 
 Version relationship: the core and the plugin are **versioned independently** —
 this page installs the published core **v1.9.0**, and the corresponding published
-plugin is **v1.4.1**. They
+plugin is **v1.5.0**. They
 are not required to share a number; what binds them is **bridge schema 1**, which
 the plugin declares and the core reports (`voyager integration-info --json`). A
 newer core that kept the schema would need no plugin release, and the plugin
