@@ -184,3 +184,91 @@ def test_cli_integrate_uninstall_dry_run(claude_home, capsys):
 def test_cli_integrate_uninstall_invalid_provider_exit_2(capsys):
     rc = main(["integrate", "uninstall", "not-a-provider"])
     assert rc == 2
+
+
+# --- non-PROVIDER_CONFIG hook config detection (fix false configured=-) ------
+
+def test_antigravity_hook_file_detected_despite_unregistered_status_row(tmp_path):
+    home = tmp_path / "home"
+    cfg = home / ".gemini" / "config" / "hooks.json"
+    cfg.parent.mkdir(parents=True)
+    cfg.write_text(json.dumps({
+        "voyager-continuity": {"PreInvocation": [
+            {"type": "command",
+             "command": "C:/Python314/python.exe E:/code/voyager/voyager/integrations/antigravity_session_start.py",
+             "timeout": 30}]}
+    }), encoding="utf-8")
+    db = tmp_path / "idx.db"
+    Store(db).close()
+    before = db.read_bytes()
+
+    row = check_integration_status(providers=["antigravity"], home=home)[0]
+    # Precondition: status_row itself is blind to hooks.json for antigravity.
+    assert row["hook"]["registered"] is False
+    assert row["startup_status"] == "N"
+
+    chain = compute_chain("antigravity", row, home=home, db_path=db)
+    assert chain["configured"]["ok"] is True
+    assert chain["line"].startswith("installed=Y -> configured=Y")
+    assert any("hooks.json" in str(x) for x in chain["configured"]["evidence"])
+    assert db.read_bytes() == before
+
+
+@pytest.mark.parametrize("payload_text", [
+    "",                                  # 0-byte file on this machine
+    "{not json",                         # truncated JSON
+    '{"other-hook": {"PreInvocation": [{"command": "voyager"}]}}',
+    '{"voyager-continuity": {"PreInvocation": []}}',
+])
+def test_antigravity_hook_file_negative_controls(tmp_path, payload_text):
+    home = tmp_path / "home"
+    cfg = home / ".gemini" / "config" / "hooks.json"
+    cfg.parent.mkdir(parents=True)
+    cfg.write_text(payload_text, encoding="utf-8")
+    db = tmp_path / "idx.db"
+    Store(db).close()
+    row = {"provider": "antigravity", "startup_status": "N",
+           "hook": {"registered": False}, "mcp": {"registered": False},
+           "skill": {"installed": False}}
+    chain = compute_chain("antigravity", row, home=home, db_path=db)
+    assert chain["configured"]["ok"] is False
+
+
+def test_cursor_and_zcode_hook_file_detection_controls(tmp_path):
+    db = tmp_path / "idx.db"
+    Store(db).close()
+    base_row = lambda p: {"provider": p, "startup_status": "N",
+                          "hook": {"registered": False}, "mcp": {"registered": False},
+                          "skill": {"installed": False}}
+
+    # Cursor: unrelated command must NOT count as Voyager.
+    cur = tmp_path / ".cursor" / "hooks.json"
+    cur.parent.mkdir(parents=True)
+    cur.write_text(json.dumps({"version": 1, "hooks": {"sessionStart": [{"command": "echo hello"}]}}), encoding="utf-8")
+    assert compute_chain("cursor", base_row("cursor"), home=tmp_path, db_path=db)["configured"]["ok"] is False
+    cur.write_text(json.dumps({"version": 1, "hooks": {"sessionStart": [{"command": "python E:/code/voyager/voyager/integrations/cursor_session_start.py"}]}}), encoding="utf-8")
+    assert compute_chain("cursor", base_row("cursor"), home=tmp_path, db_path=db)["configured"]["ok"] is True
+
+    # ZCode: hooks.enabled=false disables hooks even when SessionStart is listed.
+    zc = tmp_path / ".zcode" / "cli" / "config.json"
+    zc.parent.mkdir(parents=True)
+    zc.write_text(json.dumps({"hooks": {"enabled": False, "events": {
+        "SessionStart": [{"hooks": [{"type": "command", "command": "python E:/code/voyager/voyager/integrations/zcode_session_start.py"}]}]}}}), encoding="utf-8")
+    assert compute_chain("zcode", base_row("zcode"), home=tmp_path, db_path=db)["configured"]["ok"] is False
+    zc.write_text(json.dumps({"hooks": {"enabled": True, "events": {
+        "SessionStart": [{"hooks": [{"type": "command", "command": "python E:/code/voyager/voyager/integrations/zcode_session_start.py"}]}]}}}), encoding="utf-8")
+    assert compute_chain("zcode", base_row("zcode"), home=tmp_path, db_path=db)["configured"]["ok"] is True
+
+
+def test_kiro_project_scoped_hooks_not_claimed_as_global(tmp_path):
+    (tmp_path / ".kiro" / "hooks").mkdir(parents=True)
+    (tmp_path / ".kiro" / "hooks" / "voyager.json").write_text("{}", encoding="utf-8")
+    db = tmp_path / "idx.db"
+    Store(db).close()
+    row = {"provider": "kiro", "startup_status": "N",
+           "hook": {"registered": False}, "mcp": {"registered": False},
+           "skill": {"installed": False}}
+    chain = compute_chain("kiro", row, home=tmp_path, db_path=db)
+    # kiro hooks are per-project (.kiro/hooks/<id>.json); health chain does not
+    # know cwd here and must not claim global registration from home dir alone.
+    assert chain["configured"]["ok"] is False

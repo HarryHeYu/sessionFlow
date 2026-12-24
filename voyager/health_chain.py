@@ -13,6 +13,7 @@ Rules:
 
 from __future__ import annotations
 
+import json
 import shutil
 import sqlite3
 from pathlib import Path
@@ -54,6 +55,50 @@ def _tables(con: sqlite3.Connection) -> set:
     return {r[0] for r in rows}
 
 
+def _hook_file_registered(provider: str, home: Path) -> Optional[str]:
+    """Evidence string when a global hook file under *home* registers Voyager.
+
+    Read-only; returns None for missing/empty/malformed files, non-matching hook
+    names, disabled ZCode hooks, and project-scoped providers (kiro).
+    """
+    try:
+        from .capability_matrix import HOOK_CONFIG_PATHS
+        cfg_rel = HOOK_CONFIG_PATHS.get(provider)
+        if not cfg_rel or cfg_rel.startswith("."):
+            return None
+        rel = cfg_rel[2:] if cfg_rel.startswith("~/") else cfg_rel
+        path = home / rel
+        if not path.is_file():
+            return None
+        data = json.loads(path.read_text(encoding="utf-8"))
+    except Exception:
+        # File removed mid-read, permission error, OSError or JSON ValueError.
+        return None
+    if not isinstance(data, dict):
+        return None
+    if provider == "antigravity":
+        entry = data.get("voyager-continuity")
+        if (isinstance(entry, dict)
+                and isinstance(entry.get("PreInvocation"), list)
+                and entry["PreInvocation"]):
+            return str(path) + " (voyager-continuity.PreInvocation)"
+    elif provider == "cursor":
+        hooks = data.get("hooks")
+        sess = hooks.get("sessionStart") if isinstance(hooks, dict) else None
+        if isinstance(sess, list) and any(
+                "voyager" in json.dumps(h, ensure_ascii=False).lower() for h in sess):
+            return str(path) + " (hooks.sessionStart)"
+    elif provider == "zcode":
+        hooks = data.get("hooks")
+        if isinstance(hooks, dict) and hooks.get("enabled") is True:
+            events = hooks.get("events")
+            sess = events.get("SessionStart") if isinstance(events, dict) else None
+            if isinstance(sess, list) and any(
+                    "voyager" in json.dumps(h, ensure_ascii=False).lower() for h in sess):
+                return str(path) + " (hooks.events.SessionStart)"
+    return None
+
+
 def _count(con: Optional[sqlite3.Connection], sql: str, args: tuple) -> Optional[int]:
     if con is None:
         return None
@@ -89,6 +134,16 @@ def compute_chain(provider: str, status_row: Dict[str, Any],
     }
 
     hook_reg = bool((status_row.get("hook") or {}).get("registered"))
+    hook_file_ev = None
+    if not hook_reg:
+        # `check_integration_status` only inspects hook registration for the
+        # four PROVIDER_CONFIG providers; for antigravity/cursor/zcode its
+        # status_row defaults to hook.registered=False even when a global hook
+        # file is installed. Reuse HOOK_CONFIG_PATHS but resolve strictly under
+        # *home* (never expanduser to the real HOME) and check file contents.
+        hook_file_ev = _hook_file_registered(provider, home)
+        if hook_file_ev:
+            hook_reg = True
     mcp_reg = bool((status_row.get("mcp") or {}).get("registered"))
     skill_inst = bool((status_row.get("skill") or {}).get("installed"))
     start = status_row.get("startup_status", "N")
@@ -97,6 +152,8 @@ def compute_chain(provider: str, status_row: Dict[str, Any],
                                   ("skill", skill_inst))
         if flag
     ] + (["startup=" + start] if start in ("Y", "H", "A") else [])
+    if hook_file_ev:
+        configured_parts.append("hook_file:" + hook_file_ev)
     configured = {
         "ok": bool(configured_parts),
         "evidence": configured_parts or "nothing configured",
