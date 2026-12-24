@@ -272,3 +272,46 @@ def test_kiro_project_scoped_hooks_not_claimed_as_global(tmp_path):
     # kiro hooks are per-project (.kiro/hooks/<id>.json); health chain does not
     # know cwd here and must not claim global registration from home dir alone.
     assert chain["configured"]["ok"] is False
+
+
+def test_uninstall_backs_up_grok_hook_and_rules_for_real_rollback(tmp_path):
+    home = tmp_path / "home"
+    hooks = home / ".grok" / "hooks"
+    hooks.mkdir(parents=True)
+    hook_json = hooks / "voyager.json"
+    hook_cmd = hooks / "voyager-session-start.cmd"
+    rules = home / ".grok" / "rules" / "voyager-continuation.md"
+    rules.parent.mkdir(parents=True)
+    hook_json.write_bytes(b'{"hooks":{"SessionStart":[]}}\r\n')
+    hook_cmd.write_bytes(b'@echo off\r\nexit /b 0\r\n')
+    rules_bytes = b"<!-- voyager:continuation-context -->\r\nkeep me\r\n"
+    rules.write_bytes(rules_bytes)
+
+    res = uninstall_integration("grok", home=home)  # real GrokIntegration.remove()
+    assert res["status"] == "removed"
+    assert res["hook"]["status"] == "removed"
+    assert not hook_json.exists() and not hook_cmd.exists() and not rules.exists()
+
+    by_orig = {b["original"]: b["backup"] for b in res["backups"]}
+    for p in (hook_json, hook_cmd, rules):
+        assert str(p) in by_orig, f"missing uninstall backup for {p}"
+        assert Path(by_orig[str(p)]).is_file()
+    # User can restore via the reported backups mapping (manual rollback).
+    for p in (hook_json, hook_cmd, rules):
+        p.parent.mkdir(parents=True, exist_ok=True)
+        p.write_bytes(Path(by_orig[str(p)]).read_bytes())
+    assert hook_json.read_bytes() == b'{"hooks":{"SessionStart":[]}}\r\n'
+    assert rules.read_bytes() == rules_bytes
+
+
+def test_uninstall_prebacks_claude_and_codex_hook_files(tmp_path):
+    home = tmp_path / "home"
+    (home / ".claude").mkdir(parents=True)
+    (home / ".codex").mkdir(parents=True)
+    install_integration("claude", home=home)
+    install_integration("codex", home=home)
+
+    res_c = uninstall_integration("claude", home=home)
+    assert any(b["original"].endswith("settings.json") for b in res_c["backups"])
+    res_x = uninstall_integration("codex", home=home)
+    assert any(b["original"].endswith("hooks.json") for b in res_x["backups"])

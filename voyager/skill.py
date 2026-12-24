@@ -650,7 +650,7 @@ def uninstall_integration(provider: str, home: Optional[Path] = None,
       user-modified SKILL.md is KEPT (``status: kept_modified``) unless
       ``force=True``.
     - Every file we edit or unlink is first backed up into
-      ``<home>/.voyager-uninstall-backups/<timestamp>/`` and reported under
+      ``<home>/.voyager-uninstall-backups/<provider>-<timestamp>/`` and reported under
       ``backups`` so a mistaken uninstall can be rolled back by hand.
     - ``dry_run=True`` reports every action and touches nothing on disk.
     - Native hooks are removed for claude, codex AND grok (grok used to be
@@ -787,6 +787,26 @@ def uninstall_integration(provider: str, home: Optional[Path] = None,
         if dry_run:
             result["hook"] = {"status": "would-remove"}
         else:
+            # Pre-backup the hook configs/rules that remove() edits or unlinks.
+            # GrokIntegration.remove() unlinks voyager.json and clears the
+            # generated rules file without backing them up itself; Claude/Codex
+            # keep their own internal .bak too, but reporting originals here
+            # makes `result["backups"]` sufficient for one-place rollback.
+            if provider == "claude":
+                pre_hook_files = [home / ".claude" / "settings.json"]
+            elif provider == "codex":
+                pre_hook_files = [home / ".codex" / "hooks.json",
+                                  home / ".codex" / "AGENTS.md"]
+            else:  # grok
+                from .integrations.grok_native import RULES_FILENAME, rules_dir
+                pre_hook_files = [
+                    home / ".grok" / "hooks" / "voyager.json",
+                    home / ".grok" / "hooks" / "voyager-session-start.cmd",
+                    rules_dir(home) / RULES_FILENAME,
+                ]
+            for hf in pre_hook_files:
+                if hf.is_file():
+                    _backup(hf)
             import importlib
             mod = importlib.import_module(mod_name, __package__)
             inst = getattr(mod, cls_name)(home=home)

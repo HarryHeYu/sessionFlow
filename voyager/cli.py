@@ -3194,7 +3194,9 @@ def build_parser() -> argparse.ArgumentParser:
     # voyager integrate status
     istp = isp.add_parser("status", help="check integration status for providers")
     istp.add_argument("providers", nargs="*", default=None,
-                      help="providers to check; omit for all")
+                      help="providers to check (codex/claude/grok/zcode/cursor/"
+                           "kiro/antigravity/dsh); omit for the 4 "
+                           "integrate-install providers")
     istp.add_argument("--home", help="override HOME for paths (testing)")
     istp.add_argument("--json", action="store_true")
     istp.add_argument("--deep", action="store_true",
