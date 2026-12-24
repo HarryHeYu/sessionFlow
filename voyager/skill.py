@@ -768,9 +768,13 @@ def check_integration_status(providers: Optional[List[str]] = None,
     results = []
     
     for provider in targets:
+        # `cmd_integrate_status` accepts eight providers but `integrate
+        # install` only exists for the four in PROVIDER_CONFIG.  Asking about
+        # the other four must answer "nothing registered", not KeyError.
+        cfg = PROVIDER_CONFIG.get(provider, {})
         status = {
             "provider": provider,
-            "installed": PROVIDER_CONFIG[provider]["name"],
+            "installed": cfg.get("name", provider),
             "skill": {"available": False, "installed": False, "path": None},
             "mcp": {"available": False, "registered": False, "message": ""},
             "bootstrap": {"available": False, "status": None},
@@ -789,7 +793,7 @@ def check_integration_status(providers: Optional[List[str]] = None,
             status["skill"]["path"] = str(target)
         
         # Check MCP registration
-        has_mcp = PROVIDER_CONFIG[provider]["mcp_enabled"]
+        has_mcp = bool(cfg.get("mcp_enabled"))
         if has_mcp:
             status["mcp"]["available"] = True
             mcp_support, mcp_msg = _check_mcp_support(provider, home)
