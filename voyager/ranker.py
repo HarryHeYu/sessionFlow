@@ -242,11 +242,12 @@ def extract_candidate_facts(store: Store, session_rows: List[Any]) -> List[Candi
 
             key = (fact.kind, " ".join(fact.text.split()).lower())
             if key in seen:
-                # duplicate body: keep the earlier fact but fold the ts forward
-                prev = facts[seen[key]]
-                if fact.ts and (prev.ts or 0) < fact.ts:
-                    facts[seen[key]] = prev.__class__(**{
-                        **prev.__dict__, "ts": fact.ts})
+                # Duplicate body: keep the earliest occurrence unchanged. Its
+                # ``ts`` must stay the timestamp of the event ``provenance``
+                # points to -- folding ts forward to a later duplicate while
+                # retaining the earlier provenance creates a hybrid event that
+                # contradicts itself and can promote an old failure above
+                # genuinely newer evidence (R39 CE1).
                 continue
             seen[key] = len(facts)
             facts.append(fact)

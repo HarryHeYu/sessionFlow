@@ -247,7 +247,8 @@ def bundle_preview(db: Optional[Path] = None,
             checkpoint_id=delta_info["checkpoint_id"],
             state=delta_info["state"],
             delta_events=delta_info["events"],
-            goal=goal)
+            goal=goal,
+            frontier=delta_info.get("frontier"))
         delta_meta["effective_context_mode"] = "delta"
     else:
         bundle = build_continuation_bundle(store, rows, goal=goal, thread=tid)

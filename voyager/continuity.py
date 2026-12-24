@@ -820,13 +820,28 @@ def build_continuation_bundle(
     tid = None
     if thread is not None:
         tid = thread["id"] if hasattr(thread, "keys") else str(thread)
+    # One git probe for the whole bundle (CE2 + live snapshot section). The
+    # observed HEAD is passed to render_bundle_section so the checkpoint's
+    # historical HEAD can be compared without a second subprocess call.
+    repo_hint = None
+    if thread is not None and hasattr(thread, "keys"):
+        repo_hint = _l0_get(thread, "repo_root")
+    if not repo_hint:
+        for r in reversed(session_rows or ()):
+            repo_hint = _l0_get(r, "repo_root") or _l0_get(r, "cwd")
+            if repo_hint:
+                break
+    git_info = get_git_snapshot(repo_hint) if live_git else None
+    live_head = (git_info["commit"] or None) if git_info else None
     cp_section = ""
     if checkpoint_state is not None:
-        cp_section = render_bundle_section(checkpoint_state, "explicit").strip()
+        cp_section = render_bundle_section(checkpoint_state, "explicit",
+                                           live_head=live_head).strip()
     elif tid is not None:
         cp_id, cp_state, cp_meta = latest_checkpoint_state(store, tid)
         if cp_state is not None:
-            cp_section = render_bundle_section(cp_state, cp_id, cp_meta).strip()
+            cp_section = render_bundle_section(cp_state, cp_id, cp_meta,
+                                               live_head=live_head).strip()
 
     def header_lines() -> List[str]:
         return ["# Continuation Bundle", ""]
@@ -1038,22 +1053,19 @@ def build_continuation_bundle(
         L.append("")
 
     # ---- 4. Live git snapshot -------------------------------------------
-    if live_git:
-        repo_hint = latest_row["repo_root"] or latest_row["cwd"]
-        git_info = get_git_snapshot(repo_hint)
-        if git_info["is_git"]:
-            L.append("## Current repository state (live snapshot)")
-            L.append("")
-            L.append(f"- Git Branch: `{git_info['branch']}`")
-            if git_info["commit"]:
-                L.append(f"- HEAD Commit: `{git_info['commit']}`")
-            if git_info["dirty_count"] == 0:
-                L.append("- Working Tree: clean")
-            else:
-                L.append(f"- Working Tree: {git_info['dirty_count']} uncommitted change(s)")
-                for df in git_info["dirty_files"]:
-                    L.append(f"  `{df}`")
-            L.append("")
+    if git_info is not None and git_info["is_git"]:
+        L.append("## Current repository state (live snapshot)")
+        L.append("")
+        L.append(f"- Git Branch: `{git_info['branch']}`")
+        if git_info["commit"]:
+            L.append(f"- HEAD Commit: `{git_info['commit']}`")
+        if git_info["dirty_count"] == 0:
+            L.append("- Working Tree: clean")
+        else:
+            L.append(f"- Working Tree: {git_info['dirty_count']} uncommitted change(s)")
+            for df in git_info["dirty_files"]:
+                L.append(f"  `{df}`")
+        L.append("")
 
     # ---- 5. Files touched across sessions -------------------------------
     all_files: List[str] = []
@@ -1310,13 +1322,16 @@ def build_tiered_bundle(
     )
 
     tid = thread["id"] if hasattr(thread, "keys") else str(thread)
+    live_head = get_git_snapshot(repo_hint)["commit"] or None
     cp_section = ""
     if checkpoint_state is not None:
-        cp_section = render_bundle_section(checkpoint_state, "explicit").strip()
+        cp_section = render_bundle_section(checkpoint_state, "explicit",
+                                           live_head=live_head).strip()
     else:
         cp_id, cp_state, cp_meta = latest_checkpoint_state(store, tid)
         if cp_state is not None:
-            cp_section = render_bundle_section(cp_state, cp_id, cp_meta).strip()
+            cp_section = render_bundle_section(cp_state, cp_id, cp_meta,
+                                               live_head=live_head).strip()
 
     parts = [
         "format: %s" % CONTEXT_FORMAT_TIERED,
@@ -1347,6 +1362,7 @@ def build_delta_bundle(
     state: Dict[str, Any],
     delta_events: List[Dict[str, Any]],
     goal: Optional[str] = None,
+    frontier: Optional[Dict[str, Any]] = None,
 ) -> str:
     """Compile a checkpoint-based Delta Continuation Bundle.
 
@@ -1370,13 +1386,6 @@ def build_delta_bundle(
         "**Primary user goal:** {0}".format(effective_goal or "None."),
         "",
     ]
-    cp_section = render_bundle_section(state, checkpoint_id).strip()
-    if cp_section:
-        lines.extend(cp_section.split("\n"))
-        lines.append("")
-    lines.extend(render_delta_section(delta_events, checkpoint_id).split("\n"))
-    lines.append("")
-
     repo_hint = None
     if hasattr(thread, "keys"):
         repo_hint = _l0_get(thread, "repo_root")
@@ -1385,6 +1394,18 @@ def build_delta_bundle(
             repo_hint = _l0_get(m, "repo_root") or _l0_get(m, "cwd")
             if repo_hint:
                 break
+    # R39 CE2: pass the observed current HEAD so the checkpoint's historical
+    # HEAD can be compared without duplicating live branch/dirty state.
+    live_head = get_git_snapshot(repo_hint)["commit"] or None
+    cp_section = render_bundle_section(state, checkpoint_id,
+                                       live_head=live_head).strip()
+    if cp_section:
+        lines.extend(cp_section.split("\n"))
+        lines.append("")
+    lines.extend(render_delta_section(delta_events, checkpoint_id,
+                                      frontier=frontier).split("\n"))
+    lines.append("")
+
     lines.extend(_runtime_state(repo_hint, L0_FIELD_MAX_CHARS).split("\n"))
 
     runtime = derive_runtime_state(store, tid)
@@ -1982,7 +2003,8 @@ def handoff_thread(
                 checkpoint_id=delta_info["checkpoint_id"],
                 state=delta_info["state"],
                 delta_events=delta_info["events"],
-                goal=goal)
+                goal=goal,
+                frontier=delta_info.get("frontier"))
             default_out = _bundle_default_output(default_bundle_name(members),
                                                  bundles_dir)
         else:

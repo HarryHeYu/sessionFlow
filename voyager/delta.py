@@ -156,8 +156,23 @@ def latest_delta_context(store: Store, thread_id: Optional[str]
 
 
 def render_delta_section(events: List[Dict[str, Any]],
-                         checkpoint_id: Optional[str] = None) -> str:
-    """Render new indexed evidence with existing session/seq/digest provenance."""
+                         checkpoint_id: Optional[str] = None,
+                         frontier: Optional[Dict[str, Any]] = None) -> str:
+    """Render new indexed evidence with existing session/seq/digest provenance.
+
+    ``frontier`` (optional) lets the renderer distinguish two kinds of entry
+    that ``collect_delta_events`` returns in one canonical order:
+
+    * events from a session absent from the frontier -- a session newly
+      attached after checkpoint creation whose ENTIRE history is included by
+      design (no silent drop). These are marked ``newly attached history``
+      rather than presented as recent new work (R39 CE4).
+    * events after the stored boundary of a known session -- genuinely new
+      events since the checkpoint.
+
+    Event count, order, content and ``event_ref`` provenance are unchanged.
+    Without ``frontier`` the output is byte-identical to the pre-R39 renderer.
+    """
     lines = ["## Changes Since Checkpoint", ""]
     lines.append("Base checkpoint: {0}".format(checkpoint_id or "none"))
     lines.append("")
@@ -165,16 +180,21 @@ def render_delta_section(events: List[Dict[str, Any]],
         lines.extend(["No indexed events since checkpoint", ""])
         return "\n".join(lines)
 
+    known = (frontier or {}).get("sessions") or {}
     for ev in events:
         raw = ev.get("content") or ev.get("command") or ev.get("file_path")
         text = " ".join(str(raw or "").split())[:300] or "(no body)"
         ref = event_ref(ev)
+        tag = ""
+        if frontier is not None and (ev.get("sid") or "?") not in known:
+            tag = " [newly attached history: not new events after checkpoint]"
         lines.append(
-            "- [{kind}] {text} [{sid}{ref} · event {eid}]".format(
+            "- [{kind}] {text} [{sid}{ref} · event {eid}]{tag}".format(
                 kind=ev.get("kind") or "event",
                 text=text,
                 sid=ev.get("sid") or "?",
                 ref=ref,
-                eid=ev.get("id") or "?"))
+                eid=ev.get("id") or "?",
+                tag=tag))
     lines.append("")
     return "\n".join(lines)
