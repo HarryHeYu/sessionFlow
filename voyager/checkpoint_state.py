@@ -422,12 +422,34 @@ def _render_state_notes(notes: Iterable[Any]) -> List[str]:
 
 
 def render_bundle_section(state: Dict[str, Any], checkpoint_id: Optional[str],
-                          meta: Optional[Dict[str, Any]] = None) -> str:
-    """The first section of a Continuation Bundle when a checkpoint exists."""
+                          meta: Optional[Dict[str, Any]] = None,
+                          live_head: Optional[str] = None) -> str:
+    """The first section of a Continuation Bundle when a checkpoint exists.
+
+    ``live_head`` (optional, short or full sha) is the HEAD observed live at
+    compile time by the caller -- never probed here. When supplied, one compact
+    line distinguishes the checkpoint's recorded HEAD (HISTORICAL) from the
+    observed current HEAD. A checkpoint that did not record a HEAD reports
+    ``unknown``; no drift is ever inferred from a missing value. Live
+    branch/dirty state is already delivered by ``[Runtime State]`` and the
+    live snapshot section, so it is not duplicated here.
+    """
     lines = ["## Current Task State", ""]
     lines.append("Checkpoint: {0}".format(checkpoint_id or "none"))
     if meta and meta.get("through") is not None:
         lines.append("Through: {0}".format(_fmt_time(meta["through"])))
+    if live_head is not None:
+        cp_git = state.get("git") or {}
+        cp_head = cp_git.get("head") if isinstance(cp_git, dict) else None
+        cur = str(live_head)[:7]
+        if cp_head:
+            cp_short = str(cp_head)[:7]
+            verdict = "same" if cp_short == cur else "drifted"
+            lines.append("Workspace Freshness: {0} (checkpoint HEAD {1} "
+                         "vs current HEAD {2})".format(verdict, cp_short, cur))
+        else:
+            lines.append("Workspace Freshness: unknown (checkpoint did not "
+                         "record HEAD; current HEAD {0})".format(cur))
     lines.append("")
     lines.append("Goal:")
     lines.append("- {0}".format(state.get("goal") or "None."))
