@@ -151,6 +151,31 @@ def _refresh_grok_rules(store: Store) -> None:
             grok_ctx["path"]))
 
 
+def _refresh_grok_rules_for(store: Store, repo_root: Optional[str]) -> None:
+    """Refresh Grok's continuation rule for a known repository root.
+
+    ``_refresh_grok_rules`` resolves the repo from the process cwd, which is
+    right for ``scan`` but wrong for a command that names the repo it just
+    bound (``thread create --repo ... --attach ...`` / ``thread attach``).
+    Writing the rule here is what lets a *direct* ``grok`` launch -- the path
+    most users take, bypassing the opt-in launcher -- pick up the WorkThread
+    context the moment the thread exists. ``clear=False``: binding a thread is
+    not a launch, so "no thread for this repo" must never delete a rule another
+    surface wrote.
+    """
+    if not repo_root:
+        return
+    try:
+        from .integrations.grok_native import write_context_rules
+        grok_ctx = write_context_rules(cwd=repo_root, store=store,
+                                       clear=False)
+    except Exception:
+        return
+    if grok_ctx.get("status") == "written":
+        print("  ↳ grok continuation rule refreshed ({0})".format(
+            grok_ctx["path"]))
+
+
 def cmd_scan(args) -> int:
     store = Store(args.db)
     run_scan(store,
@@ -2235,6 +2260,7 @@ def cmd_thread(args) -> int:
         tid = store.thread_create(repo_root=getattr(args, "repo", None),
                                   title=getattr(args, "title", None),
                                   goal=getattr(args, "goal", None))
+        attached = 0
         for ref in (getattr(args, "attach", None) or []):
             for part in ref.split(","):
                 part = part.strip()
@@ -2246,6 +2272,10 @@ def cmd_thread(args) -> int:
                           file=sys.stderr)
                     continue
                 store.thread_attach(tid, row["id"])
+                attached += 1
+        if attached:
+            t = store.thread_get(tid)
+            _refresh_grok_rules_for(store, t["repo_root"] if t else None)
         print("Thread {0} created".format(tid))
         return 0
     if action == "attach":
@@ -2271,6 +2301,8 @@ def cmd_thread(args) -> int:
                     store.thread_pending_clear(args.thread, row["provider"])
                 else:
                     skipped += 1
+        if attached:
+            _refresh_grok_rules_for(store, t["repo_root"])
         print("attached {0} session(s)".format(attached)
               + (", {0} skipped/duplicate".format(skipped) if skipped else ""))
         return 0
