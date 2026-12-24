@@ -790,6 +790,15 @@ def cmd_integrate_status(args) -> int:
     providers = args.providers if args.providers else None
     results = check_integration_status(providers=providers,
                                         home=Path(args.home) if args.home else None)
+    # R40 Phase I: additive 8-stage health chain per provider. Read-only
+    # (opens the index in SQLite mode=ro only when it already exists).
+    from .health_chain import compute_chain
+    _home_arg = Path(args.home) if args.home else None
+    _db_arg = Path(getattr(args, "db", None)) if getattr(args, "db", None) else None
+    for _r in results:
+        if isinstance(_r, dict) and _r.get("provider"):
+            _r["chain"] = compute_chain(_r["provider"], _r, home=_home_arg,
+                                        db_path=_db_arg)
 
     if getattr(args, "deep", False):
         from .capability_matrix import DIMENSIONS, collect_evidence, resolve_cell
@@ -833,9 +842,53 @@ def cmd_integrate_status(args) -> int:
     print("  Start: Y=zero-touch verified live, H=native hook registered (trigger unverified),")
     print("         A=startup-assisted, N=no hook")
     print("  Auto:  Y=core supports auto-attach")
+
+    if results:
+        print("\nHealth chain (installed -> configured -> running -> synced -> "
+              "linked -> prepared -> delivered -> consumed):")
+        for r in results:
+            ch = r.get("chain") or {}
+            label = r.get("provider") or r.get("installed")
+            print(f"  {label}: {ch.get('line', 'n/a')}")
+        print("  Legend: Y=yes N=no -=none P=prepared/pending launch "
+              "U?=consumption unknown A/C?=session attached, consumption unconfirmed")
+
     print("\nNote: 'H' means the hook is registered in the provider's config and the handler is")
     print("      verified, but nothing has yet observed the provider firing it. Only 'Y' claims that.")
     return 0
+
+
+def cmd_integrate_uninstall(args) -> int:
+    """Remove Voyager integration for a provider (dry-run / backup / rollback)."""
+    from .skill import uninstall_integration
+
+    valid = ["codex", "claude", "grok", "zcode", "cursor", "kiro",
+             "antigravity", "dsh"]
+    if args.provider not in valid:
+        print(f"voyager integrate uninstall: error: argument provider: "
+              f"invalid choice: {args.provider!r} (choose from "
+              f"{', '.join(repr(x) for x in valid)})")
+        return 2
+
+    result = uninstall_integration(
+        provider=args.provider,
+        force=getattr(args, "force", False),
+        home=Path(args.home) if args.home else None,
+        dry_run=getattr(args, "dry_run", False),
+    )
+    if args.json:
+        print(json.dumps(result, indent=2, ensure_ascii=False, default=str))
+    else:
+        print(f"integrate uninstall: {args.provider}  status={result['status']}")
+        for action in result.get("actions", []):
+            print(f"  action: {action}")
+        for item in result.get("backups", []):
+            print(f"  backup: {item['original']} -> {item['backup']}")
+        for w in result.get("warnings", []):
+            print(f"  warning: {w}")
+        if result.get("rollback"):
+            print(f"  rollback: {result['rollback']}")
+    return 0 if result["status"] in ("removed", "dry-run") else 1
 
 
 def cmd_dashboard(args) -> int:
@@ -1347,6 +1400,40 @@ def cmd_continue(args) -> int:
     (explicit --thread, else the newest active thread for this repo), then
     session scope (--from / one session / the newest session).
     """
+    # R40 Phase F: resolve a natural-language phrase before touching the Store,
+    # so a phrase that is not a continuation request has zero side effects.
+    intent_text = getattr(args, "intent", None)
+    if intent_text:
+        from .intent import parse_intent
+        parsed = parse_intent(intent_text)
+        if parsed["intent"] == "none":
+            message = ("not a continuation request ({0}): {1!r}".format(
+                parsed["reason"], intent_text))
+            if args.json:
+                _emit_json_error("NOT_CONTINUATION", message,
+                                 {"intent": parsed["intent"],
+                                  "reason": parsed["reason"]})
+            else:
+                print("error: " + message, file=sys.stderr)
+            return 2
+        if parsed["intent"] == "switch":
+            if not parsed["target"]:
+                message = "switch intent did not name a target agent"
+                if args.json:
+                    _emit_json_error("BAD_ARGUMENT", message,
+                                     {"intent": parsed["intent"]})
+                else:
+                    print("error: " + message, file=sys.stderr)
+                return 2
+            args.to = parsed["target"]
+        if not args.json:
+            print("intent: {0}{1}  ({2})".format(
+                parsed["intent"],
+                " -> " + parsed["target"] if parsed.get("target") else
+                (" source=" + parsed["source_provider"]
+                 if parsed.get("source_provider") else ""),
+                intent_text))
+
     store = Store(args.db)
     # Phase 1b: the index is only as fresh as the last scan. R28 --plan is an
     # observation: it never scans to make the snapshot fresher.
@@ -1856,6 +1943,55 @@ def cmd_switch(args) -> int:
     WorkThread → the unified engine → render. Returns 0 on success, non-zero
     on error/abort.
     """
+    # R40 Phase F: a natural-language phrase may name the switch target
+    # ("切换到 Codex").  Parse before touching the Store so a non-continuation
+    # phrase has no side effects at all.
+    intent_text = getattr(args, "intent", None)
+    if intent_text:
+        from .intent import parse_intent
+        parsed = parse_intent(intent_text)
+        if parsed["intent"] == "none":
+            message = ("not a continuation request ({0}): {1!r}".format(
+                parsed["reason"], intent_text))
+            if getattr(args, "json", False):
+                _emit_json_error("NOT_CONTINUATION", message,
+                                 {"intent": parsed["intent"],
+                                  "reason": parsed["reason"]})
+            else:
+                print("error: " + message, file=sys.stderr)
+            return 2
+        if parsed["intent"] != "switch" or not parsed["target"]:
+            message = ("intent {0!r} does not name a switch target; "
+                       "use `voyager continue --intent ...`".format(
+                           parsed["intent"]))
+            if getattr(args, "json", False):
+                _emit_json_error("BAD_ARGUMENT", message,
+                                 {"intent": parsed["intent"]})
+            else:
+                print("error: " + message, file=sys.stderr)
+            return 2
+        if args.agent and args.agent != parsed["target"]:
+            message = ("conflicting targets: agent={0!r} intent={1!r}".format(
+                args.agent, parsed["target"]))
+            if getattr(args, "json", False):
+                _emit_json_error("BAD_ARGUMENT", message,
+                                 {"agent": args.agent,
+                                  "intent_target": parsed["target"]})
+            else:
+                print("error: " + message, file=sys.stderr)
+            return 2
+        args.agent = parsed["target"]
+        if not getattr(args, "json", False):
+            print("intent: switch -> {0}  ({1})".format(
+                args.agent, intent_text))
+    if not args.agent:
+        message = "switch requires an agent (claude|codex|grok) or --intent"
+        if getattr(args, "json", False):
+            _emit_json_error("BAD_ARGUMENT", message)
+        else:
+            print("error: " + message, file=sys.stderr)
+        return 2
+
     store = Store(args.db)
     if not getattr(args, "plan", False):
         _ensure_fresh(args, store)
@@ -2817,7 +2953,12 @@ def build_parser() -> argparse.ArgumentParser:
 
     sp = sub.add_parser("switch", parents=[common],
                         help="switch the active WorkThread to another agent (Phase 6)")
-    sp.add_argument("agent", help="target agent (claude|codex|grok)")
+    sp.add_argument("agent", nargs="?",
+                    help="target agent (claude|codex|grok)")
+    sp.add_argument("--intent", metavar="TEXT",
+                    help="natural-language switch request, e.g. "
+                         "'切换到 Codex' (parsed deterministically; a phrase "
+                         "that is not a continuation request is refused)")
     sp.add_argument("--thread", help="explicit WorkThread id/prefix")
     sp.add_argument("--repo", help="resolve the thread by repo")
     sp.add_argument("--goal", help="primary goal for the continuation bundle")
@@ -2995,6 +3136,11 @@ def build_parser() -> argparse.ArgumentParser:
     sp = sub.add_parser("continue", parents=[common],
                         help="pick work back up in one command (native resume, or auto-handoff)")
     sp.add_argument("session", nargs="?", help="session id/prefix (default: newest session)")
+    sp.add_argument("--intent", metavar="TEXT",
+                    help="natural-language continuation request, e.g. "
+                         "'继续上一个 Agent 的工作' / '切换到 Codex' / "
+                         "'接续 Grok 中未完成的任务' (deterministic; a normal "
+                         "new task is refused with NOT_CONTINUATION)")
     sp.add_argument("--from", dest="from_sessions",
                     help="comma-separated session ids to synthesize and continue from")
     sp.add_argument("--goal", help="explicit primary goal for the continuation bundle")
@@ -3054,6 +3200,17 @@ def build_parser() -> argparse.ArgumentParser:
     istp.add_argument("--deep", action="store_true",
                       help="also report each capability dimension with its evidence")
     istp.set_defaults(func=cmd_integrate_status)
+
+    iusp = isp.add_parser("uninstall",
+                          help="remove Voyager integration for a provider (backed up)")
+    iusp.add_argument("provider")
+    iusp.add_argument("--home", help="override HOME for paths (testing)")
+    iusp.add_argument("--force", action="store_true",
+                      help="also remove a user-modified Voyager skill file")
+    iusp.add_argument("--dry-run", action="store_true",
+                      help="show what would be removed without touching files")
+    iusp.add_argument("--json", action="store_true")
+    iusp.set_defaults(func=cmd_integrate_uninstall)
 
     # voyager dashboard [--out PATH] [--json]
     sp = sub.add_parser("dashboard",

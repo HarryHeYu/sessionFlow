@@ -635,128 +635,191 @@ def install_integration(provider: str, force: bool = False,
     return result
 
 
-def uninstall_integration(provider: str, home: Optional[Path] = None) -> Dict[str, Any]:
-    """Remove integration for a provider - undo everything Voyager installed."""
-    home = home or Path.home()
-    result: Dict[str, Any] = {"provider": provider, "status": "removed"}
-    
-    if provider not in PROVIDER_CONFIG:
-        result.update({"status": "error", "warnings": [f"Unknown provider: {provider}"]})
+KNOWN_UNINSTALL_PROVIDERS = (
+    "codex", "claude", "grok", "zcode", "cursor", "kiro", "antigravity", "dsh",
+)
+
+
+def uninstall_integration(provider: str, home: Optional[Path] = None,
+                           force: bool = False,
+                           dry_run: bool = False) -> Dict[str, Any]:
+    """Remove integration for a provider without destroying user data.
+
+    Safety contract (R40 Phase I):
+    - Only Voyager's own unmodified skill file is removed by default. A
+      user-modified SKILL.md is KEPT (``status: kept_modified``) unless
+      ``force=True``.
+    - Every file we edit or unlink is first backed up into
+      ``<home>/.voyager-uninstall-backups/<timestamp>/`` and reported under
+      ``backups`` so a mistaken uninstall can be rolled back by hand.
+    - ``dry_run=True`` reports every action and touches nothing on disk.
+    - Native hooks are removed for claude, codex AND grok (grok used to be
+      silently skipped).
+    """
+    home = Path(home) if home else Path.home()
+    result: Dict[str, Any] = {"provider": provider, "status": "removed",
+                              "dry_run": dry_run, "backups": [],
+                              "actions": [], "warnings": []}
+
+    if provider not in KNOWN_UNINSTALL_PROVIDERS:
+        result.update({"status": "error",
+                       "warnings": [f"Unknown provider: {provider}"]})
         return result
-    
-    # Step 1: Remove Skill file
+
+    cfg = PROVIDER_CONFIG.get(provider, {})
+    has_mcp = bool(cfg.get("mcp_enabled"))
+
+    stamp = time.strftime("%Y%m%d-%H%M%S")
+    backup_root = home / ".voyager-uninstall-backups" / f"{provider}-{stamp}"
+
+    def _backup(path: Path) -> None:
+        try:
+            rel = str(path.relative_to(home))
+        except ValueError:
+            rel = path.name
+        dest = backup_root / rel
+        dest.parent.mkdir(parents=True, exist_ok=True)
+        shutil.copy2(path, dest)
+        result["backups"].append({"original": str(path), "backup": str(dest)})
+
+    # Step 1: Skill file — never delete a file the user has edited unless forced.
     skill_root = home / SKILL_AGENT_ROOTS.get(provider, Path(f".{provider}/skills"))
     target = skill_root / SKILL_REL
-    
-    try:
-        if target.exists():
-            target.unlink()
-            result["skill"] = {"status": "removed", "path": str(target)}
+    if target.exists():
+        try:
+            is_voyager_owned = (
+                target.read_text(encoding="utf-8")
+                == skill_source().read_text(encoding="utf-8"))
+        except OSError:
+            is_voyager_owned = False
+        result["actions"].append(f"remove skill {target}"
+                                 if (is_voyager_owned or force)
+                                 else f"keep user-modified skill {target}")
+        if dry_run:
+            result["skill"] = {"status": "would-remove" if (is_voyager_owned or force)
+                               else "would-keep-modified", "path": str(target)}
+        elif is_voyager_owned or force:
+            try:
+                _backup(target)
+                target.unlink()
+                result["skill"] = {"status": "removed", "path": str(target)}
+            except OSError as e:
+                result["skill"] = {"status": "error", "path": str(target),
+                                   "error": str(e)}
+                result["status"] = "error"
+                return result
         else:
-            result["skill"] = {"status": "not-found", "path": str(target)}
-    except OSError as e:
-        result["skill"] = {"status": "error", "path": str(target), "error": str(e)}
-        result["status"] = "error"
-        return result
-    
-    # Step 2: Remove MCP registration where supported
-    has_mcp = PROVIDER_CONFIG[provider]["mcp_enabled"]
-    if has_mcp:
-        mcp_result = {"status": "not-supported"}
-        
-        if provider == "codex":
-            config_file = home / ".codex/config.toml"
-            if config_file.exists():
-                try:
-                    content = config_file.read_text(encoding="utf-8")
-                    if "[mcp_servers.voyager]" in content:
-                        # Remove Voyager entry from TOML (preserve other entries)
-                        lines = content.split("\n")
-                        new_lines = []
-                        skip_until_next_table = False
-                        
-                        for line in lines:
-                            if "[mcp_servers.voyager]" in line:
-                                skip_until_next_table = True
-                                continue
-                            if skip_until_next_table:
-                                # Skip until we hit next table marker or EOF
-                                if line.strip().startswith("["):
-                                    skip_until_next_table = False
-                                    new_lines.append(line)
-                                continue
-                            new_lines.append(line)
-                        
-                        new_content = "\n".join(new_lines)
-                        config_file.write_text(new_content, encoding="utf-8")
+            result["skill"] = {"status": "kept_modified", "path": str(target)}
+            result["warnings"].append(
+                "SKILL.md differs from Voyager's file; kept (pass --force to remove anyway)")
+            result["status"] = "partial"
+    else:
+        result["skill"] = {"status": "not-found", "path": str(target)}
+
+    # Step 2: MCP registration where supported — back up before editing.
+    if has_mcp and provider == "codex":
+        config_file = home / ".codex/config.toml"
+        mcp_result = {"status": "not-found", "path": str(config_file)}
+        if config_file.exists():
+            try:
+                content = config_file.read_text(encoding="utf-8")
+                if "[mcp_servers.voyager]" in content:
+                    lines = content.split("\n")
+                    new_lines = []
+                    skip_until_next_table = False
+                    for line in lines:
+                        if "[mcp_servers.voyager]" in line:
+                            skip_until_next_table = True
+                            continue
+                        if skip_until_next_table:
+                            if line.strip().startswith("["):
+                                skip_until_next_table = False
+                                new_lines.append(line)
+                            continue
+                        new_lines.append(line)
+                    result["actions"].append(f"remove voyager MCP from {config_file}")
+                    if dry_run:
+                        mcp_result = {"status": "would-remove", "path": str(config_file)}
+                    else:
+                        _backup(config_file)
+                        config_file.write_text("\n".join(new_lines), encoding="utf-8")
                         mcp_result = {"status": "removed", "path": str(config_file)}
-                    else:
-                        mcp_result = {"status": "not-found", "path": str(config_file)}
-                except OSError as e:
-                    mcp_result = {"status": "error", "path": str(config_file), "error": str(e)}
-            else:
-                mcp_result = {"status": "not-found", "path": str(config_file)}
-            
-            result["mcp"] = mcp_result
-        
-        elif provider == "claude":
-            mcp_file = home / ".claude/mcp.json"
-            if mcp_file.exists():
-                try:
-                    with open(mcp_file, 'r') as f:
-                        config = json.load(f)
-                    
-                    if "MCP_SERVERS" in config and isinstance(config["MCP_SERVERS"], list):
-                        # Remove only Voyager entry (preserve others)
-                        original_count = len(config["MCP_SERVERS"])
-                        config["MCP_SERVERS"] = [
-                            s for s in config["MCP_SERVERS"]
-                            if not (isinstance(s, str) and "voyager" in s.lower())
-                        ]
-                        
-                        # Only write if we actually removed something
-                        if len(config["MCP_SERVERS"]) < original_count:
-                            with open(mcp_file, 'w', encoding='utf-8') as f:
-                                json.dump(config, f, indent=2)
-                            result["mcp"] = {"status": "removed", "path": str(mcp_file)}
+            except OSError as e:
+                mcp_result = {"status": "error", "path": str(config_file), "error": str(e)}
+                result["status"] = "error"
+        result["mcp"] = mcp_result
+
+    elif has_mcp and provider == "claude":
+        mcp_file = home / ".claude/mcp.json"
+        mcp_result = {"status": "not-found", "path": str(mcp_file)}
+        if mcp_file.exists():
+            try:
+                with open(mcp_file, 'r', encoding="utf-8") as f:
+                    config = json.load(f)
+                servers = config.get("MCP_SERVERS")
+                if isinstance(servers, list):
+                    kept = [s for s in servers
+                            if not (isinstance(s, str) and "voyager" in s.lower())]
+                    if len(kept) < len(servers):
+                        result["actions"].append(f"remove voyager MCP from {mcp_file}")
+                        if dry_run:
+                            mcp_result = {"status": "would-remove", "path": str(mcp_file)}
                         else:
-                            result["mcp"] = {"status": "not-found", "path": str(mcp_file)}
-                    else:
-                        result["mcp"] = {"status": "not-found", "path": str(mcp_file)}
-                except (json.JSONDecodeError, IOError) as e:
-                    result["mcp"] = {"status": "error", "path": str(mcp_file), "error": str(e)}
-            else:
-                result["mcp"] = {"status": "not-found", "path": str(mcp_file)}
-    
-    # Step 2b: Remove the native lifecycle hook (Claude Code, Codex).
-    if provider == "claude":
-        from .integrations.claude import ClaudeIntegration
+                            config["MCP_SERVERS"] = kept
+                            _backup(mcp_file)
+                            mcp_file.write_text(json.dumps(config, indent=2),
+                                                encoding="utf-8")
+                            mcp_result = {"status": "removed", "path": str(mcp_file)}
+            except (json.JSONDecodeError, IOError) as e:
+                mcp_result = {"status": "error", "path": str(mcp_file), "error": str(e)}
+                result["status"] = "error"
+        result["mcp"] = mcp_result
 
-        result["hook"] = ClaudeIntegration(home=home).remove()
-    elif provider == "codex":
-        # Also strips the managed AGENTS.md block (hooks.json + managed block
-        # are one Voyager-owned unit on Codex).
-        from .integrations.codex import CodexIntegration
+    # Step 2b: Native lifecycle hooks (claude, codex, grok).  Grok used to be
+    # omitted here, so uninstall left its hook behind.
+    hook_removers = {
+        "claude": (".integrations.claude", "ClaudeIntegration"),
+        "codex": (".integrations.codex", "CodexIntegration"),
+        "grok": (".integrations.grok", "GrokIntegration"),
+    }
+    if provider in hook_removers:
+        mod_name, cls_name = hook_removers[provider]
+        if dry_run:
+            result["hook"] = {"status": "would-remove"}
+        else:
+            import importlib
+            mod = importlib.import_module(mod_name, __package__)
+            inst = getattr(mod, cls_name)(home=home)
+            result["hook"] = inst.remove()
 
-        result["hook"] = CodexIntegration(home=home).remove()
-
-    # Step 3: Remove bootstrap files
+    # Step 3: Bootstrap files — backed up before unlink.
     boot_marker = target.parent / f"voyager_{provider}_bootstrap.*"
     if boot_marker.parent.exists():
         boot_files = list(boot_marker.parent.glob("voyager_*_bootstrap.*"))
         removed_bootstraps = []
         for bf in boot_files:
+            result["actions"].append(f"remove bootstrap {bf}")
+            if dry_run:
+                removed_bootstraps.append(str(bf))
+                continue
             try:
+                _backup(bf)
                 bf.unlink()
                 removed_bootstraps.append(str(bf))
             except OSError:
                 pass
-        
         if removed_bootstraps:
-            result["bootstrap"] = {"status": "removed", "paths": removed_bootstraps}
+            result["bootstrap"] = {
+                "status": "would-remove" if dry_run else "removed",
+                "paths": removed_bootstraps}
         else:
             result["bootstrap"] = {"status": "not-found"}
-    
+
+    if dry_run and result["status"] == "removed":
+        result["status"] = "dry-run"
+    if result["backups"]:
+        result["rollback"] = ("Restore each entry in `backups` from its "
+                              "`backup` path to `original` to undo file changes.")
     return result
 
 

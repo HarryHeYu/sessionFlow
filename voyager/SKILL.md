@@ -96,6 +96,13 @@ When the user says "switch to Codex" / "交给 Codex" / "hand this to Claude":
   lease, compiles the continuation and launches the target. It accepts only
   `claude`, `codex` and `grok`: the agents that can be started with a
   "read this file and continue" prompt.
+- When the user phrases it in their own words ("继续上一个 Agent 的工作",
+  "切换到 Codex", "接续 Grok 中未完成的任务", "找回当前项目之前的工作"), pass
+  `--intent "<their words>"` to `voyager continue` (or `voyager switch --intent`
+  when naming one of `claude`/`codex`/`grok` as target). The phrase is parsed
+  deterministically: a normal new task is refused with `NOT_CONTINUATION`
+  and zero side effects, and an ambiguous repo with several active threads
+  still exits 2 and lists the candidate threads.
 - Every other indexed agent is a `--to` target instead:
   `voyager continue <id> --to <agent>` or `voyager handoff <id> --to <agent>`.
   Voyager writes the bundle and names its path, and says plainly that

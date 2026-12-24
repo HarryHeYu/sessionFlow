@@ -38,7 +38,7 @@ from pathlib import Path
 from typing import Any, Dict, Optional
 
 from ..store import Store
-from ..continuity import CONTEXT_FORMAT_TIERED
+from ..continuity import CONTEXT_FORMAT_TIERED, _write_atomic
 from ..startup import startup_continuity
 from ..verification_harness import begin_hook, note_result, note_context_prepared, note_context_emitted
 
@@ -185,7 +185,9 @@ def write_context_rules(
 
     try:
         path.parent.mkdir(parents=True, exist_ok=True)
-        path.write_text(body, encoding="utf-8")
+        # Atomic stage + replace: Grok's rules file is a single global file,
+        # so a concurrent Grok launch must never read a half-written file.
+        _write_atomic(path, body)
     except OSError as exc:
         return {"status": "error", "message": str(exc), "path": str(path)}
 
