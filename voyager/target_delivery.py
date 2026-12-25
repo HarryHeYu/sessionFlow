@@ -517,8 +517,56 @@ def apply_target_delivery(
 
     # 3. Plugin channel (OpenCode / DSH).
     if profile.get("plugin_file_rel") or target == "dsh":
-        installed = (plugin_receiver_installed(target)
-                     if profile.get("plugin_file_rel") else False)
+        if target == "dsh":
+            from .integrations.dsh_delivery import (
+                build_dsh_launch_argv, build_patch_overlay, dsh_plugin_available,
+                publish_dsh_delivery)
+            res["delivery_channel"] = "plugin"
+            if dsh_plugin_available():
+                pub = publish_dsh_delivery(
+                    packed_text, thread_id=tid, repo_root=repo_root)
+                res["delivery_strategy"] = "dsh_plugin_context_inject"
+                res["receiver_ready"] = True
+                res["host_open_required"] = True
+                res["dsh_delivery_id"] = pub["delivery_id"]
+                res["argv"] = None
+                res["launch_supported"] = False
+                dsh_profile = os.environ.get("VOYAGER_DSH_PROFILE")
+                exe = shutil.which("dsh")
+                if dsh_profile and exe:
+                    overlay = build_patch_overlay(
+                        Path(bundle_out).parent / "dsh-sessionflow-overlay.yml")
+                    prompt = flatten_inline(
+                        "Voyager continuation context: " + packed_text
+                        + " Full continuation bundle (read for untruncated detail): "
+                        + _bundle_posix(bundle_out))
+                    args = build_dsh_launch_argv(
+                        "dsh", dsh_profile, overlay, prompt,
+                        resume_session=res.get("native_session_id"))
+                    args[0] = exe
+                    res["argv"] = args
+                    res["launch_supported"] = True
+                    res["host_open_required"] = False
+                    res["launcher_executable"] = exe
+                    res["patch_overlay"] = str(overlay)
+                _record_pending()
+                _record_receiver("dsh_plugin_context_inject", "plugin",
+                                 mark_delivered=True, pending_delivery=False)
+                _maybe_release_lease(store, res, target, keep=False)
+                return
+            res["delivery_strategy"] = "plugin_requires_install"
+            res["receiver_ready"] = False
+            res["argv"] = None
+            res["launch_supported"] = False
+            res["unsupported_reason"] = (
+                "dsh-sessionflow plugin with systemPrompt section is not installed "
+                "in any DSH profile; install it or boot with --patch to enable "
+                "automatic context injection")
+            _record_pending()
+            _record_receiver("plugin_requires_install", "plugin")
+            _maybe_release_lease(store, res, target, keep=False)
+            return
+        installed = plugin_receiver_installed(target)
         res["delivery_channel"] = "plugin"
         if installed:
             res["delivery_strategy"] = "plugin_context_inject"
