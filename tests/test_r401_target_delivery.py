@@ -339,7 +339,8 @@ def test_grok_launch_uses_process_rules_and_session_id(isolated_env):
 
     s = Store(db)
     res = handoff_thread(store=s, thread=tid, target="grok",
-                         bundles_dir=str(isolated_env / "bundles"))
+                         bundles_dir=str(isolated_env / "bundles"),
+                         will_launch=True)
     s.close()
 
     assert res.get("argv"), res
@@ -379,7 +380,8 @@ def test_claude_launch_preallocates_session_id(isolated_env):
           "content": "codex task step"}], "codex", src)
     s.thread_attach(tid, "codex:csrc")
     res = handoff_thread(store=s, thread=tid, target="claude",
-                         bundles_dir=str(isolated_env / "bundles"))
+                         bundles_dir=str(isolated_env / "bundles"),
+                         will_launch=True)
     assert res.get("argv"), res
     argv = res["argv"]
     assert "--session-id" in argv

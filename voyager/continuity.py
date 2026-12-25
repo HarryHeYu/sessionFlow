@@ -1669,7 +1669,7 @@ def handoff_thread(
     context_mode: str = "full",
     requested_action: str = "auto",
     export_only: bool = False,
-    will_launch: bool = True,
+    will_launch: bool = False,
 ) -> Dict[str, Any]:
     """ONE unified orchestration for handing work to another agent.
 
@@ -1696,6 +1696,11 @@ def handoff_thread(
     --bundle`).  ``action`` ∈ {``refused``, ``invalid``, ``error``,
     ``native-resume``, ``transcript``, ``bundle``}; ``argv`` is ``None`` when
     the target has no direct launch path (the context file is still written).
+
+    ``will_launch`` is True only when the caller actually launches ``argv``
+    (the CLI's ``switch`` / ``--launch``).  The engine itself never launches,
+    so the default is False: no native session UUID is preallocated into the
+    pending row unless a real process will carry that ``--session-id``.
 
     ``bundles_dir`` redirects the *default* output directory when ``output`` is
     not given, so a whole run can be kept out of the real home.  ``output`` (an
@@ -2104,7 +2109,8 @@ def handoff_thread(
         res["launch_supported"] = False
         apply_target_delivery(
             store, target, res, out, packed,
-            members=members, repo_root=src["repo_root"], goal=goal)
+            members=members, repo_root=src["repo_root"], goal=goal,
+            preallocate_session=will_launch)
     else:
         if tid and target:
             store.pending_record(
@@ -2146,8 +2152,9 @@ def handoff_thread(
         res["lease_token"] = res["lease_holder"] = None
 
     res["action"] = "bundle"
-    if res["delivery_strategy"] in ("manual_bundle", "hook_requires_install",
-                                    "plugin_requires_install") and res.get("argv") is None:
+    if (target and res["delivery_strategy"] in
+            ("manual_bundle", "hook_requires_install", "plugin_requires_install")
+            and res.get("argv") is None):
         # Delivery is prepared on disk, but no automatic receiver is in place;
         # exit_code 1 surfaces "not automatically delivered" honestly to callers.
         res["exit_code"] = 1

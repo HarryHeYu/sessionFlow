@@ -1736,7 +1736,8 @@ def _render_handoff(store: Store, res, args, kind: str) -> int:
             return 0
         lines.append("Delivery strategy: {0} (automatic receiver not ready)".format(
             strategy))
-        if strategy == "manual_bundle":
+        if strategy in ("manual_bundle", "hook_requires_install",
+                        "plugin_requires_install"):
             lines.append("Direct {0} launch is not supported for '{1}' "
                          "(automatic receiver not installed).".format(
                              launch_noun, res.get("target")))

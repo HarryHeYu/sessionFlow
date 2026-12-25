@@ -141,14 +141,14 @@ def test_same_provider_two_preallocated_sessions_do_not_clobber(iso):
     try:
         r1 = handoff_thread(store=s, thread=tid, target="claude", mode="bundle",
                             requested_action="bundle",
-                            bundles_dir=str(iso / "bundles"), will_launch=False)
+                            bundles_dir=str(iso / "bundles"), will_launch=True)
         # First launch takes the lease; simulate launch by releasing explicitly.
         lease = s.thread_lease_get(tid)
         if lease:
             s.thread_lease_release(tid, lease["lease_token"], reason="test-launched")
         r2 = handoff_thread(store=s, thread=tid, target="claude", mode="bundle",
                             requested_action="bundle",
-                            bundles_dir=str(iso / "bundles"), will_launch=False)
+                            bundles_dir=str(iso / "bundles"), will_launch=True)
         assert r1["native_session_id"] != r2["native_session_id"]
         a1, a2 = r1["native_session_id"], r2["native_session_id"]
     finally:
@@ -211,7 +211,7 @@ def test_grok_process_rules_no_global_write_and_user_rules_preserved(iso, monkey
     monkeypatch.setenv("VOYAGER_GROK_REAL_EXE", str(fake_exe))
     r = handoff_thread(store=s, thread=tid, target="grok", mode="bundle",
                        requested_action="bundle",
-                       bundles_dir=str(iso / "bundles"), will_launch=False)
+                       bundles_dir=str(iso / "bundles"), will_launch=True)
     assert r["delivery_channel"] == "argv"
     assert r["rules_scope"] == "process_system_prompt"
     assert "--rules" in r["argv"] and "--session-id" in r["argv"]
@@ -224,7 +224,7 @@ def test_grok_process_rules_no_global_write_and_user_rules_preserved(iso, monkey
         s.thread_lease_release(tid, lease["lease_token"], reason="test-launched")
     r2 = handoff_thread(store=s, thread=tid, target="grok", mode="bundle",
                         requested_action="bundle",
-                        bundles_dir=str(iso / "bundles"), will_launch=False)
+                        bundles_dir=str(iso / "bundles"), will_launch=True)
     assert r["native_session_id"] != r2["native_session_id"]
     assert rules.read_bytes() == before
     s.close()

@@ -343,6 +343,7 @@ def apply_target_delivery(
     members: Optional[List[Any]] = None,
     repo_root: Optional[str] = None,
     goal: Optional[str] = None,
+    preallocate_session: bool = True,
 ) -> None:
     """Populate delivery strategy/argv/pending fields on a bundle result.
 
@@ -444,7 +445,11 @@ def apply_target_delivery(
             exe_name if exe_name and shutil.which(exe_name) else None)
         if launcher_found:
             preallocated = None
-            if profile.get("supports_preallocated_session"):
+            # Preallocate a native UUID only when a real launcher will use
+            # `--session-id <uuid>`.  A `--no-launch` / `force_bundle` handoff
+            # has no process to carry that UUID, so its pending row must stay
+            # identity-free for the later scan to bind the real session.
+            if profile.get("supports_preallocated_session") and preallocate_session:
                 import uuid
                 preallocated = str(uuid.uuid4())
                 res["native_session_id"] = preallocated
@@ -478,7 +483,8 @@ def apply_target_delivery(
             _record_pending(native_sid=preallocated)
             _record_receiver(res["delivery_strategy"], "argv",
                              target_session_id=preallocated,
-                             inline_delivered=True, mark_delivered=True,
+                             inline_delivered=bool(preallocated),
+                             mark_delivered=bool(preallocated),
                              pending_delivery=False)
             # Lease stays held when `argv` is returned so the caller launching
             # the target owns it (released on launch failure by the caller).
