@@ -107,7 +107,7 @@ TARGET_PROFILES: Dict[str, Dict[str, Any]] = {
         "label": "Kiro (CLI / IDE)",
         "hook_provider": "kiro",
         "hook_basename": "kiro_session_start.py",
-        "hook_config_rel": ".kiro/settings.json",
+        "hook_config_rel": ".kiro/agents/voyager.json",
         "launchers": ["kiro-cli"],
         # `kiro-cli chat [INPUT]` positional prompt (verified on kiro-cli --help).
         "argv_style": "kiro_cli_chat_prompt",
@@ -370,6 +370,28 @@ def apply_target_delivery(
                 lease_token=lease_token)
             res["pending_recorded"] = True
 
+    def _record_receiver(strategy: str, channel: str, *,
+                         target_session_id: Optional[str] = None,
+                         inline_delivered: bool = False,
+                         pending_delivery: bool = False,
+                         mark_delivered: bool = False) -> None:
+        """Persist this receiver's independent prepared/delivered frontier.
+
+        A bundle merely written on disk NEVER advances ``delivered_frontier``:
+        only an argv payload actually handed to the launcher, a published
+        plugin payload, or a hook emission does.
+        """
+        if not tid:
+            return
+        from .receiver_state import record_receiver_prepared
+        record_receiver_prepared(
+            store, tid, target, strategy=strategy, channel=channel,
+            target_session_id=target_session_id,
+            inline_delivered=inline_delivered,
+            bundle_path=str(bundle_out),
+            pending_delivery=pending_delivery,
+            mark_delivered=mark_delivered)
+
     res["context_prepared"] = True
     res["delivery_channel"] = "manual"
     res["delivery_strategy"] = "manual_bundle"
@@ -382,6 +404,7 @@ def apply_target_delivery(
         res["unsupported_reason"] = (
             f"unknown target provider '{target}'; bundle written for manual use")
         _record_pending()
+        _record_receiver(res["delivery_strategy"], res["delivery_channel"])
         _maybe_release_lease(store, res, target, keep=False)
         return
 
@@ -402,6 +425,8 @@ def apply_target_delivery(
         res["host_open_required"] = True
         res["opencode_delivery_id"] = pub["delivery_id"]
         _record_pending()
+        _record_receiver("plugin_context_inject", "plugin",
+                         mark_delivered=True, pending_delivery=False)
         _maybe_release_lease(store, res, target, keep=False)
         res["warnings"].append(
             "context published for OpenCode plugin; open opencode in the project "
@@ -451,6 +476,10 @@ def apply_target_delivery(
             if target == "grok":
                 res["rules_scope"] = "process_system_prompt"
             _record_pending(native_sid=preallocated)
+            _record_receiver(res["delivery_strategy"], "argv",
+                             target_session_id=preallocated,
+                             inline_delivered=True, mark_delivered=True,
+                             pending_delivery=False)
             # Lease stays held when `argv` is returned so the caller launching
             # the target owns it (released on launch failure by the caller).
             return
@@ -467,6 +496,7 @@ def apply_target_delivery(
             res["argv"] = None
             res["launch_supported"] = False
             _record_pending()
+            _record_receiver("hook_inject", "hook", pending_delivery=True)
             _maybe_release_lease(store, res, target, keep=False)
             res["warnings"].append(
                 f"context prepared; {target} SessionStart hook will inject on "
@@ -481,6 +511,7 @@ def apply_target_delivery(
             f"session hook is not installed; run `voyager integrate install {target}` "
             "once to enable automatic hook injection, or open the bundle manually")
         _record_pending()
+        _record_receiver(res["delivery_strategy"], res["delivery_channel"])
         _maybe_release_lease(store, res, target, keep=False)
         return
 
@@ -496,6 +527,8 @@ def apply_target_delivery(
             res["argv"] = None
             res["launch_supported"] = False
             _record_pending()
+            _record_receiver("plugin_context_inject", "plugin",
+                             mark_delivered=True, pending_delivery=False)
             _maybe_release_lease(store, res, target, keep=False)
             return
         res["delivery_strategy"] = "plugin_requires_install"
@@ -506,6 +539,7 @@ def apply_target_delivery(
             f"plugin context receiver for '{target}' is not installed; "
             "install the plugin once to enable automatic context injection")
         _record_pending()
+        _record_receiver(res["delivery_strategy"], res["delivery_channel"])
         _maybe_release_lease(store, res, target, keep=False)
         return
 
@@ -521,6 +555,7 @@ def apply_target_delivery(
             "surface in this environment; the bundle was written and can be "
             "referenced or pasted into a new session manually")
     _record_pending()
+    _record_receiver("manual_bundle", "manual")
     _maybe_release_lease(store, res, target, keep=False)
 
 

@@ -77,11 +77,27 @@ def _hook_file_registered(provider: str, home: Path) -> Optional[str]:
     if not isinstance(data, dict):
         return None
     if provider == "antigravity":
-        entry = data.get("voyager-continuity")
+        # R40.1 current contract: named `voyager` hook with SessionStart flat
+        # handlers and persistent systemMessage.  Also recognise the R40
+        # baseline `voyager-continuity.PreInvocation` layout so existing user
+        # configs are not reported as unconfigured.
+        entry = data.get("voyager")
         if (isinstance(entry, dict)
-                and isinstance(entry.get("PreInvocation"), list)
-                and entry["PreInvocation"]):
+                and entry.get("enabled") is True
+                and isinstance(entry.get("SessionStart"), list)
+                and entry["SessionStart"]):
+            return str(path) + " (voyager.SessionStart)"
+        legacy = data.get("voyager-continuity")
+        if (isinstance(legacy, dict)
+                and isinstance(legacy.get("PreInvocation"), list)
+                and legacy["PreInvocation"]):
             return str(path) + " (voyager-continuity.PreInvocation)"
+    elif provider == "kiro":
+        spawn = (data.get("hooks") or {}).get("agentSpawn") if isinstance(data.get("hooks"), dict) else None
+        if isinstance(spawn, list) and any(
+                "kiro_session_start.py" in str(h.get("command", ""))
+                for h in spawn if isinstance(h, dict)):
+            return str(path) + " (hooks.agentSpawn)"
     elif provider == "cursor":
         hooks = data.get("hooks")
         sess = hooks.get("sessionStart") if isinstance(hooks, dict) else None

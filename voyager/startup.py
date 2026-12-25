@@ -312,8 +312,10 @@ def startup_continuity(
                 try:
                     current_id = f"{provider}:{native_session_id}"
                     store.thread_attach(tid, current_id)
-                    # Resolve any pending record for this thread/provider combo
-                    store.pending_mark_open_resolved(tid, provider)
+                    # Resolve the pending record matching this exact session
+                    # (never sweep a different preallocated native id's row).
+                    store.pending_mark_open_resolved(
+                        tid, provider, native_session_id=native_session_id)
                     attach_status = "auto_attached"
                     auto_attach_reason = "safe_conditions_met_and_executed"
                 except Exception as e:
@@ -347,17 +349,28 @@ def startup_continuity(
                     # `source_provider`/`source_session` are deliberately left
                     # unset: they describe the session a switch handed off *from*,
                     # and there is no such session here.
-                    record_startup_pending(
-                        store,
-                        thread_id=tid,
-                        provider=provider,
-                        repo_root=git_root,
-                        cwd=cwd,
-                        native_session_id=native_session_id,
-                        goal=dict(thread).get("goal"),
-                    )
-                    attach_status = "pending_resolve"
-                    auto_attach_reason = "session_not_yet_indexed_or_no_safe_match"
+                    other_exact = [
+                        p for p in store.pending_open(thread_id=tid, provider=provider)
+                        if p["native_session_id"] and p["native_session_id"] != native_session_id
+                    ]
+                    if other_exact:
+                        # Another handoff launch with a preallocated native id is
+                        # already pending.  An unrelated session must not
+                        # overwrite its native id or wipe its source metadata.
+                        attach_status = "pending_resolve"
+                        auto_attach_reason = "another_preallocated_session_pending"
+                    else:
+                        record_startup_pending(
+                            store,
+                            thread_id=tid,
+                            provider=provider,
+                            repo_root=git_root,
+                            cwd=cwd,
+                            native_session_id=native_session_id,
+                            goal=dict(thread).get("goal"),
+                        )
+                        attach_status = "pending_resolve"
+                        auto_attach_reason = "session_not_yet_indexed_or_no_safe_match"
                 else:
                     auto_attach_reason = "safety_checks_prevented_attachment"
 
@@ -382,6 +395,65 @@ def startup_continuity(
         # reported `context_source` was always "fresh_compile" even when
         # nothing had changed.
         members = store.thread_members(tid)
+
+        def _build_final(ctx, source, stale, compiled, note=None, mode=None):
+            return StartupContinuityResult({
+                "continuity_available": True,
+                "thread_id": tid,
+                "repo_root": git_root,
+                "goal": dict(thread).get("goal") or dict(thread).get("title"),
+                "previous_provider": _latest_holder_provider(store, tid),
+                "previous_session": _latest_holder_session(store, tid),
+                "current_provider": provider,
+                "current_session": native_session_id,
+                "lease_state": {"held": lst["held"], "expired": lst["expired"],
+                               "why": lst["why"],
+                               "holder": dict(lease).get("holder") if lease else None,
+                               "pid": dict(lease).get("pid") if lease else None},
+                "attach_status": attach_status,
+                "context": ctx,
+                "context_stale": stale,
+                "context_source": source,
+                "context_format": context_format,
+                "context_mode": mode,
+                "delivery_note": note,
+                "recommended_action": ("use_context" if ctx else
+                                      "continue_from_memory" if members else "none"),
+                "auto_attach_reason": auto_attach_reason,
+                "compiled_at": compiled if ctx else None,
+            })
+
+        # R40.1 Phase G/H: receiver-frontier delivery after an explicit switch.
+        # Ordinary native starts (no pending switch delivery) keep the legacy
+        # full/re-injection behaviour below.
+        from . import receiver_state as _rs
+        rec_state = _rs.get_receiver_record(store, tid, provider)
+        if (rec_state.get("inline_delivered")
+                and rec_state.get("inline_target_session_id") == native_session_id):
+            # Launch argv already embedded context in THIS preallocated
+            # session's system prompt / prompt; emitting it again from
+            # SessionStart would double-deliver the same history.
+            _rs.clear_pending_delivery(store, tid, provider)
+            return _build_final(
+                None, "already_delivered_argv", False, None,
+                note="context_already_delivered_inline_in_launch_argv")
+        if rec_state.get("pending_delivery"):
+            deliv = _rs.compute_receiver_delivery(store, tid, provider)
+            if deliv["mode"] in ("full", "delta") and deliv["context"]:
+                _rs.mark_receiver_delivered(
+                    store, tid, provider, channel="hook",
+                    native_session_id=native_session_id,
+                    frontier=deliv["frontier"], clear_pending=True,
+                    runtime_ack="hook_context_compiled_for_emit")
+                return _build_final(
+                    deliv["context"],
+                    "receiver_delta" if deliv["mode"] == "delta" else "fresh_compile",
+                    False, time.time(), mode=deliv["mode"])
+            _rs.clear_pending_delivery(store, tid, provider)
+            return _build_final(
+                None, "already_delivered", False, None,
+                note="no_new_events_since_last_delivery_to_this_receiver")
+
         cached = (_load_context_cache(store, tid, provider, budget,
                                       context_format=context_format,
                                       l1_hard_max=l1_hard_max,
@@ -431,6 +503,8 @@ def startup_continuity(
         )
         
         compiled_at = last_compiled_at
+        from .delta import build_frontier as _build_frontier
+        _frontier_before_compile = _build_frontier(store, tid)
         
         # Compile context if needed. A caller that only wants the pending attach
         # (Grok's SessionStart hook) opts out: the event is passive, so the
@@ -482,29 +556,20 @@ def startup_continuity(
                 context_source = "cached"
                 compiled_at = last_compiled_at
         
-        return StartupContinuityResult({
-            "continuity_available": True,
-            "thread_id": tid,
-            "repo_root": git_root,
-            "goal": dict(thread).get("goal") or dict(thread).get("title"),
-            "previous_provider": _latest_holder_provider(store, tid),
-            "previous_session": _latest_holder_session(store, tid),
-            "current_provider": provider,
-            "current_session": native_session_id,
-            "lease_state": {"held": lst["held"], "expired": lst["expired"],
-                           "why": lst["why"], 
-                           "holder": dict(lease).get("holder") if lease else None,
-                           "pid": dict(lease).get("pid") if lease else None},
-            "attach_status": attach_status,
-            "context": context,
-            "context_stale": context_stale,
-            "context_source": context_source,  # "fresh_compile" | "cached"
-            "context_format": context_format,
-            "recommended_action": ("use_context" if context else
-                                  "continue_from_memory" if members else "none"),
-            "auto_attach_reason": auto_attach_reason,
-            "compiled_at": compiled_at if context else None,
-        })
+        if context and (not context_stale or context_source == "fresh_compile"):
+            # A returned context is emitted by the SessionStart hook to this
+            # provider's runtime channel regardless of whether the session is
+            # already indexed; session attachment and context delivery are
+            # separate facts.  Bound the frontier by the pre-compile snapshot
+            # so events appended mid-compile are never skipped.  Runtime ack is
+            # "hook_context_compiled_for_emit"; model consumption stays unknown.
+            _rs.mark_receiver_delivered(
+                store, tid, provider, channel="hook",
+                native_session_id=native_session_id,
+                frontier=_frontier_before_compile, clear_pending=False,
+                runtime_ack="hook_context_compiled_for_emit")
+
+        return _build_final(context, context_source, context_stale, compiled_at)
         
     finally:
         if own_store:

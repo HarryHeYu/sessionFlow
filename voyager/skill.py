@@ -488,6 +488,15 @@ def _install_receiver_extension(provider: str, home: Path,
         from .integrations.cursor import CursorIntegration
         r = CursorIntegration(home=home).install()
         result["hook"] = r
+    elif provider == "kiro":
+        from .integrations.kiro import KiroIntegration
+        kr = KiroIntegration(home=home).install_receivers()
+        result["hook"] = kr if kr.get("status") == "installed" else {
+            "status": kr.get("status", "error"),
+            "command": kr.get("command"),
+            "message": kr.get("message"),
+        }
+        result["agent_profile"] = kr.get("agent_file")
     elif provider == "opencode":
         from .integrations.opencode_plugin import install_opencode_plugin
         r = install_opencode_plugin(config_dir=home / ".config" / "opencode")
@@ -523,7 +532,7 @@ def install_integration(provider: str, force: bool = False,
        verified:string}
     """
     home = home or Path.home()
-    if provider in ("antigravity", "zcode", "cursor", "opencode"):
+    if provider in ("antigravity", "zcode", "cursor", "kiro", "opencode"):
         return _install_receiver_extension(provider, home=home, force=force)
     result: Dict[str, Any] = {"provider": provider, "status": "pending"}
     
@@ -850,6 +859,19 @@ def uninstall_integration(provider: str, home: Optional[Path] = None,
             result["hook"] = {"status": rem.get("status"), "removed": rem.get("removed"),
                               "plugin_file": str(pfile)}
             result["actions"].append(f"remove OpenCode plugin {pfile}")
+    elif provider == "kiro":
+        from .integrations.kiro import KiroIntegration
+        agent_file = KiroIntegration(home=home).cli_agent_file
+        if dry_run:
+            result["hook"] = {"status": "would-remove", "agent_file": str(agent_file)}
+        else:
+            if agent_file.is_file():
+                _backup(agent_file)
+            kr = KiroIntegration(home=home).remove_receivers()
+            result["hook"] = {"status": kr.get("status"),
+                              "agent_file": str(agent_file),
+                              "backup": kr.get("backup")}
+            result["actions"].append(f"remove {provider} CLI agent profile")
     elif provider in ("antigravity", "zcode", "cursor"):
         mod_map = {
             "antigravity": (".integrations.antigravity", "AntigravityIntegration",
@@ -1060,6 +1082,12 @@ def check_integration_status(providers: Optional[List[str]] = None,
                 importlib.import_module(mod_name, __package__), cls_name)(home=home)
             status["hook"]["registered"] = bool(inst.verify().get("verified"))
             status["hook"]["command"] = inst.hook_command() if hasattr(inst, "hook_command") else None
+        elif provider == "kiro":
+            from .integrations.kiro import KiroIntegration
+            vr = KiroIntegration(home=home).verify_receivers()
+            status["hook"]["registered"] = bool(vr.get("verified"))
+            status["hook"]["command"] = vr.get("command")
+            status["agent_profile"] = vr.get("agent_file")
         elif provider == "opencode":
             from .integrations.opencode_plugin import verify_opencode_plugin
             vr = verify_opencode_plugin(config_dir=home / ".config" / "opencode")

@@ -1492,6 +1492,20 @@ class Store:
         for k, v in meta.items():
             if k in self.PENDING_COLUMNS and k not in ("thread_id", "provider"):
                 vals[k] = v
+        # INSERT OR REPLACE wipes columns omitted from the statement. Preserve
+        # open-row fields that this caller did NOT explicitly pass (e.g. startup
+        # hook refreshing native_session_id must not wipe source_provider /
+        # source_session / lease_token recorded by a handoff switch).
+        existing = self.q(
+            "SELECT * FROM thread_pending WHERE thread_id=? AND provider=? "
+            "AND COALESCE(status, 'open')='open'",
+            (thread_id, provider))
+        if existing:
+            row = existing[0]
+            for col in self.PENDING_COLUMNS:
+                if (col not in meta and col not in ("thread_id", "provider", "created_at", "status")
+                        and row[col] is not None):
+                    vals[col] = row[col]
         cols = list(self.PENDING_COLUMNS)
         self.con.execute(
             "INSERT OR REPLACE INTO thread_pending({0}) VALUES ({1})".format(
@@ -1567,10 +1581,24 @@ class Store:
         except OSError:
             pass
 
-    def pending_mark_open_resolved(self, tid: str, provider: str) -> None:
+    def pending_mark_open_resolved(self, tid: str, provider: str,
+                                  native_session_id: Optional[str] = None) -> None:
         """Mark open pending records for (thread, provider) resolved — the
         target agent's new session showed up and was attached."""
         import time as _time
+        if native_session_id:
+            # Caller resolved a specific native session: never let its UPDATE
+            # sweep up a *different* preallocated pending row.
+            self.con.execute(
+                "UPDATE thread_pending SET status='resolved', resolved_at=?, "
+                "resolved_sid=? "
+                "WHERE thread_id=? AND provider=? "
+                "AND COALESCE(status, 'open')='open' "
+                "AND (native_session_id IS NULL OR native_session_id='' OR native_session_id=?)",
+                (_time.time(), f"{provider}:{native_session_id}", tid, provider,
+                 native_session_id))
+            self.con.commit()
+            return
         # Prefer the exact preallocated native_session_id recorded on the
         # pending row; a bare `LIKE 'provider%'` subquery without ORDER BY/LIMIT
         # picks an arbitrary (index-first, often OLD) session of the same

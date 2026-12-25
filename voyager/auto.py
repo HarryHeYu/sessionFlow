@@ -431,7 +431,8 @@ def get_continuation_context(store: Optional[Store] = None,
             if own and store.q("SELECT 1 FROM sessions WHERE id=?", (own,)) \
                     and not store.attached_to_any_thread(own):
                 store.thread_attach(tid, own)
-                store.pending_mark_open_resolved(tid, provider)
+                store.pending_mark_open_resolved(
+                    tid, provider, native_session_id=native_session_id)
                 store._continuity_log("auto-attach", thread=tid,
                                       session=own, provider=provider)
                 auto_attach = own

@@ -277,7 +277,7 @@ HOOK_CONFIG_PATHS: Dict[str, str] = {
     "claude": "~/.claude/settings.json",
     "zcode": "~/.zcode/cli/config.json",
     "cursor": "~/.cursor/hooks.json",
-    "kiro": ".kiro/hooks/<id>.json",          # project-scoped, not global
+    "kiro": "~/.kiro/agents/voyager.json",    # CLI v2 global agent profile
     "antigravity": "~/.gemini/config/hooks.json",
 }
 

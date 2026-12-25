@@ -3218,7 +3218,7 @@ def build_parser() -> argparse.ArgumentParser:
     # voyager integrate install <provider>
     iisp = isp.add_parser("install", help="install full integration for provider")
     iisp.add_argument("provider", choices=["codex", "claude", "grok", "dsh",
-                                           "antigravity", "zcode", "cursor", "opencode"],
+                                           "antigravity", "zcode", "cursor", "kiro", "opencode"],
                       help="target provider to integrate")
     iisp.add_argument("--force", action="store_true",
                       help="overwrite modified files and re-generate bootstraps")
@@ -3304,7 +3304,7 @@ def build_parser() -> argparse.ArgumentParser:
     # voyager integrate remove <provider>
     irmp = isp.add_parser("remove", help="remove integration for provider")
     irmp.add_argument("provider", choices=["codex", "claude", "grok", "dsh",
-                                           "antigravity", "zcode", "cursor", "opencode"],
+                                           "antigravity", "zcode", "cursor", "kiro", "opencode"],
                       help="provider to remove integration for")
     irmp.add_argument("--home", help="override HOME for paths (testing)")
     irmp.add_argument("--json", action="store_true",
