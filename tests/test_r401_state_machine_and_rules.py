@@ -79,7 +79,7 @@ def test_a_b_c_a_four_hop_delivery_chain(iso, monkeypatch):
     tid = _seed(iso)
     s = Store(iso / "voyager.db")
     startup_continuity(provider="claude", native_session_id="c1", cwd=REPO_A, store=s)
-    assert rs.get_receiver_record(s, tid, "claude")["delivered_frontier"] is not None
+    assert rs.get_receiver_record(s, tid, "claude", native_session_id="c1")["delivered_frontier"] is not None
 
     # Hop 1: Claude -> Cursor via hook_inject (B receives full 1..5).
     CursorIntegration(home=Path(os.environ["HOME"])).install()
@@ -108,7 +108,9 @@ def test_a_b_c_a_four_hop_delivery_chain(iso, monkeypatch):
     _put_session(s, iso, "opencode", "oc1", "opencode", 0, 2, repo=REPO_A)
     s.thread_attach(tid, "opencode:oc1")
 
-    # Hop 3: OpenCode -> Claude via hook_inject (A receives ONLY cursor + opencode events).
+    # Hop 3: OpenCode -> Claude via hook_inject (the SAME native session c1
+    # receives ONLY cursor + opencode events; R40.2/C1 forbids transferring
+    # c1's frontier to a different native session).
     from voyager.integrations.claude import ClaudeIntegration
     ClaudeIntegration(home=Path(os.environ["HOME"])).install()
     monkeypatch.setattr(td, "find_launcher", lambda profile: None)
@@ -117,16 +119,22 @@ def test_a_b_c_a_four_hop_delivery_chain(iso, monkeypatch):
                         requested_action="bundle",
                         bundles_dir=str(iso / "bundles"), will_launch=False)
     assert r3["delivery_strategy"] == "hook_inject", r3
-    ra = startup_continuity(provider="claude", native_session_id="c2",
+    ra = startup_continuity(provider="claude", native_session_id="c1",
                             cwd=REPO_A, store=s)
     assert ra.context and ra.context_source == "receiver_delta", ra.context_source
     assert "cursor-ev-003" in ra.context and "opencode-ev-002" in ra.context
     assert "claude-ev-001 payload" not in ra.context
-    assert rs.compute_receiver_delivery(s, tid, "claude")["mode"] == "already_delivered"
+    assert rs.compute_receiver_delivery(s, tid, "claude", native_session_id="c1")["mode"] == "already_delivered"
+    # A different Claude native session gets full history (no silent omission).
+    r_new = startup_continuity(provider="claude", native_session_id="c2",
+                               cwd=REPO_A, store=s)
+    assert "claude-ev-001 payload" in (r_new.context or "")
     # Cursor / OpenCode produced their own new events after their delivery,
     # so their independent frontiers correctly show pending deltas.
-    assert rs.compute_receiver_delivery(s, tid, "cursor")["mode"] == "delta"
-    assert rs.compute_receiver_delivery(s, tid, "opencode")["mode"] == "delta"
+    assert rs.compute_receiver_delivery(s, tid, "cursor", native_session_id="cur1")["mode"] == "delta"
+    # R40.2/C2: OpenCode plugin cache was published but no host ack arrived,
+    # so its frontier must remain unset (safe full repeat, not silent omission).
+    assert rs.compute_receiver_delivery(s, tid, "opencode", native_session_id="oc1")["mode"] == "full"
     s.close()
 
 

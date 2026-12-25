@@ -80,8 +80,12 @@ def test_apply_target_delivery_dsh_publishes_cache_and_receiver_frontier(
     assert rec["thread_id"] == tid
 
     from voyager import receiver_state as rs
-    assert rs.get_receiver_record(s, tid, "dsh")["delivered_frontier"] is not None
-    assert rs.compute_receiver_delivery(s, tid, "dsh")["mode"] == "already_delivered"
+    # R40.2/C2: publishing a cache is preparation, not a runtime receipt.
+    rec = rs.get_receiver_record(s, tid, "dsh")
+    assert rec["prepared_frontier"] is not None
+    assert rec["delivered_frontier"] is None
+    assert rec["pending_delivery"] is True
+    assert rs.compute_receiver_delivery(s, tid, "dsh")["mode"] == "full"
     assert s.pending_open(thread_id=tid, provider="dsh")
     s.close()
 

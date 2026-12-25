@@ -182,11 +182,13 @@ def test_receiver_independent_frontiers_counterexample(isolated_env):
         provider="claude", native_session_id="c1", cwd=REPO, store=s)
     assert r_cl0.context and "claude-ev-001" in r_cl0.context and "claude-ev-100" in r_cl0.context
 
-    # Now compute what EACH receiver still needs independently (without marking delivery).
-    d_cl = rs.compute_receiver_delivery(s, tid, "claude")
-    d_cod = rs.compute_receiver_delivery(s, tid, "codex")
-    d_gk = rs.compute_receiver_delivery(s, tid, "grok")
+    # R40.2/C1: frontier is scoped to each native session, not just provider.
+    d_cl = rs.compute_receiver_delivery(s, tid, "claude", native_session_id="c1")
+    d_cod = rs.compute_receiver_delivery(s, tid, "codex", native_session_id="codex1")
+    d_gk = rs.compute_receiver_delivery(s, tid, "grok", native_session_id="g1")
     d_agy = rs.compute_receiver_delivery(s, tid, "antigravity")
+    # A different native session of the same provider must not inherit c1's frontier.
+    assert rs.compute_receiver_delivery(s, tid, "claude", native_session_id="c9")["mode"] == "full"
 
     assert d_cl["mode"] == "already_delivered", d_cl["mode"]
     assert d_cl["context"] is None or "claude-ev-001" not in d_cl["context"]
@@ -204,15 +206,15 @@ def test_receiver_independent_frontiers_counterexample(isolated_env):
     assert "claude-ev-001" in d_agy["context"] and "claude-ev-100" in d_agy["context"]
 
     # Independent delivery marking: Grok receiving delta advances ONLY Grok's frontier.
-    rs.mark_receiver_delivered(s, tid, "grok", channel="hook")
-    assert rs.get_receiver_record(s, tid, "grok")["delivered_frontier"] is not None
-    d_cod_after = rs.compute_receiver_delivery(s, tid, "codex")
+    rs.mark_receiver_delivered(s, tid, "grok", channel="hook", native_session_id="g1")
+    assert rs.get_receiver_record(s, tid, "grok", native_session_id="g1")["delivered_frontier"] is not None
+    d_cod_after = rs.compute_receiver_delivery(s, tid, "codex", native_session_id="codex1")
     assert d_cod_after["mode"] == "delta" and "claude-ev-071" in d_cod_after["context"]
     d_agy_after = rs.compute_receiver_delivery(s, tid, "antigravity")
     assert d_agy_after["mode"] == "full"
 
     # Explicit delivery state separation fields.
-    rec = rs.get_receiver_record(s, tid, "grok")
+    rec = rs.get_receiver_record(s, tid, "grok", native_session_id="g1")
     assert rec["model_consumption"] == "unknown"
     assert rec.get("delivered_frontier") is not None
     s.close()
@@ -263,14 +265,19 @@ def test_switch_a_b_a_hook_receiver_gets_only_delta_not_redump(isolated_env, mon
     assert r_back.get("delivery_channel") == "hook", r_back
     assert r_back.get("delivery_strategy") == "hook_inject", r_back
     r_cl_hook = startup_continuity(provider="claude", native_session_id="c3", cwd=REPO, store=s)
-    assert r_cl_hook.context, "switch to claude hook delivery should emit delta"
-    assert "cursor-ev-008" in r_cl_hook.context, "delta must contain Cursor's new events"
-    assert "claude-ev-010 payload" not in r_cl_hook.context, "Claude already had 1..50; must not redump"
-    assert r_cl_hook.context_source == "receiver_delta", r_cl_hook.context_source
+    assert r_cl_hook.context, "a NEW Claude native session must receive full history"
+    assert "cursor-ev-008" in r_cl_hook.context, "must contain Cursor's new events"
+    # R40.2/C1: c3 is a different native session from c1; inheriting c1's
+    # frontier would silently omit 1..50.  Safe repeat is required.
+    assert "claude-ev-010 payload" in r_cl_hook.context
+    assert r_cl_hook.context_source == "fresh_compile", r_cl_hook.context_source
+    # Repeating the same native session must not re-dump.
+    r_cl_again = startup_continuity(provider="claude", native_session_id="c3", cwd=REPO, store=s)
+    assert r_cl_again.context_source == "already_delivered"
 
-    # This receiver's independent frontier now covers everything in the thread.
+    # This native session's independent frontier now covers everything in the thread.
     from voyager import receiver_state as rs
-    assert rs.compute_receiver_delivery(s, tid, "claude")["mode"] == "already_delivered"
+    assert rs.compute_receiver_delivery(s, tid, "claude", native_session_id="c3")["mode"] == "already_delivered"
     s.close()
 
 

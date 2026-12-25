@@ -1,36 +1,61 @@
-"""Per-receiver independent delivery state and frontier deltas (R40.1 Phase H).
+"""Per-receiver independent delivery state and frontier deltas (R40.1 / R40.2).
 
-Each target provider has its OWN delivery frontier on a WorkThread.  Receiving
-an update in Claude must never advance Codex's, Grok's or Antigravity's frontier,
-and a reverse switch A -> B -> A must not re-dump history that A already got.
+Each target provider has its OWN delivery frontier on a WorkThread, AND each
+native session of that provider has its OWN frontier.  Receiving an update in
+Claude session c1 must never advance Claude session c3's frontier, Codex's,
+Grok's or Antigravity's, and a reverse switch A -> B -> A must not re-dump
+history that A already got *in the same native session*.
 
 Stored in the existing ``meta`` KV table (no schema migration) under
-``r401:receiver_delivery:<thread_id>`` as JSON ``{provider: record}``.
+``r401:receiver_delivery:<thread_id>`` as JSON ``{provider: record}``.  A
+provider record may carry ``"sessions": {native_session_id: overlay}``; when a
+native session id is known, its overlay is authoritative and never inherits
+another session's frontier.
 
 Honest boundaries (never conflated):
   * ``prepared_frontier``     : context bundle / payload compiled for this receiver.
   * ``delivered_frontier``    : context handed to a runtime delivery channel
                                 (launch argv inline text, hook stdout, plugin
-                                payload cache).  A bundle file on disk alone
-                                never advances ``delivered_frontier``.
+                                payload actually consumed).  A bundle file or
+                                plugin cache written on disk NEVER advances it.
   * ``runtime_ack``           : ``hook_emitted`` when a hook run returned the
                                 context for stdout emission, or
                                 ``launch_argv_prepared`` for an argv payload
                                 whose process launch/execution we do not observe.
   * ``model_consumption``     : ALWAYS ``"unknown"`` — no local hook/argv signal
                                 proves the target model read or understood it.
+
+R40.2 correctness fixes (red-first: tests/test_r402_correctness.py):
+  * session-scoped frontier overlays (C1);
+  * no body truncation before frontier advance (C4);
+  * atomic BEGIN IMMEDIATE read-modify-write on the single meta row (C3);
+  * plugin cache publish no longer claims delivered_frontier (C2).
 """
 from __future__ import annotations
 
 import json
 import time
 from pathlib import Path
-from typing import Any, Dict, List, Optional
+from typing import Any, Callable, Dict, List, Optional
 
 from .delta import build_frontier, collect_delta_events, parse_frontier
 from .util import event_ref
 
 META_PREFIX = "r401:receiver_delivery:"
+SESSION_OVERLAY_KEYS = (
+    "prepared_frontier", "prepared_at", "delivered_frontier", "delivered_at",
+    "delivery_count", "delivered_basis", "runtime_ack", "pending_delivery",
+    "inline_delivered", "inline_target_session_id", "target_session_id",
+)
+DEFAULT_RECORD: Dict[str, Any] = {
+    "prepared_frontier": None,
+    "delivered_frontier": None,
+    "pending_delivery": False,
+    "inline_delivered": False,
+    "delivery_count": 0,
+    "model_consumption": "unknown",
+    "runtime_ack": "none",
+}
 
 
 def _load_all(store: Any, thread_id: str) -> Dict[str, Any]:
@@ -50,28 +75,109 @@ def _save_all(store: Any, thread_id: str, data: Dict[str, Any]) -> bool:
         json.dumps(data, ensure_ascii=False, sort_keys=True)))
 
 
-def get_receiver_record(store: Any, thread_id: str, provider: str) -> Dict[str, Any]:
-    rec = _load_all(store, thread_id).get(provider)
-    out: Dict[str, Any] = {
-        "prepared_frontier": None,
-        "delivered_frontier": None,
-        "pending_delivery": False,
-        "inline_delivered": False,
-        "delivery_count": 0,
-        "model_consumption": "unknown",
-        "runtime_ack": "none",
-    }
-    if isinstance(rec, dict):
-        out.update(rec)
+def _mutate_all(store: Any, thread_id: str, mutate: Callable[[Dict[str, Any]], Any]) -> Any:
+    """Atomically read-modify-write the single receiver-state meta row.
+
+    ``BEGIN IMMEDIATE`` serialises concurrent writers across processes so two
+    receivers updating the same WorkThread cannot clobber each other's records.
+    When the caller already owns a transaction, we join it and leave commit to
+    the caller (the UPDATE is still protected by that transaction's lock).
+    """
+    key = META_PREFIX + str(thread_id)
+    con = store.con
+    owns_txn = not con.in_transaction
+    if owns_txn:
+        con.execute("BEGIN IMMEDIATE")
+    try:
+        row = con.execute("SELECT value FROM meta WHERE key=?", (key,)).fetchone()
+        try:
+            data = json.loads(row[0]) if row and row[0] else {}
+        except (TypeError, ValueError):
+            data = {}
+        if not isinstance(data, dict):
+            data = {}
+        result = mutate(data)
+        con.execute(
+            "INSERT INTO meta(key, value) VALUES(?, ?) "
+            "ON CONFLICT(key) DO UPDATE SET value=excluded.value",
+            (key, json.dumps(data, ensure_ascii=False, sort_keys=True)))
+        if owns_txn:
+            con.commit()
+        return result
+    except Exception:
+        if owns_txn:
+            con.rollback()
+        raise
+
+
+def get_receiver_record(store: Any, thread_id: str, provider: str,
+                        native_session_id: Optional[str] = None) -> Dict[str, Any]:
+    """Return the receiver record for ``provider`` (and native session if known).
+
+    A known ``native_session_id`` with no stored overlay returns a clean default
+    record: an unknown native session NEVER inherits another session's frontier.
+    """
+    data = _load_all(store, thread_id)
+    prov = data.get(provider)
+    out: Dict[str, Any] = dict(DEFAULT_RECORD)
+    if isinstance(prov, dict):
+        out.update({k: v for k, v in prov.items() if k != "sessions"})
+    if native_session_id:
+        sessions = prov.get("sessions") if isinstance(prov, dict) else None
+        overlay = sessions.get(str(native_session_id)) if isinstance(sessions, dict) else None
+        if isinstance(overlay, dict):
+            out.update({k: v for k, v in overlay.items() if k != "sessions"})
+        else:
+            # No frontier for this native session: never inherit another
+            # session's delivered_frontier.  An *unbound* pending hook delivery
+            # (prepared before the native session existed) may still be claimed
+            # by its first consumer, so carry only pending/delivery metadata.
+            fresh = dict(DEFAULT_RECORD)
+            for k in ("pending_delivery", "delivery_strategy", "delivery_channel",
+                      "bundle_path", "prepared_frontier"):
+                if k in out:
+                    fresh[k] = out[k]
+            return fresh
+    out.pop("sessions", None)
     return out
 
 
 def _put_receiver_record(store: Any, thread_id: str, provider: str,
-                        rec: Dict[str, Any]) -> Dict[str, Any]:
-    all_recs = _load_all(store, thread_id)
+                         rec: Dict[str, Any],
+                         native_session_id: Optional[str] = None) -> Dict[str, Any]:
     rec["model_consumption"] = "unknown"
-    all_recs[provider] = rec
-    _save_all(store, thread_id, all_recs)
+    # Never infer the session from a stale `target_session_id` inherited from
+    # the provider record: an unbound preparation would hijack the previous
+    # native session's overlay and wipe its delivered_frontier.
+    sid = native_session_id
+
+    def _mutate(data: Dict[str, Any]) -> None:
+        prov = data.get(provider)
+        if not isinstance(prov, dict):
+            prov = {}
+        sessions = prov.get("sessions")
+        if not isinstance(sessions, dict):
+            sessions = {}
+        prov["sessions"] = sessions
+        if sid:
+            overlay = {k: rec.get(k) for k in SESSION_OVERLAY_KEYS if k in rec}
+            sessions[str(sid)] = overlay
+            # Provider-level metadata is shared, but another native session
+            # must never inherit this session's delivered_frontier.
+            for k in ("delivery_strategy", "delivery_channel", "bundle_path",
+                      "prepared_frontier"):
+                if k in rec:
+                    prov[k] = rec[k]
+            # Once a specific native session claims the unbound pending
+            # delivery, no other native session may claim it too.
+            prov["pending_delivery"] = False
+        else:
+            for k, v in rec.items():
+                if k != "sessions":
+                    prov[k] = v
+        data[provider] = prov
+
+    _mutate_all(store, thread_id, _mutate)
     return rec
 
 
@@ -87,8 +193,10 @@ def record_receiver_prepared(
     bundle_path: Optional[str] = None,
     pending_delivery: bool = True,
     mark_delivered: bool = False,
+    native_session_id: Optional[str] = None,
 ) -> Dict[str, Any]:
-    rec = get_receiver_record(store, thread_id, provider)
+    sid = native_session_id or target_session_id
+    rec = get_receiver_record(store, thread_id, provider, native_session_id=sid)
     snapshot = build_frontier(store, thread_id)
     now = time.time()
     rec.update({
@@ -113,7 +221,7 @@ def record_receiver_prepared(
                               else "published_pending_runtime_hook")
         if not inline_delivered:
             rec["pending_delivery"] = False
-    _put_receiver_record(store, thread_id, provider, rec)
+    _put_receiver_record(store, thread_id, provider, rec, native_session_id=sid)
     return rec
 
 
@@ -128,7 +236,7 @@ def mark_receiver_delivered(
     clear_pending: bool = True,
     runtime_ack: str = "hook_emitted",
 ) -> Dict[str, Any]:
-    rec = get_receiver_record(store, thread_id, provider)
+    rec = get_receiver_record(store, thread_id, provider, native_session_id=native_session_id)
     snap = frontier if frontier is not None else build_frontier(store, thread_id)
     rec["delivered_frontier"] = snap
     rec["delivered_at"] = time.time()
@@ -140,14 +248,15 @@ def mark_receiver_delivered(
         rec["target_session_id"] = native_session_id
     if clear_pending:
         rec["pending_delivery"] = False
-    _put_receiver_record(store, thread_id, provider, rec)
+    _put_receiver_record(store, thread_id, provider, rec, native_session_id=native_session_id)
     return rec
 
 
-def clear_pending_delivery(store: Any, thread_id: str, provider: str) -> None:
-    rec = get_receiver_record(store, thread_id, provider)
+def clear_pending_delivery(store: Any, thread_id: str, provider: str,
+                           native_session_id: Optional[str] = None) -> None:
+    rec = get_receiver_record(store, thread_id, provider, native_session_id=native_session_id)
     rec["pending_delivery"] = False
-    _put_receiver_record(store, thread_id, provider, rec)
+    _put_receiver_record(store, thread_id, provider, rec, native_session_id=native_session_id)
 
 
 def _thread_goal_and_members(store: Any, thread_id: str) -> tuple:
@@ -179,8 +288,9 @@ def _render_full(store: Any, thread_id: str, goal: Optional[str]) -> str:
         for r in rows:
             ev = dict(r)
             raw = ev.get("content") or ev.get("command") or ev.get("file_path") or ""
-            body = str(raw)[:2000]
-            lines.append(f"- [{ev.get('kind')}] {body} [{ev.get('sid')}{event_ref(ev)}]")
+            # R40.2/C4: never truncate an event body while advancing the
+            # frontier; partial rendering is a silent omission of key history.
+            lines.append(f"- [{ev.get('kind')}] {raw} [{ev.get('sid')}{event_ref(ev)}]")
     return "\n".join(lines)
 
 
@@ -198,10 +308,9 @@ def _render_delta(thread_id: str, goal: Optional[str],
     ]
     for ev in events:
         raw = ev.get("content") or ev.get("command") or ev.get("file_path") or ""
-        body = str(raw)[:2000]
         tag = " [newly attached session history]" if (ev.get("sid") or "") not in known else ""
         lines.append(
-            f"- [{ev.get('kind')}] {body} [{ev.get('sid')}{event_ref(ev)}]{tag}")
+            f"- [{ev.get('kind')}] {raw} [{ev.get('sid')}{event_ref(ev)}]{tag}")
     return "\n".join(lines)
 
 
@@ -211,9 +320,10 @@ def compute_receiver_delivery(
     provider: str,
     *,
     full_text: Optional[str] = None,
+    native_session_id: Optional[str] = None,
 ) -> Dict[str, Any]:
     """Compute (without mutating) what ``provider`` still needs for ``thread_id``."""
-    rec = get_receiver_record(store, thread_id, provider)
+    rec = get_receiver_record(store, thread_id, provider, native_session_id=native_session_id)
     base = parse_frontier(rec.get("delivered_frontier"))
     # Snapshot first: anything appended after this snapshot has a higher
     # (seq, id) than the snapshot's boundary and is never skipped by advancing

@@ -427,18 +427,24 @@ def startup_continuity(
         # Ordinary native starts (no pending switch delivery) keep the legacy
         # full/re-injection behaviour below.
         from . import receiver_state as _rs
-        rec_state = _rs.get_receiver_record(store, tid, provider)
-        if (rec_state.get("inline_delivered")
+        # R40.2/C1: frontier is scoped to THIS native session.  A different
+        # native session of the same provider never inherits another session's
+        # delivered_frontier (safe repeat beats silent omission).
+        rec_state = _rs.get_receiver_record(
+            store, tid, provider, native_session_id=native_session_id)
+        if (native_session_id and rec_state.get("inline_delivered")
                 and rec_state.get("inline_target_session_id") == native_session_id):
             # Launch argv already embedded context in THIS preallocated
             # session's system prompt / prompt; emitting it again from
             # SessionStart would double-deliver the same history.
-            _rs.clear_pending_delivery(store, tid, provider)
+            _rs.clear_pending_delivery(
+                store, tid, provider, native_session_id=native_session_id)
             return _build_final(
                 None, "already_delivered_argv", False, None,
                 note="context_already_delivered_inline_in_launch_argv")
         if rec_state.get("pending_delivery"):
-            deliv = _rs.compute_receiver_delivery(store, tid, provider)
+            deliv = _rs.compute_receiver_delivery(
+                store, tid, provider, native_session_id=native_session_id)
             if deliv["mode"] in ("full", "delta") and deliv["context"]:
                 _rs.mark_receiver_delivered(
                     store, tid, provider, channel="hook",
@@ -449,10 +455,31 @@ def startup_continuity(
                     deliv["context"],
                     "receiver_delta" if deliv["mode"] == "delta" else "fresh_compile",
                     False, time.time(), mode=deliv["mode"])
-            _rs.clear_pending_delivery(store, tid, provider)
+            _rs.clear_pending_delivery(
+                store, tid, provider, native_session_id=native_session_id)
             return _build_final(
                 None, "already_delivered", False, None,
                 note="no_new_events_since_last_delivery_to_this_receiver")
+
+        # Same native session re-starting with no new events since its own last
+        # delivery must not re-dump the whole bundle (repeat startup/callback).
+        if (native_session_id and rec_state.get("delivered_frontier")
+                and not rec_state.get("pending_delivery")):
+            _same = _rs.compute_receiver_delivery(
+                store, tid, provider, native_session_id=native_session_id)
+            if _same["mode"] == "already_delivered":
+                return _build_final(
+                    None, "already_delivered", False, None,
+                    note="no_new_events_since_last_delivery_to_this_native_session")
+            if _same["mode"] == "delta" and _same["context"]:
+                _rs.mark_receiver_delivered(
+                    store, tid, provider, channel="hook",
+                    native_session_id=native_session_id,
+                    frontier=_same["frontier"], clear_pending=False,
+                    runtime_ack="hook_context_compiled_for_emit")
+                return _build_final(
+                    _same["context"], "receiver_delta", False, time.time(),
+                    mode="delta")
 
         cached = (_load_context_cache(store, tid, provider, budget,
                                       context_format=context_format,

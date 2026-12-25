@@ -320,6 +320,27 @@ def hook_receiver_installed(provider: str, home: Optional[Path] = None) -> bool:
         return False
 
 
+def _dsh_scope_is_unique(store: Any, thread_id: Optional[str],
+                         repo_root: Optional[str]) -> bool:
+    """False when several active WorkThreads share this repo.
+
+    The DSH plugin's section callback only sees ``process.cwd()`` (no thread
+    id), so a directory-scoped payload is ambiguous when two WorkThreads share
+    the same repo.  Refusing the directory scope avoids leaking one task's
+    context into the other task's system prompt (R40.2/D6).
+    """
+    if not store or not repo_root:
+        return True
+    try:
+        from .util import same_repo
+        active = [t for t in store.thread_list("active")
+                  if dict(t).get("repo_root")
+                  and same_repo(dict(t)["repo_root"], repo_root)]
+        return len(active) <= 1
+    except Exception:
+        return False
+
+
 def plugin_receiver_installed(provider: str, home: Optional[Path] = None) -> bool:
     profile = TARGET_PROFILES.get(provider) or {}
     rel = profile.get("plugin_file_rel")
@@ -375,12 +396,14 @@ def apply_target_delivery(
                          target_session_id: Optional[str] = None,
                          inline_delivered: bool = False,
                          pending_delivery: bool = False,
-                         mark_delivered: bool = False) -> None:
+                         mark_delivered: bool = False,
+                         native_session_id: Optional[str] = None) -> None:
         """Persist this receiver's independent prepared/delivered frontier.
 
         A bundle merely written on disk NEVER advances ``delivered_frontier``:
-        only an argv payload actually handed to the launcher, a published
-        plugin payload, or a hook emission does.
+        nor does a published plugin cache that no host has read yet (R40.2/C2).
+        Only an argv payload actually handed to the launcher or a hook emission
+        advances ``delivered_frontier``.
         """
         if not tid:
             return
@@ -391,7 +414,8 @@ def apply_target_delivery(
             inline_delivered=inline_delivered,
             bundle_path=str(bundle_out),
             pending_delivery=pending_delivery,
-            mark_delivered=mark_delivered)
+            mark_delivered=mark_delivered,
+            native_session_id=native_session_id)
 
     res["context_prepared"] = True
     res["delivery_channel"] = "manual"
@@ -426,8 +450,10 @@ def apply_target_delivery(
         res["host_open_required"] = True
         res["opencode_delivery_id"] = pub["delivery_id"]
         _record_pending()
+        # R40.2/C2: cache written != host read.  Keep pending_delivery True
+        # and delivered_frontier unset until a real runtime ack arrives.
         _record_receiver("plugin_context_inject", "plugin",
-                         mark_delivered=True, pending_delivery=False)
+                         mark_delivered=False, pending_delivery=True)
         _maybe_release_lease(store, res, target, keep=False)
         res["warnings"].append(
             "context published for OpenCode plugin; open opencode in the project "
@@ -483,6 +509,7 @@ def apply_target_delivery(
             _record_pending(native_sid=preallocated)
             _record_receiver(res["delivery_strategy"], "argv",
                              target_session_id=preallocated,
+                             native_session_id=preallocated,
                              inline_delivered=bool(preallocated),
                              mark_delivered=bool(preallocated),
                              pending_delivery=False)
@@ -530,7 +557,10 @@ def apply_target_delivery(
             res["delivery_channel"] = "plugin"
             if dsh_plugin_available():
                 pub = publish_dsh_delivery(
-                    packed_text, thread_id=tid, repo_root=repo_root)
+                    packed_text, thread_id=tid, repo_root=repo_root,
+                    target_session_id=res.get("native_session_id"),
+                    allow_directory_scope=_dsh_scope_is_unique(
+                        store, tid, repo_root))
                 res["delivery_strategy"] = "dsh_plugin_context_inject"
                 res["receiver_ready"] = True
                 res["host_open_required"] = True
@@ -556,8 +586,14 @@ def apply_target_delivery(
                     res["launcher_executable"] = exe
                     res["patch_overlay"] = str(overlay)
                 _record_pending()
+                # R40.2/C2 + D5/D6: publishing a cache is not a runtime ack.
                 _record_receiver("dsh_plugin_context_inject", "plugin",
-                                 mark_delivered=True, pending_delivery=False)
+                                 mark_delivered=False, pending_delivery=True)
+                if not _dsh_scope_is_unique(store, tid, repo_root):
+                    res["warnings"].append(
+                        "multiple active WorkThreads share this repo; DSH "
+                        "directory-scoped injection is refused to avoid "
+                        "cross-task context leakage")
                 _maybe_release_lease(store, res, target, keep=False)
                 return
             res["delivery_strategy"] = "plugin_requires_install"

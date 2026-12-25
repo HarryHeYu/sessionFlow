@@ -65,8 +65,14 @@ def publish_dsh_delivery(
     target_session_id: Optional[str] = None,
     ttl_s: int = DEFAULT_TTL_S,
     base_dir: Optional[Path] = None,
+    allow_directory_scope: bool = True,
 ) -> Dict[str, Any]:
-    """Atomically publish a delivery payload and update the plugin's index."""
+    """Atomically publish a delivery payload and update the plugin's index.
+
+    ``allow_directory_scope=False`` (multiple active WorkThreads in one repo)
+    refuses directory-scoped injection so another task's context cannot be
+    picked up by the cwd-only DSH systemPrompt section (R40.2/D6).
+    """
     directory = Path(base_dir) if base_dir else delivery_dir()
     directory.mkdir(parents=True, exist_ok=True)
     did = "dsh-" + uuid.uuid4().hex[:16]
@@ -90,14 +96,19 @@ def publish_dsh_delivery(
             idx = {}
     except (OSError, ValueError):
         idx = {}
-    idx["current_id"] = did
     idx["updated_at"] = now
     by_dir = idx.get("by_directory")
     if not isinstance(by_dir, dict):
         by_dir = {}
     nd = _norm_dir(repo_root)
-    if nd:
+    if nd and allow_directory_scope:
         by_dir[nd] = did
+        idx["current_id"] = did
+    elif not repo_root:
+        idx["current_id"] = did
+    else:
+        # Ambiguous directory scope: no global fallback, no directory mapping.
+        idx["current_id"] = None
     idx["by_directory"] = by_dir
     if thread_id:
         by_thread = idx.get("by_thread")
