@@ -362,10 +362,9 @@ class TestStartupContinuityCaching(CacheCase):
         result, calls = self._run_with_session("mine")
         self.assertEqual(result.attach_status, "already_attached")
         self.assertEqual(calls, [])
-        # R40.2: the native-session receiver frontier already recorded this
-        # delivery, so a repeated start of the same native session returns
-        # already_delivered (no duplicate injection) before the legacy cache.
-        self.assertEqual(result.context_source, "already_delivered")
+        # R40-Final/D: same native session restart still needs context
+        # (compaction/restart may have dropped it); served from cache.
+        self.assertEqual(result.context_source, "cached")
 
     def test_attaching_another_member_invalidates_the_cache(self):
         """`thread_attach` bumps threads.updated_at but leaves the new member's

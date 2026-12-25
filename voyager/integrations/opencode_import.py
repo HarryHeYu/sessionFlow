@@ -19,6 +19,7 @@ Safety contract:
 """
 from __future__ import annotations
 
+import hashlib
 import json
 import os
 import secrets
@@ -60,6 +61,36 @@ def build_subprocess_env(env_overrides: Optional[Dict[str, str]] = None) -> Dict
     return env
 
 
+def deterministic_session_id(thread_id: Optional[str],
+                             events: Sequence[Any]) -> str:
+    """Deterministic OpenCode ``ses_`` id for a WorkThread's imported text history.
+
+    OpenCode's native ``session import`` is idempotent on the same ``info.id``
+    ("Session already exists", no duplicate messages).  Deriving the id from
+    ``(thread_id, imported text messages)`` makes a retry of an unchanged
+    WorkThread reuse that native idempotency instead of minting duplicate
+    native sessions on every call.  When new text history appears the id
+    changes, producing a fresh native snapshot without deleting the old one.
+    """
+    canon: List[Any] = []
+    for ev in events:
+        get = (ev.get if isinstance(ev, dict)
+               else lambda k, d=None: ev[k] if k in ev.keys() else d)
+        kind = (get("kind") or "").lower()
+        role = (get("role") or "").lower()
+        text = (get("content") or "").strip()
+        if kind in ("tool", "tool_call", "tool_result") or get("tool_name"):
+            continue
+        is_user = kind == "user" or role == "user"
+        is_asst = kind == "assistant" or role == "assistant"
+        if not (is_user or is_asst) or not text:
+            continue
+        canon.append([get("ts"), bool(is_user), text])
+    raw = json.dumps([str(thread_id or ""), canon],
+                     ensure_ascii=False).encode("utf-8")
+    return "ses_" + hashlib.sha256(raw).hexdigest()[:24]
+
+
 def build_import_payload(
     events: Sequence[Any],
     *,
@@ -99,7 +130,10 @@ def build_import_payload(
         if not text:
             loss["empty_text_messages_skipped"] += 1
             continue
-        mid = "msg_" + secrets.token_hex(10)
+        # Deterministic message id for (session_id, position): re-importing the
+        # same native session never invents new message identities.
+        mid = "msg_" + hashlib.sha256(
+            f"{session_id}:{idx}".encode("utf-8")).hexdigest()[:20]
         if is_user:
             messages.append({
                 "id": mid, "time": {"created": ms}, "type": "user", "text": text,

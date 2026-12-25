@@ -274,6 +274,12 @@ def test_continue_prints_native_resume_for_newest(indexed_store, capsys):
 def test_continue_falls_back_to_handoff_without_native_resume(
         indexed_store, tmp_path, monkeypatch, capsys):
     monkeypatch.chdir(tmp_path)
+    # R40-Final/C: isolate from the host's claude.CMD shim, which is unsafe
+    # for inline context; this test pins fallback target selection, not .cmd.
+    from voyager import target_delivery as td
+    monkeypatch.setattr(td, "find_launcher",
+                        lambda profile: str(tmp_path / "claude.exe")
+                        if profile.get("argv_style") else None)
     out = _run(capsys, ["--db", str(indexed_store.db_path), "continue",
                         ZCODE_NATIVE])
     assert "native resume unsupported for 'zcode'" in out
@@ -283,7 +289,11 @@ def test_continue_falls_back_to_handoff_without_native_resume(
     assert "$ claude" in out          # default fallback target
 
 
-def test_continue_repo_filter(indexed_store, capsys):
+def test_continue_repo_filter(indexed_store, tmp_path, monkeypatch, capsys):
+    from voyager import target_delivery as td
+    monkeypatch.setattr(td, "find_launcher",
+                        lambda profile: str(tmp_path / "claude.exe")
+                        if profile.get("argv_style") else None)
     out = _run(capsys, ["--db", str(indexed_store.db_path), "continue",
                         "--repo", "voyager"])
     assert "latest session: [zcode]" in out
@@ -847,7 +857,8 @@ def test_provider_launches_go_through_the_resolving_helper():
     source = (REPO_ROOT / "voyager" / "cli.py").read_text(encoding="utf-8")
     assert source.count("subprocess.call(") == 1, (
         "a provider launch site bypasses _launch()")
-    assert "return subprocess.call(_spawn_argv(argv))" in source
+    assert "return subprocess.call(spawn)" in source
+    assert "batch_shim_unsafe(spawn)" in source
 
 
 # --- version & first-run landing -------------------------------------------

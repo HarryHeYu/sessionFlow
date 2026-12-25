@@ -88,7 +88,13 @@ def test_c1_different_native_sessions_do_not_share_frontier(iso):
     assert "claude-ev-001" in (r3.context or ""), r3.context_source
 
 
-def test_c2_same_native_session_reverse_switch_still_delta(iso):
+def test_c2_same_native_session_reverse_switch_resends_when_lifecycle_unknown(iso):
+    """R40-Final/D: delivered_frontier is not proof of live runtime context.
+
+    Without a one-shot launch-argv carrier for this exact callback, an
+    explicit handoff back to the same native session re-sends context rather
+    than returning an empty already_delivered payload.
+    """
     ClaudeIntegration(home=Path(os.environ["HOME"])).install()
     s = Store(iso / "voyager.db")
     _put(s, iso, "claude", "c1", "claude", 0, 10)
@@ -103,7 +109,7 @@ def test_c2_same_native_session_reverse_switch_still_delta(iso):
                    will_launch=False)
     r_again = startup_continuity("claude", cwd=REPO, native_session_id="c1", store=s)
     s.close()
-    assert r_again.context_source == "already_delivered"
+    assert r_again.context and "claude-ev-001" in r_again.context, r_again.context_source
 
 
 def test_c4_long_event_body_is_not_silently_truncated(iso):

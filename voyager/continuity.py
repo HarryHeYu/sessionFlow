@@ -2193,7 +2193,9 @@ def _handoff_opencode_native_import(
         return res
 
     events, member_sids = oci.collect_thread_text_events(store, tid)
-    new_sid = "ses_" + __import__("secrets").token_hex(12)
+    # Deterministic per (thread, content) so a retry reuses OpenCode's native
+    # same-info.id idempotency instead of creating duplicate sessions.
+    new_sid = oci.deterministic_session_id(tid, events)
     trow = store.thread_get(tid)
     title = ((trow["title"] if trow and "title" in trow.keys() else None)
              or goal or "Voyager cross-agent continuation")[:80]

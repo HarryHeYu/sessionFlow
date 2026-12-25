@@ -362,8 +362,15 @@ def test_grok_launch_uses_process_rules_and_session_id(isolated_env):
     assert res.get("native_session_id") == sid
 
 
-def test_claude_launch_preallocates_session_id(isolated_env):
+def test_claude_launch_preallocates_session_id(isolated_env, monkeypatch):
     from voyager.continuity import handoff_thread
+    from voyager import target_delivery as td
+
+    # R40-Final/C: positive preallocation test uses a direct .exe launcher,
+    # isolated from the host's unsafe claude.CMD batch shim.
+    monkeypatch.setattr(td, "find_launcher",
+                        lambda profile: str(isolated_env / "claude.exe")
+                        if profile.get("argv_style") else None)
 
     db, tid, _ = _seed_thread(isolated_env, src_provider="codex")
     # codex session row for source provider label in thread members

@@ -13,8 +13,9 @@ from voyager.integrations import dsh_delivery as dd
 from voyager.store import Store
 from voyager.target_delivery import apply_target_delivery
 
-PLUGIN_LIB = Path(
-    r"E:/sessionflow-scratch/r40-1/worktrees/plugin-r40-1/lib/system-prompt.js")
+PLUGIN_LIB = Path(os.environ.get(
+    "VOYAGER_TEST_PLUGIN_LIB",
+    r"E:/sessionflow-scratch/r40-1/worktrees/plugin-r40-1/lib/system-prompt.js"))
 
 
 def test_dsh_plugin_available_reads_profile_patch_only(tmp_path, monkeypatch):

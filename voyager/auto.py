@@ -489,6 +489,8 @@ def get_continuation_context(store: Optional[Store] = None,
             "context": packed,
             "estimated_tokens": info["estimated_tokens"],
             "budget": info["budget"],
+            "budget_dropped": list(info.get("dropped") or []),
+            "budget_trimmed": list(info.get("trimmed") or []),
             "auto_attach": auto_attach,
         }
     finally:

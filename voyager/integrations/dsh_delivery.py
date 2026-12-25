@@ -107,7 +107,10 @@ def publish_dsh_delivery(
     elif not repo_root:
         idx["current_id"] = did
     else:
-        # Ambiguous directory scope: no global fallback, no directory mapping.
+        # Ambiguous directory scope: clear global fallback AND remove any stale
+        # by_directory entry for this directory so a cwd-only section callback
+        # can never fall back to an older thread's delivery.
+        by_dir.pop(nd, None)
         idx["current_id"] = None
     idx["by_directory"] = by_dir
     if thread_id:

@@ -104,8 +104,22 @@ def _launch(argv):
     Centralised so the resolution cannot be forgotten at one of the launch
     sites -- "remember to convert it at every call site" is exactly the
     convention that was missed for path expansion.
+
+    R40-Final/C: Windows .cmd/.bat shims are re-parsed by cmd.exe even when
+    ``shell=False``.  Never hand history-derived text to one; refuse the
+    automatic launch and fall back to --no-launch + bundle/hook delivery.
     """
-    return subprocess.call(_spawn_argv(argv))
+    from .winsubprocess import batch_shim_unsafe
+    spawn = _spawn_argv(argv)
+    if batch_shim_unsafe(spawn):
+        print(
+            "refusing automatic launch: the resolved Windows .cmd/.bat shim "
+            "would parse untrusted context as shell input. Use --no-launch "
+            "with the bundle/hook fallback, or configure a direct .exe launcher.",
+            file=sys.stderr,
+        )
+        return 2
+    return subprocess.call(spawn)
 
 
 # ---------------------------------------------------------------------------

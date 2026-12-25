@@ -271,9 +271,11 @@ def test_switch_a_b_a_hook_receiver_gets_only_delta_not_redump(isolated_env, mon
     # frontier would silently omit 1..50.  Safe repeat is required.
     assert "claude-ev-010 payload" in r_cl_hook.context
     assert r_cl_hook.context_source == "fresh_compile", r_cl_hook.context_source
-    # Repeating the same native session must not re-dump.
+    # R40-Final/D: repeating the same native session re-serves context (no
+    # proof prior context survived compaction/restart); pure delta computation
+    # below still reports already_delivered for the data frontier.
     r_cl_again = startup_continuity(provider="claude", native_session_id="c3", cwd=REPO, store=s)
-    assert r_cl_again.context_source == "already_delivered"
+    assert r_cl_again.context and "claude-ev-001" in r_cl_again.context
 
     # This native session's independent frontier now covers everything in the thread.
     from voyager import receiver_state as rs

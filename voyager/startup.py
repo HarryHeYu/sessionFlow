@@ -430,56 +430,51 @@ def startup_continuity(
         # R40.2/C1: frontier is scoped to THIS native session.  A different
         # native session of the same provider never inherits another session's
         # delivered_frontier (safe repeat beats silent omission).
-        rec_state = _rs.get_receiver_record(
-            store, tid, provider, native_session_id=native_session_id)
-        if (native_session_id and rec_state.get("inline_delivered")
-                and rec_state.get("inline_target_session_id") == native_session_id):
-            # Launch argv already embedded context in THIS preallocated
-            # session's system prompt / prompt; emitting it again from
-            # SessionStart would double-deliver the same history.
-            _rs.clear_pending_delivery(
+        try:
+            rec_state = _rs.get_receiver_record(
                 store, tid, provider, native_session_id=native_session_id)
-            return _build_final(
-                None, "already_delivered_argv", False, None,
-                note="context_already_delivered_inline_in_launch_argv")
-        if rec_state.get("pending_delivery"):
-            deliv = _rs.compute_receiver_delivery(
-                store, tid, provider, native_session_id=native_session_id)
-            if deliv["mode"] in ("full", "delta") and deliv["context"]:
-                _rs.mark_receiver_delivered(
-                    store, tid, provider, channel="hook",
-                    native_session_id=native_session_id,
-                    frontier=deliv["frontier"], clear_pending=True,
-                    runtime_ack="hook_context_compiled_for_emit")
+            if (native_session_id and rec_state.get("inline_delivered")
+                    and not rec_state.get("inline_consumed")
+                    and rec_state.get("inline_target_session_id") == native_session_id):
+                # R40-Final/D: one-shot launch-argv dedup ONLY for the initial hook
+                # callback of this exact native session.  A later SessionStart
+                # (compact / resume / restart) has no proof that context is still
+                # live and must fall through to context delivery below.
+                _rs.consume_inline_delivery(
+                    store, tid, provider, native_session_id=native_session_id)
+                _rs.clear_pending_delivery(
+                    store, tid, provider, native_session_id=native_session_id)
                 return _build_final(
-                    deliv["context"],
-                    "receiver_delta" if deliv["mode"] == "delta" else "fresh_compile",
-                    False, time.time(), mode=deliv["mode"])
-            _rs.clear_pending_delivery(
-                store, tid, provider, native_session_id=native_session_id)
-            return _build_final(
-                None, "already_delivered", False, None,
-                note="no_new_events_since_last_delivery_to_this_receiver")
+                    None, "already_delivered_argv", False, None,
+                    note="context_already_delivered_inline_in_launch_argv")
+            if rec_state.get("pending_delivery"):
+                deliv = _rs.compute_receiver_delivery(
+                    store, tid, provider, native_session_id=native_session_id)
+                _rs.clear_pending_delivery(
+                    store, tid, provider, native_session_id=native_session_id)
+                if deliv["mode"] in ("full", "delta") and deliv["context"]:
+                    _rs.mark_receiver_delivered(
+                        store, tid, provider, channel="hook",
+                        native_session_id=native_session_id,
+                        frontier=deliv["frontier"], clear_pending=False,
+                        runtime_ack="hook_context_compiled_for_emit")
+                    return _build_final(
+                        deliv["context"],
+                        "receiver_delta" if deliv["mode"] == "delta" else "fresh_compile",
+                        False, time.time(), mode=deliv["mode"])
+        except Exception:
+            # R40-Final/F: receiver bookkeeping (SQLITE_BUSY / disk / lock) must
+            # NEVER abort a SessionStart hook or withhold deliverable context.
+            pass
+            # R40-Final/D: an explicit pending delivery that finds no new
+            # events must NOT return empty context (prior runtime context may
+            # have been compacted or lost).  Fall through to full/cached context.
 
-        # Same native session re-starting with no new events since its own last
-        # delivery must not re-dump the whole bundle (repeat startup/callback).
-        if (native_session_id and rec_state.get("delivered_frontier")
-                and not rec_state.get("pending_delivery")):
-            _same = _rs.compute_receiver_delivery(
-                store, tid, provider, native_session_id=native_session_id)
-            if _same["mode"] == "already_delivered":
-                return _build_final(
-                    None, "already_delivered", False, None,
-                    note="no_new_events_since_last_delivery_to_this_native_session")
-            if _same["mode"] == "delta" and _same["context"]:
-                _rs.mark_receiver_delivered(
-                    store, tid, provider, channel="hook",
-                    native_session_id=native_session_id,
-                    frontier=_same["frontier"], clear_pending=False,
-                    runtime_ack="hook_context_compiled_for_emit")
-                return _build_final(
-                    _same["context"], "receiver_delta", False, time.time(),
-                    mode="delta")
+        # R40-Final/D: never skip context on a non-pending restart of the same
+        # native session solely from its delivered_frontier.  Delivered-in-the-
+        # past != present in current runtime context; the cache/compile path
+        # below conservatively re-serves context.
+
 
         cached = (_load_context_cache(store, tid, provider, budget,
                                       context_format=context_format,
@@ -541,6 +536,7 @@ def startup_continuity(
             context_source = "fresh_compile"
             context_stale = True  # the cache was stale (or absent) before this call
             fresh_context = None
+            fresh_untrimmed = None
             try:
                 from .auto import get_continuation_context
                 compile_kwargs: Dict[str, Any] = {
@@ -563,6 +559,12 @@ def startup_continuity(
                 ctx_result = get_continuation_context(**compile_kwargs)
                 if ctx_result.get("continuity_available"):
                     fresh_context = ctx_result.get("context")
+                    # R40-Final/D (#7 budget trim): a budget-trimmed bundle did
+                    # NOT deliver every event in the snapshot; never advance
+                    # delivered_frontier past sections dropped/trimmed away.
+                    fresh_untrimmed = not (
+                        ctx_result.get("budget_dropped")
+                        or ctx_result.get("budget_trimmed"))
             except Exception as e:
                 # Context compile failed - don't crash, just omit context
                 fresh_context = None
@@ -575,7 +577,8 @@ def startup_continuity(
                                     member_count=len(members),
                                     context_format=context_format,
                                     l1_hard_max=l1_hard_max,
-                                    session_key=native_session_id)
+                                    session_key=native_session_id,
+                                    untrimmed=fresh_untrimmed)
             elif context:
                 # Compilation failed but we still hold a usable bundle. Serving
                 # a known-stale bundle beats injecting nothing, as long as the
@@ -583,18 +586,24 @@ def startup_continuity(
                 context_source = "cached"
                 compiled_at = last_compiled_at
         
-        if context and (not context_stale or context_source == "fresh_compile"):
+        _untrimmed_ok = (fresh_untrimmed is not False) if context_source == "fresh_compile" \
+            else (cached.get("untrimmed") is not False)
+        if context and (not context_stale or context_source == "fresh_compile") and _untrimmed_ok:
             # A returned context is emitted by the SessionStart hook to this
             # provider's runtime channel regardless of whether the session is
             # already indexed; session attachment and context delivery are
             # separate facts.  Bound the frontier by the pre-compile snapshot
             # so events appended mid-compile are never skipped.  Runtime ack is
             # "hook_context_compiled_for_emit"; model consumption stays unknown.
-            _rs.mark_receiver_delivered(
-                store, tid, provider, channel="hook",
-                native_session_id=native_session_id,
-                frontier=_frontier_before_compile, clear_pending=False,
-                runtime_ack="hook_context_compiled_for_emit")
+            try:
+                _rs.mark_receiver_delivered(
+                    store, tid, provider, channel="hook",
+                    native_session_id=native_session_id,
+                    frontier=_frontier_before_compile, clear_pending=False,
+                    runtime_ack="hook_context_compiled_for_emit")
+            except Exception:
+                # Bookkeeping write failure must not withhold context.
+                pass
 
         return _build_final(context, context_source, context_stale, compiled_at)
         
@@ -690,6 +699,8 @@ def _load_context_cache(store: Store, tid: str, provider: str, budget: str,
     member_count = payload.get("member_count")
     if isinstance(member_count, int) and not isinstance(member_count, bool) and member_count >= 0:
         result["member_count"] = member_count
+    if payload.get("untrimmed") is False:
+        result["untrimmed"] = False
     return result
 
 
@@ -698,7 +709,8 @@ def _save_context_cache(store: Store, tid: str, provider: str, budget: str,
                         context_format: str = CONTEXT_FORMAT_FLAT,
                         member_count: Optional[int] = None,
                         l1_hard_max: Optional[int] = None,
-                        session_key: Optional[str] = None) -> bool:
+                        session_key: Optional[str] = None,
+                        untrimmed: Optional[bool] = None) -> bool:
     """Persist a compiled bundle. Returns False if it could not be stored.
 
     Never raises. `ensure_ascii=True` is deliberate: session text can contain a
@@ -713,6 +725,8 @@ def _save_context_cache(store: Store, tid: str, provider: str, budget: str,
                    "context": context}
         if isinstance(member_count, int) and not isinstance(member_count, bool):
             payload["member_count"] = member_count
+        if untrimmed is False:
+            payload["untrimmed"] = False
         return bool(store.meta_set(
             _context_cache_key(tid, provider, budget, context_format,
                                l1_hard_max, session_key),

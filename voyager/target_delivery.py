@@ -470,15 +470,20 @@ def apply_target_delivery(
         launcher_found = real_bin or find_launcher(profile) or (
             exe_name if exe_name and shutil.which(exe_name) else None)
         if launcher_found:
+            import os as _os
+            from .winsubprocess import batch_shim_unsafe
+            launcher_str = str(real_bin or launcher_found)
+            is_batch_shim = bool(
+                _os.name == "nt" and launcher_str.lower().endswith((".cmd", ".bat")))
+            # R40-Final/C: cmd.exe re-parses %* of a .cmd/.bat shim.  Untrusted
+            # session bodies (which contain & | % ! ^ etc.) must NEVER be placed
+            # inline on a batch argv.  Instead pass a static instruction +
+            # bundle file path pointer, and re-verify the final argv; direct
+            # .exe binaries (no cmd.exe) keep full inline context.
             preallocated = None
-            # Preallocate a native UUID only when a real launcher will use
-            # `--session-id <uuid>`.  A `--no-launch` / `force_bundle` handoff
-            # has no process to carry that UUID, so its pending row must stay
-            # identity-free for the later scan to bind the real session.
             if profile.get("supports_preallocated_session") and preallocate_session:
                 import uuid
                 preallocated = str(uuid.uuid4())
-                res["native_session_id"] = preallocated
             argv_exe = (Path(real_bin).name if real_bin else
                         (profile["argv_style"] and {
                             "claude_system_prompt_session_id": "claude",
@@ -490,32 +495,51 @@ def apply_target_delivery(
                         }.get(profile["argv_style"], exe_name)))
             argv = build_launch_argv(
                 target, bundle_out,
-                context_text=packed_text,
+                context_text=None if is_batch_shim else packed_text,
                 session_id=preallocated,
                 exe_override=argv_exe or target,
             )
-            res["argv"] = argv
-            res["launch_supported"] = True
-            res["delivery_channel"] = "argv"
-            res["delivery_strategy"] = (
-                "process_system_prompt_inject" if target in ("claude", "grok")
-                else "launcher_prompt_argv"
-            )
-            res["receiver_ready"] = True
-            res["host_open_required"] = False
-            res["launcher_executable"] = real_bin or launcher_found
-            if target == "grok":
-                res["rules_scope"] = "process_system_prompt"
-            _record_pending(native_sid=preallocated)
-            _record_receiver(res["delivery_strategy"], "argv",
-                             target_session_id=preallocated,
-                             native_session_id=preallocated,
-                             inline_delivered=bool(preallocated),
-                             mark_delivered=bool(preallocated),
-                             pending_delivery=False)
-            # Lease stays held when `argv` is returned so the caller launching
-            # the target owns it (released on launch failure by the caller).
-            return
+            if batch_shim_unsafe([launcher_str] + list(argv[1:])):
+                # Even the bundle path carries cmd.exe metacharacters: refuse
+                # automatic launch entirely and fall through to hook/bundle.
+                # No preallocated UUID is recorded for a refused launch.
+                preallocated = None
+                res["native_session_id"] = None
+                res["warnings"].append(
+                    "Windows .cmd/.bat launcher arguments are unsafe for cmd.exe; "
+                    "automatic argv launch is disabled. Use --no-launch with "
+                    "the bundle/hook fallback or configure a direct .exe launcher.")
+            else:
+                if preallocated:
+                    res["native_session_id"] = preallocated
+                if is_batch_shim:
+                    res["warnings"].append(
+                        "Windows .cmd/.bat shim: launch argv carries only a safe "
+                        "bundle-path pointer (untrusted context body is never "
+                        "passed inline to cmd.exe); full body is read from the "
+                        "bundle file or delivered by the SessionStart hook.")
+                res["argv"] = argv
+                res["launch_supported"] = True
+                res["delivery_channel"] = "argv"
+                res["delivery_strategy"] = (
+                    "process_system_prompt_inject" if target in ("claude", "grok")
+                    else "launcher_prompt_argv"
+                )
+                res["receiver_ready"] = True
+                res["host_open_required"] = False
+                res["launcher_executable"] = real_bin or launcher_found
+                if target == "grok":
+                    res["rules_scope"] = "process_system_prompt"
+                _record_pending(native_sid=preallocated)
+                _record_receiver(res["delivery_strategy"], "argv",
+                                 target_session_id=preallocated,
+                                 native_session_id=preallocated,
+                                 inline_delivered=bool(preallocated) and not is_batch_shim,
+                                 mark_delivered=bool(preallocated) and not is_batch_shim,
+                                 pending_delivery=bool(is_batch_shim))
+                # Lease stays held when `argv` is returned so the caller launching
+                # the target owns it (released on launch failure by the caller).
+                return
 
     # 2. Hook channel (no launcher available / not verified): automatic on
     #    session start IF the user previously installed the receiver.
@@ -570,21 +594,37 @@ def apply_target_delivery(
                 dsh_profile = os.environ.get("VOYAGER_DSH_PROFILE")
                 exe = shutil.which("dsh")
                 if dsh_profile and exe:
+                    from .winsubprocess import batch_shim_unsafe
                     overlay = build_patch_overlay(
                         Path(bundle_out).parent / "dsh-sessionflow-overlay.yml")
-                    prompt = flatten_inline(
-                        "Voyager continuation context: " + packed_text
-                        + " Full continuation bundle (read for untruncated detail): "
-                        + _bundle_posix(bundle_out))
+                    # Keep the bundle pointer BEFORE any optional body so a
+                    # length cap can never truncate the file path away, and
+                    # never inline untrusted context into a Windows .cmd/.bat
+                    # (e.g. npm dsh.cmd re-parses %* in cmd.exe).  Full context
+                    # is already in the sessionflow systemPrompt cache above.
+                    pointer = ("Full continuation bundle (read for untruncated "
+                               "detail): " + _bundle_posix(bundle_out))
+                    is_dsh_batch = bool(
+                        os.name == "nt" and str(exe).lower().endswith((".cmd", ".bat")))
+                    prompt = (
+                        "Voyager continuation context is injected by the "
+                        "sessionflow systemPrompt section. " + pointer
+                        + ("" if is_dsh_batch else (
+                            " " + flatten_inline(packed_text or "", max_chars=2000))))
                     args = build_dsh_launch_argv(
                         "dsh", dsh_profile, overlay, prompt,
                         resume_session=res.get("native_session_id"))
                     args[0] = exe
-                    res["argv"] = args
-                    res["launch_supported"] = True
-                    res["host_open_required"] = False
-                    res["launcher_executable"] = exe
-                    res["patch_overlay"] = str(overlay)
+                    if batch_shim_unsafe(args):
+                        res["warnings"].append(
+                            "DSH launcher .cmd/.bat arguments are unsafe for cmd.exe; "
+                            "automatic argv launch disabled, use plugin cache or hook.")
+                    else:
+                        res["argv"] = args
+                        res["launch_supported"] = True
+                        res["host_open_required"] = False
+                        res["launcher_executable"] = exe
+                        res["patch_overlay"] = str(overlay)
                 _record_pending()
                 # R40.2/C2 + D5/D6: publishing a cache is not a runtime ack.
                 _record_receiver("dsh_plugin_context_inject", "plugin",

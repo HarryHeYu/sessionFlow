@@ -33,6 +33,7 @@ R40.2 correctness fixes (red-first: tests/test_r402_correctness.py):
 """
 from __future__ import annotations
 
+import hashlib
 import json
 import time
 from pathlib import Path
@@ -45,7 +46,8 @@ META_PREFIX = "r401:receiver_delivery:"
 SESSION_OVERLAY_KEYS = (
     "prepared_frontier", "prepared_at", "delivered_frontier", "delivered_at",
     "delivery_count", "delivered_basis", "runtime_ack", "pending_delivery",
-    "inline_delivered", "inline_target_session_id", "target_session_id",
+    "inline_delivered", "inline_target_session_id", "inline_consumed",
+    "target_session_id",
 )
 DEFAULT_RECORD: Dict[str, Any] = {
     "prepared_frontier": None,
@@ -127,6 +129,13 @@ def get_receiver_record(store: Any, thread_id: str, provider: str,
         overlay = sessions.get(str(native_session_id)) if isinstance(sessions, dict) else None
         if isinstance(overlay, dict):
             out.update({k: v for k, v in overlay.items() if k != "sessions"})
+            # An unbound provider-level pending delivery prepared after this
+            # session's last delivery is not shadowed by the session's stale
+            # ``pending_delivery=False``.  ``_put_receiver_record`` clears the
+            # provider flag atomically as soon as ANY native session claims it,
+            # so only the first claiming session observes True.
+            if prov.get("pending_delivery"):
+                out["pending_delivery"] = True
         else:
             # No frontier for this native session: never inherit another
             # session's delivered_frontier.  An *unbound* pending hook delivery
@@ -212,6 +221,8 @@ def record_receiver_prepared(
     if target_session_id:
         rec["target_session_id"] = target_session_id
     if mark_delivered or inline_delivered:
+        snapshot = dict(snapshot)
+        snapshot["session_digest"] = _session_digests(store, thread_id, snapshot)
         rec["delivered_frontier"] = snapshot
         rec["delivered_at"] = now
         rec["delivery_count"] = int(rec.get("delivery_count") or 0) + 1
@@ -237,7 +248,8 @@ def mark_receiver_delivered(
     runtime_ack: str = "hook_emitted",
 ) -> Dict[str, Any]:
     rec = get_receiver_record(store, thread_id, provider, native_session_id=native_session_id)
-    snap = frontier if frontier is not None else build_frontier(store, thread_id)
+    snap = dict(frontier if frontier is not None else build_frontier(store, thread_id))
+    snap["session_digest"] = _session_digests(store, thread_id, snap)
     rec["delivered_frontier"] = snap
     rec["delivered_at"] = time.time()
     rec["delivery_count"] = int(rec.get("delivery_count") or 0) + 1
@@ -250,6 +262,20 @@ def mark_receiver_delivered(
         rec["pending_delivery"] = False
     _put_receiver_record(store, thread_id, provider, rec, native_session_id=native_session_id)
     return rec
+
+
+def consume_inline_delivery(store: Any, thread_id: str, provider: str,
+                            native_session_id: str) -> None:
+    """Consume the one-shot launch-argv inline flag for this native session.
+
+    Only the first SessionStart of that exact launch may skip context; later
+    SessionStart callbacks (compact/resume/restart) must re-deliver.
+    """
+    rec = get_receiver_record(store, thread_id, provider,
+                              native_session_id=native_session_id)
+    rec["inline_consumed"] = True
+    _put_receiver_record(store, thread_id, provider, rec,
+                         native_session_id=native_session_id)
 
 
 def clear_pending_delivery(store: Any, thread_id: str, provider: str,
@@ -314,6 +340,44 @@ def _render_delta(thread_id: str, goal: Optional[str],
     return "\n".join(lines)
 
 
+def _session_digests(store: Any, thread_id: str,
+                     frontier: Dict[str, Any]) -> Dict[str, str]:
+    """Content digest of the delivered event prefix per member session.
+
+    Only events inside ``frontier`` boundaries are hashed, so appending new
+    events does not invalidate a delta baseline, whereas amending or
+    re-indexing an already-delivered event's content forces a Full re-delivery.
+    """
+    out: Dict[str, str] = {}
+    known = (frontier.get("sessions") or {})
+    # Hash ONLY sessions that belonged to this frontier.  A session attached
+    # after delivery is new delta material, not a tamper of delivered history.
+    for sid in sorted(known):
+        h = hashlib.sha256()
+        boundary = known.get(sid)
+        try:
+            cut = (int(boundary.get("max_seq", -1)),
+                   int(boundary.get("max_event_id", 0)))
+        except (AttributeError, TypeError, ValueError):
+            cut = None
+        if cut is not None:
+            rows = store.q(
+                "SELECT id, seq, content, command, tool_output FROM events "
+                "WHERE sid=? ORDER BY (seq IS NULL) ASC, seq ASC, id ASC", (sid,))
+            for r in rows:
+                d = dict(r)
+                key = (int(d.get("seq")) if d.get("seq") is not None else -1,
+                       int(d.get("id") or 0))
+                if key <= cut:
+                    h.update(json.dumps([
+                        d.get("id"), d.get("seq"), d.get("content"),
+                        d.get("command"), d.get("tool_output"),
+                    ], ensure_ascii=False).encode("utf-8"))
+                    h.update(b"\n")
+        out[sid] = h.hexdigest()
+    return out
+
+
 def compute_receiver_delivery(
     store: Any,
     thread_id: str,
@@ -329,6 +393,8 @@ def compute_receiver_delivery(
     # (seq, id) than the snapshot's boundary and is never skipped by advancing
     # to this snapshot after delivery.
     snapshot = build_frontier(store, thread_id)
+    digests = _session_digests(store, thread_id, snapshot)
+    snapshot["session_digest"] = digests
     goal, _ = _thread_goal_and_members(store, thread_id)
 
     if base is None:
@@ -336,6 +402,14 @@ def compute_receiver_delivery(
         return {
             "mode": "full", "context": ctx, "frontier": snapshot,
             "base_frontier": None, "event_count": None,
+            "model_consumption": "unknown",
+        }
+    base_dig = base.get("session_digest")
+    if isinstance(base_dig, dict) and base_dig != _session_digests(store, thread_id, base):
+        ctx = full_text if full_text is not None else _render_full(store, thread_id, goal)
+        return {
+            "mode": "full", "context": ctx, "frontier": snapshot,
+            "base_frontier": base, "event_count": None,
             "model_consumption": "unknown",
         }
     events = collect_delta_events(store, thread_id, frontier=base)

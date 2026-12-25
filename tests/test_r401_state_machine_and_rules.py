@@ -240,6 +240,12 @@ def test_grok_process_rules_no_global_write_and_user_rules_preserved(iso, monkey
 
 def test_concurrent_handoff_lease_held_and_launch_failure_releases(iso, monkeypatch):
     from voyager.continuity import handoff_thread
+    from voyager import target_delivery as td
+    # R40-Final/C: lease semantics tested against a direct .exe launcher,
+    # isolated from the host's unsafe claude.CMD batch shim.
+    monkeypatch.setattr(td, "find_launcher",
+                        lambda profile: str(iso / "claude.exe")
+                        if profile.get("argv_style") else None)
     tid = _seed(iso)
     s = Store(iso / "voyager.db")
     r1 = handoff_thread(store=s, thread=tid, target="claude", mode="bundle",
