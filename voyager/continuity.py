@@ -1460,13 +1460,20 @@ def default_bundle_name(session_rows: List[Any]) -> str:
 
 
 def bundle_command(target: str, bundle_path: Path) -> Optional[List[str]]:
-    """Build the argv that seeds a new session in the target agent with this bundle."""
+    """Build a newline-free argv that seeds a target agent with this bundle.
+
+    R40.1: arguments must never contain ``\\n`` — npm ``.cmd`` batch shims on
+    Windows pass control to ``cmd.exe`` which truncates ``%*`` at the first
+    newline, silently dropping ``Continuation bundle: <path>`` (leaving the
+    target with an instruction to read a file whose path never arrived).
+    """
     exe = PROMPT_TARGETS.get(target)
     if not exe:
         return None
+    native_path = str(bundle_path.resolve())
     return [
         exe,
-        f"{CONTINUATION_INSTRUCTION}\n\nContinuation bundle: {bundle_path.resolve()}",
+        f"{CONTINUATION_INSTRUCTION} Continuation bundle: {native_path}",
     ]
 
 
@@ -1661,6 +1668,8 @@ def handoff_thread(
     bundles_dir: Optional[str] = None,
     context_mode: str = "full",
     requested_action: str = "auto",
+    export_only: bool = False,
+    will_launch: bool = True,
 ) -> Dict[str, Any]:
     """ONE unified orchestration for handing work to another agent.
 
@@ -1935,6 +1944,10 @@ def handoff_thread(
             res["error_code"] = "TRANSCRIPT_UNAVAILABLE"
             res["error"] = ("transcript transplant needs a target agent (--to)")
             return res
+        if target == "opencode":
+            return _handoff_opencode_native_import(
+                store, tid=tid, members=members, src=src, goal=goal,
+                release_lease=release_lease, res=res)
         if not writer_supported(target):
             reason = UNSUPPORTED_REASON_SHORT.get(target, "unverified")
             release_lease("transcript-unsupported")
@@ -2074,39 +2087,157 @@ def handoff_thread(
     res["bundle_path"] = res["context_path"] = str(out.resolve())
     res["context_chars"] = len(packed)
 
-    # -- attach behaviour: a real handoff to a named target is the only thing
-    #    the next scan needs to adopt, so that is the only pending record.
-    if tid and target:
-        store.pending_record(
-            tid, target,
-            note="handoff continuation: " + out.name,
-            repo_root=src["repo_root"],
-            cwd=members[0]["cwd"] if members else None,
-            source_provider=src["source_provider"],
-            source_session=src["source_session"],
-            goal=goal,
-            lease_token=lease_token)
-        res["pending_recorded"] = True
+    # -- attach + target delivery strategy (R40.1) --------------------------
+    # A named target with a hook/plugin/launcher receiver gets a concrete
+    # delivery plan (and a pending row carrying any preallocated native id).
+    # Handoff export (`handoff`) or target-less compilation keeps the legacy
+    # behaviour: compile context, no switch strategy needed.
+    res["context_prepared"] = False
+    res["delivery_channel"] = "manual"
+    res["delivery_strategy"] = "manual_bundle"
+    res["receiver_ready"] = False
+    res["host_open_required"] = False
 
-    if target:
-        if res["style"] == "package":
-            from .handoff import handoff_command
-            res["argv"] = handoff_command(target, out)
-        else:
-            res["argv"] = bundle_command(target, out)
-    res["launch_supported"] = bool(res["argv"])
+    if target and not export_only:
+        from .target_delivery import apply_target_delivery
+        res["argv"] = None
+        res["launch_supported"] = False
+        apply_target_delivery(
+            store, target, res, out, packed,
+            members=members, repo_root=src["repo_root"], goal=goal)
+    else:
+        if tid and target:
+            store.pending_record(
+                tid, target,
+                note="handoff continuation: " + out.name,
+                repo_root=src["repo_root"],
+                cwd=members[0]["cwd"] if members else None,
+                source_provider=src["source_provider"],
+                source_session=src["source_session"],
+                goal=goal,
+                lease_token=lease_token)
+            res["pending_recorded"] = True
+        if target:
+            if res["style"] == "package":
+                from .handoff import handoff_command
+                res["argv"] = handoff_command(target, out)
+            else:
+                res["argv"] = bundle_command(target, out)
+        res["launch_supported"] = bool(res["argv"])
+        if res["argv"]:
+            res["delivery_channel"] = "argv"
+            res["delivery_strategy"] = "launcher_prompt_argv"
+            res["receiver_ready"] = True
+            res["context_prepared"] = True
+        if tid and lease_token and not res["argv"]:
+            store.thread_lease_release(tid, lease_token, reason="no-launch-path")
+            res["lease_token"] = res["lease_holder"] = None
+            res["warnings"].append(
+                "no direct launch path for '{0}' — lease released".format(target))
 
-    # Nothing changed hands if the target has no launch path — the caller has
-    # to paste the file in by hand.  Holding the lease would refuse the *next*
-    # handoff of this thread for a whole heartbeat timeout, so give it back.
-    if tid and lease_token and not res["argv"]:
-        store.thread_lease_release(tid, lease_token, reason="no-launch-path")
+    # Newly supported switch targets (outside the legacy PROMPT_TARGETS set)
+    # must not leave a dead placeholder lease behind on an explicit
+    # `--no-launch` preview — otherwise a second consecutive switch immediately
+    # hits LEASE_HELD. Legacy claude/codex/grok lease behaviour is unchanged.
+    if (tid and res.get("lease_token") and not will_launch
+            and target not in PROMPT_TARGETS):
+        store.thread_lease_release(
+            tid, res["lease_token"], reason="no-launch-requested")
         res["lease_token"] = res["lease_holder"] = None
-        res["warnings"].append(
-            "no direct launch path for '{0}' — lease released".format(target))
 
     res["action"] = "bundle"
+    if res["delivery_strategy"] in ("manual_bundle", "hook_requires_install",
+                                    "plugin_requires_install") and res.get("argv") is None:
+        # Delivery is prepared on disk, but no automatic receiver is in place;
+        # exit_code 1 surfaces "not automatically delivered" honestly to callers.
+        res["exit_code"] = 1
     res["effective_action"] = "bundle"
+    return res
+
+
+def _handoff_opencode_native_import(
+    store: Store,
+    *,
+    tid: Optional[str],
+    members: List[Any],
+    src: Dict[str, Any],
+    goal: Optional[str],
+    release_lease: Any,
+    res: Dict[str, Any],
+) -> Dict[str, Any]:
+    """Official OpenCode `session import` native-history continuation path.
+
+    Creates a fresh native OpenCode session (`ses_...`) in the target project
+    directory, verifies by exporting it back, and binds it to the WorkThread's
+    pending record with its exact native session id (so later scans attach by
+    identity, never by fuzzy single-candidate guessing).  Model calls are never
+    made during import.
+    """
+    from .integrations import opencode_import as oci
+
+    if not tid:
+        release_lease("opencode-import-needs-thread")
+        res.update({
+            "action": "refused", "effective_action": "refused",
+            "error_code": "TRANSCRIPT_UNAVAILABLE", "exit_code": 1,
+            "error": ("OpenCode native session import needs a WorkThread — pass "
+                      "--thread, or `voyager merge` the sessions first"),
+        })
+        return res
+
+    events, member_sids = oci.collect_thread_text_events(store, tid)
+    new_sid = "ses_" + __import__("secrets").token_hex(12)
+    trow = store.thread_get(tid)
+    title = ((trow["title"] if trow and "title" in trow.keys() else None)
+             or goal or "Voyager cross-agent continuation")[:80]
+    directory = (src.get("repo_root") or
+                 (members[0]["cwd"] if members and members[0].get("cwd") else None) or
+                 os.getcwd())
+    payload = oci.build_import_payload(
+        events, session_id=new_sid, title=title, directory=directory)
+
+    r = oci.import_into_opencode(
+        payload, directory=directory,
+        work_dir=Path(store.db_path).parent)
+    if not r.get("ok"):
+        release_lease("opencode-import-failed")
+        res.update({
+            "action": "error", "effective_action": "error",
+            "error_code": "IMPORT_FAILED", "exit_code": 1,
+            "error": f"OpenCode native session import failed: {r.get('error')}",
+            "migration_loss": r.get("loss_report"),
+            "delivery_strategy": "native_session_import_failed",
+        })
+        return res
+
+    sid = r["native_session_id"]
+    # Bind lease + pending to the exact native session id we just created.
+    try:
+        _, lease = store.thread_lease_acquire(
+            tid, "opencode", native_session_id=sid,
+            pid=os.getpid(), steal=True)
+        if lease:
+            res["lease_token"] = lease["lease_token"]
+    except Exception:
+        pass
+    store.pending_record(
+        tid, "opencode", native_session_id=sid,
+        note=f"opencode official session import ({new_sid})",
+        repo_root=src.get("repo_root"), cwd=directory,
+        source_provider=src.get("source_provider"),
+        source_session=src.get("source_session"),
+        goal=goal, lease_token=res.get("lease_token"))
+    res.update({
+        "action": "transcript", "effective_action": "transcript",
+        "native_session_id": sid, "argv": r["resume_argv"],
+        "launch_supported": True, "provider_write": True,
+        "context_prepared": True, "receiver_ready": True,
+        "delivery_strategy": "native_session_import",
+        "delivery_channel": "import", "host_open_required": False,
+        "pending_recorded": True, "verified_export": True,
+        "migration_loss": r.get("loss_report") or payload.get("loss_report"),
+        "exit_code": 0,
+    })
     return res
 
 

@@ -461,6 +461,58 @@ launch path, so the bundle is pasted into DSH by hand.
         return "error", str(e)
 
 
+def _install_receiver_extension(provider: str, home: Path,
+                                force: bool = False) -> Dict[str, Any]:
+    """Receiver-only integration install for hook/plugin providers outside the
+    legacy 4-provider Skill/MCP install matrix (antigravity/zcode/cursor/opencode).
+
+    Only touches the specific hook/plugin config after explicit user invocation
+    (`integrate install <provider>`), never installs a Skill to a guessed path.
+    """
+    result: Dict[str, Any] = {
+        "provider": provider, "status": "pending", "auto_attach": True,
+        "skill": {"status": "not-applicable (receiver-only install)"},
+        "mcp": {"status": "unsupported"},
+        "verified": "pending_real_provider_test",
+    }
+    home = Path(home)
+    if provider == "antigravity":
+        from .integrations.antigravity import AntigravityIntegration
+        r = AntigravityIntegration(home=home).install()
+        result["hook"] = r
+    elif provider == "zcode":
+        from .integrations.zcode import ZCodeIntegration
+        r = ZCodeIntegration(home=home).install()
+        result["hook"] = r
+    elif provider == "cursor":
+        from .integrations.cursor import CursorIntegration
+        r = CursorIntegration(home=home).install()
+        result["hook"] = r
+    elif provider == "opencode":
+        from .integrations.opencode_plugin import install_opencode_plugin
+        r = install_opencode_plugin(config_dir=home / ".config" / "opencode")
+        result["plugin"] = r
+        # Surface registration state through `hook` too so integrate status and
+        # uninstall have one place to read receiver registration.
+        r_ok = r.get("status") == "installed"
+        result["hook"] = {
+            "status": "installed" if r_ok else r.get("status", "error"),
+            "command": "OpenCode local plugin context hook (session.hook('context'))",
+            "plugin_file": r.get("plugin_file"),
+            "message": r.get("message"),
+        }
+    else:
+        return {"provider": provider, "status": "error",
+                "warnings": [f"Unsupported receiver provider: {provider}"]}
+
+    rc_ok = result.get("hook", {}).get("status") == "installed"
+    result["status"] = "installed" if rc_ok else "error"
+    result["startup_status"] = "H" if rc_ok else "N"
+    if not rc_ok and result["hook"].get("message"):
+        result["warnings"] = [str(result["hook"]["message"])]
+    return result
+
+
 def install_integration(provider: str, force: bool = False,
                         home: Optional[Path] = None) -> Dict[str, Any]:
     """Install complete integration for a provider.
@@ -471,6 +523,8 @@ def install_integration(provider: str, force: bool = False,
        verified:string}
     """
     home = home or Path.home()
+    if provider in ("antigravity", "zcode", "cursor", "opencode"):
+        return _install_receiver_extension(provider, home=home, force=force)
     result: Dict[str, Any] = {"provider": provider, "status": "pending"}
     
     if provider not in PROVIDER_CONFIG:
@@ -637,6 +691,7 @@ def install_integration(provider: str, force: bool = False,
 
 KNOWN_UNINSTALL_PROVIDERS = (
     "codex", "claude", "grok", "zcode", "cursor", "kiro", "antigravity", "dsh",
+    "opencode",
 )
 
 
@@ -775,14 +830,49 @@ def uninstall_integration(provider: str, home: Optional[Path] = None,
                 result["status"] = "error"
         result["mcp"] = mcp_result
 
-    # Step 2b: Native lifecycle hooks (claude, codex, grok).  Grok used to be
-    # omitted here, so uninstall left its hook behind.
+    # Step 2b: Native lifecycle hooks.  Grok used to be omitted here, so
+    # uninstall left its hook behind.
     hook_removers = {
         "claude": (".integrations.claude", "ClaudeIntegration"),
         "codex": (".integrations.codex", "CodexIntegration"),
         "grok": (".integrations.grok", "GrokIntegration"),
     }
-    if provider in hook_removers:
+    if provider == "opencode":
+        from .integrations.opencode_plugin import (
+            remove_opencode_plugin, verify_opencode_plugin, plugin_file_path)
+        pfile = plugin_file_path(home / ".config" / "opencode")
+        if dry_run:
+            result["hook"] = {"status": "would-remove", "plugin_file": str(pfile)}
+        else:
+            if pfile.is_file():
+                _backup(pfile)
+            rem = remove_opencode_plugin(config_dir=home / ".config" / "opencode")
+            result["hook"] = {"status": rem.get("status"), "removed": rem.get("removed"),
+                              "plugin_file": str(pfile)}
+            result["actions"].append(f"remove OpenCode plugin {pfile}")
+    elif provider in ("antigravity", "zcode", "cursor"):
+        mod_map = {
+            "antigravity": (".integrations.antigravity", "AntigravityIntegration",
+                            home / ".gemini" / "config" / "hooks.json"),
+            "zcode": (".integrations.zcode", "ZCodeIntegration",
+                      home / ".zcode" / "cli" / "config.json"),
+            "cursor": (".integrations.cursor", "CursorIntegration",
+                       home / ".cursor" / "hooks.json"),
+        }
+        mod_name, cls_name, cfg_file = mod_map[provider]
+        if dry_run:
+            result["hook"] = {"status": "would-remove"}
+        else:
+            import importlib
+            if cfg_file.is_file():
+                _backup(cfg_file)
+            inst = getattr(importlib.import_module(mod_name, __package__), cls_name)(home=home)
+            hr = inst.remove()
+            result["hook"] = hr if isinstance(hr, dict) else {"status": "removed"}
+            if result["hook"].get("status") == "removed":
+                result["hook"].setdefault("removed", 1)
+            result["actions"].append(f"remove {provider} native hook")
+    elif provider in hook_removers:
         mod_name, cls_name = hook_removers[provider]
         if dry_run:
             result["hook"] = {"status": "would-remove"}
@@ -958,6 +1048,24 @@ def check_integration_status(providers: Optional[List[str]] = None,
                 and checks.get("hooks_json_has_voyager"))
             status["hook"]["command"] = str(
                 CodexIntegration(home=home).hook_command())
+        elif provider in ("antigravity", "zcode", "cursor"):
+            import importlib
+            mod_map = {
+                "antigravity": (".integrations.antigravity", "AntigravityIntegration"),
+                "zcode": (".integrations.zcode", "ZCodeIntegration"),
+                "cursor": (".integrations.cursor", "CursorIntegration"),
+            }
+            mod_name, cls_name = mod_map[provider]
+            inst = getattr(
+                importlib.import_module(mod_name, __package__), cls_name)(home=home)
+            status["hook"]["registered"] = bool(inst.verify().get("verified"))
+            status["hook"]["command"] = inst.hook_command() if hasattr(inst, "hook_command") else None
+        elif provider == "opencode":
+            from .integrations.opencode_plugin import verify_opencode_plugin
+            vr = verify_opencode_plugin(config_dir=home / ".config" / "opencode")
+            status["hook"]["registered"] = bool(vr.get("verified"))
+            status["hook"]["command"] = "OpenCode plugin context hook" if vr.get("verified") else None
+            status["plugin"] = vr
 
         # Determine startup_status based on platform capabilities
         if status["hook"]["registered"]:

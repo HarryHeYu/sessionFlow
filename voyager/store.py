@@ -1571,13 +1571,36 @@ class Store:
         """Mark open pending records for (thread, provider) resolved — the
         target agent's new session showed up and was attached."""
         import time as _time
+        # Prefer the exact preallocated native_session_id recorded on the
+        # pending row; a bare `LIKE 'provider%'` subquery without ORDER BY/LIMIT
+        # picks an arbitrary (index-first, often OLD) session of the same
+        # provider in this thread.  Only close the pending row when a matching
+        # session actually exists in the index (otherwise keep it open so a
+        # later scan can still resolve it).
+        self.con.execute(
+            "UPDATE thread_pending SET status='resolved', resolved_at=?, "
+            "resolved_sid=("
+            "  SELECT ts.session_id FROM thread_sessions ts "
+            "  WHERE ts.thread_id = thread_pending.thread_id "
+            "  AND ts.session_id = (thread_pending.provider || ':' || thread_pending.native_session_id) "
+            "  LIMIT 1) "
+            "WHERE thread_id=? AND provider=? "
+            "AND COALESCE(status, 'open') = 'open' "
+            "AND native_session_id IS NOT NULL AND native_session_id != '' "
+            "AND EXISTS (SELECT 1 FROM thread_sessions ts "
+            "            WHERE ts.thread_id = thread_pending.thread_id "
+            "            AND ts.session_id = (thread_pending.provider || ':' || thread_pending.native_session_id))",
+            (_time.time(), tid, provider))
         self.con.execute(
             "UPDATE thread_pending SET status='resolved', resolved_at=?, "
             "resolved_sid=(SELECT session_id FROM thread_sessions "
-            "WHERE thread_id=? AND session_id LIKE ?) "
+            "WHERE thread_id=? AND session_id LIKE ? ESCAPE '\\' "
+            "ORDER BY rowid DESC LIMIT 1) "
             "WHERE thread_id=? AND provider=? "
-            "AND COALESCE(status, 'open') = 'open'",
-            (_time.time(), tid, provider.replace("%", "") + "%", tid, provider))
+            "AND COALESCE(status, 'open') = 'open' "
+            "AND (native_session_id IS NULL OR native_session_id = '')",
+            (_time.time(), tid,
+             provider.replace("%", "").replace("_", "") + ":%", tid, provider))
         self.con.commit()
 
     # -- reading -----------------------------------------------------------

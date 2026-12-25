@@ -777,7 +777,7 @@ def cmd_integrate_status(args) -> int:
     from .skill import check_integration_status
 
     VALID_PROVIDERS = ["codex", "claude", "grok", "zcode", "cursor",
-                       "kiro", "antigravity", "dsh"]
+                       "kiro", "antigravity", "dsh", "opencode"]
     
     # Validate provider arguments if any were provided
     if args.providers:
@@ -804,7 +804,7 @@ def cmd_integrate_status(args) -> int:
         from .capability_matrix import DIMENSIONS, collect_evidence, resolve_cell
         deep = {}
         for p in (providers or ["codex", "claude", "grok", "zcode", "cursor",
-                                "kiro", "antigravity", "dsh"]):
+                                "kiro", "antigravity", "dsh", "opencode"]):
             ev = collect_evidence(p)
             deep[p] = {d: resolve_cell(p, d, ev) for d in DIMENSIONS}
         if args.json:
@@ -863,7 +863,7 @@ def cmd_integrate_uninstall(args) -> int:
     from .skill import uninstall_integration
 
     valid = ["codex", "claude", "grok", "zcode", "cursor", "kiro",
-             "antigravity", "dsh"]
+             "antigravity", "dsh", "opencode"]
     if args.provider not in valid:
         print(f"voyager integrate uninstall: error: argument provider: "
               f"invalid choice: {args.provider!r} (choose from "
@@ -1622,7 +1622,13 @@ def _handoff_launch(store: Store, res, lines: list) -> int:
             s.close()
 
     try:
-        rc = _launch(res["argv"])
+        argv = list(res["argv"])
+        real_exe = res.get("launcher_executable")
+        if real_exe and Path(real_exe).is_file():
+            # e.g. Grok: bypass the Voyager shell wrapper that would rewrite the
+            # global rules file before invoking the real binary.
+            argv[0] = str(real_exe)
+        rc = _launch(argv)
         if rc != 0:
             _release("launch-failed")
             lines.append("launch exited with code {0}; lease released".format(rc))
@@ -1666,8 +1672,9 @@ def _render_handoff(store: Store, res, args, kind: str) -> int:
                      + ("  (budget {0})".format(info["budget"])
                         if info["budget"] else ""))
 
-    from .continuity import PROMPT_TARGETS
-    launchable = ", ".join(sorted(PROMPT_TARGETS))
+    from .target_delivery import TARGET_PROFILES
+    launchable = ", ".join(sorted(
+        name for name, prof in TARGET_PROFILES.items() if prof.get("argv_style")))
     launch_now = _wants_launch(kind, args)
     tid = res.get("thread_id")
     noun, prompt, launch_noun = _handoff_nouns(res.get("style") or "")
@@ -1710,13 +1717,37 @@ def _render_handoff(store: Store, res, args, kind: str) -> int:
         return 0
 
     if not res.get("argv"):
-        lines.append("Direct {0} launch is not supported for '{1}'. "
-                     "Launchable targets: {2}. You can still paste {3} into "
-                     "that agent manually.".format(
-                         launch_noun, res["target"], launchable,
-                         res["context_path"]))
+        strategy = res.get("delivery_strategy") or "manual_bundle"
+        channel = res.get("delivery_channel") or "manual"
+        if res.get("context_prepared") and res.get("receiver_ready") and \
+                channel in ("hook", "plugin"):
+            lines.append("Delivery strategy: {0} (receiver ready)".format(strategy))
+            lines.append("Open {0} and start a new session in the target project: "
+                         "the Voyager {1} will inject this context automatically "
+                         "and attach the new session to the WorkThread "
+                         "(automatic injection; no session-id lookup needed).".format(
+                             res["target"], channel))
+            if _wants_launch(kind, args):
+                lines.append("Note: '{0}' is a host-side {1} handoff; Voyager "
+                             "does not pop open GUI windows automatically. "
+                             "Launch is left to the user.".format(
+                                 res["target"], channel))
+            print("\n".join(lines))
+            return 0
+        lines.append("Delivery strategy: {0} (automatic receiver not ready)".format(
+            strategy))
+        if strategy == "manual_bundle":
+            lines.append("Direct {0} launch is not supported for '{1}' "
+                         "(automatic receiver not installed).".format(
+                             launch_noun, res.get("target")))
+        lines.append("Launch-capable / known targets: {0}.".format(launchable))
+        if res.get("unsupported_reason"):
+            lines.append("reason: {0}".format(res["unsupported_reason"]))
+        lines.append("Context file is ready at {0} (it can be referenced in "
+                     "{1}, or enable automatic delivery first).".format(
+                         res["context_path"], res.get("target") or "the target"))
         print("\n".join(lines))
-        return 1
+        return int(res.get("exit_code") or 1)
 
     lines.append("$ {0} \"<{1}>\"".format(res["argv"][0], prompt))
     if not launch_now:
@@ -1904,6 +1935,8 @@ def _handoff_via_engine(store: Store, args, kind: str,
         force_bundle=force_bundle,
         context_mode=("delta" if getattr(args, "delta", False) else "full"),
         requested_action=requested,
+        export_only=(kind == "handoff"),
+        will_launch=_wants_launch(kind, args),
         **source)
     if getattr(args, "json", False):
         # Machine-readable handoff: the engine already returns a dict, and the
@@ -1985,7 +2018,9 @@ def cmd_switch(args) -> int:
             print("intent: switch -> {0}  ({1})".format(
                 args.agent, intent_text))
     if not args.agent:
-        message = "switch requires an agent (claude|codex|grok) or --intent"
+        message = ("switch requires a target agent (claude, codex, grok, "
+                   "antigravity, cursor, zcode, kiro, opencode, dsh, workbuddy) "
+                   "or --intent")
         if getattr(args, "json", False):
             _emit_json_error("BAD_ARGUMENT", message)
         else:
@@ -1997,10 +2032,10 @@ def cmd_switch(args) -> int:
         _ensure_fresh(args, store)
 
     target = args.agent
-    from .continuity import PROMPT_TARGETS
-    if target not in PROMPT_TARGETS:
-        message = "switch target must be one of {0} (got '{1}')".format(
-            ", ".join(sorted(PROMPT_TARGETS)), target)
+    from .target_delivery import TARGET_PROFILES, is_known_target
+    if not is_known_target(target):
+        message = "switch target must be a known provider {0} (got '{1}')".format(
+            sorted(TARGET_PROFILES), target)
         if getattr(args, "json", False):
             _emit_json_error("BAD_ARGUMENT", message, {"target": target})
         else:
@@ -3182,7 +3217,8 @@ def build_parser() -> argparse.ArgumentParser:
 
     # voyager integrate install <provider>
     iisp = isp.add_parser("install", help="install full integration for provider")
-    iisp.add_argument("provider", choices=["codex", "claude", "grok", "dsh"],
+    iisp.add_argument("provider", choices=["codex", "claude", "grok", "dsh",
+                                           "antigravity", "zcode", "cursor", "opencode"],
                       help="target provider to integrate")
     iisp.add_argument("--force", action="store_true",
                       help="overwrite modified files and re-generate bootstraps")
@@ -3267,7 +3303,8 @@ def build_parser() -> argparse.ArgumentParser:
 
     # voyager integrate remove <provider>
     irmp = isp.add_parser("remove", help="remove integration for provider")
-    irmp.add_argument("provider", choices=["codex", "claude", "grok", "dsh"],
+    irmp.add_argument("provider", choices=["codex", "claude", "grok", "dsh",
+                                           "antigravity", "zcode", "cursor", "opencode"],
                       help="provider to remove integration for")
     irmp.add_argument("--home", help="override HOME for paths (testing)")
     irmp.add_argument("--json", action="store_true",

@@ -203,6 +203,16 @@ def handle_antigravity_pre_invocation(
                     "attach_status": attach_status})
         return build_result(result, classification, payload["cwd"])
 
+    # De-duplicate across SessionStart and PreInvocation(invocationNum=0) for
+    # the same conversationId (120 s window). Persistent `systemMessage` steps
+    # stay in the trajectory across turns, so injecting twice would double them.
+    if session_id and _recently_delivered(session_id):
+        _log_event({"ts": time.time(), "event": "duplicate_delivery_skipped",
+                    "session_id": session_id, "thread_id": result.thread_id})
+        return {"status": "skipped", "reason": "already_delivered_for_conversation"}
+    if session_id:
+        _mark_delivered_now(session_id)
+
     _log_event({"ts": time.time(), "event": "context_ready", "cwd": payload["cwd"],
                 "session_id": session_id, "thread_id": result.thread_id,
                 "context_chars": len(result.context),
@@ -216,11 +226,54 @@ def handle_antigravity_pre_invocation(
             "_verification_correlation_id": correlation_id}
 
 
-def emit(result: Dict[str, Any]) -> int:
-    """Write ``injectSteps``; always exit 0.
+#: Window during which a second hook event (e.g. PreInvocation right after
+#: SessionStart) for the same conversation must not inject a duplicate copy.
+_DEDUP_WINDOW_S = 120.0
 
-    Antigravity only accepts conversation steps through ``injectSteps``, so the
-    context rides as an ``ephemeralMessage`` (a system message, not a user turn).
+
+def _stamp_file() -> Path:
+    return _log_dir() / "antigravity-delivery-stamps.json"
+
+
+def _read_stamps() -> Dict[str, float]:
+    try:
+        p = _stamp_file()
+        if not p.is_file():
+            return {}
+        data = json.loads(p.read_text(encoding="utf-8"))
+        return {str(k): float(v) for k, v in data.items()} if isinstance(data, dict) else {}
+    except Exception:
+        return {}
+
+
+def _recently_delivered(session_id: str) -> bool:
+    ts = _read_stamps().get(session_id)
+    return bool(ts and (time.time() - ts) < _DEDUP_WINDOW_S)
+
+
+def _mark_delivered_now(session_id: str) -> None:
+    try:
+        stamps = _read_stamps()
+        now = time.time()
+        stamps = {k: v for k, v in stamps.items() if now - v < 3600}
+        stamps[session_id] = now
+        p = _stamp_file()
+        p.parent.mkdir(parents=True, exist_ok=True)
+        tmp = p.with_name(p.name + f".{os.getpid()}.tmp")
+        tmp.write_text(json.dumps(stamps), encoding="utf-8")
+        os.replace(tmp, p)
+    except Exception:
+        pass
+
+
+def emit(result: Dict[str, Any]) -> int:
+    """Write ``injectSteps`` with a persistent ``systemMessage``; always exit 0.
+
+    Per Antigravity's official `hooks.md`, `systemMessage` MUST be a nested
+    object (`{"systemMessage": {"systemMessage": text}}`) and persists in the
+    conversation trajectory across turns.  R40's `ephemeralMessage` is a
+    transient message dropped after the current turn, losing the continuation
+    from turn 2 onward.
 
     On success, records CONTEXT_EMITTED on the chain ``begin_hook`` opened.
     """
@@ -233,7 +286,7 @@ def emit(result: Dict[str, Any]) -> int:
                             "delivered_chars": payload_len(context),
                             "spilled": str(spilled)})
             nbytes = len(context.encode("utf-8"))
-            payload = {"injectSteps": [{"ephemeralMessage": context}]}
+            payload = {"injectSteps": [{"systemMessage": {"systemMessage": context}}]}
             sys.stdout.write(json.dumps(payload, ensure_ascii=True))
             sys.stdout.flush()
 

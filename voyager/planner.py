@@ -486,6 +486,8 @@ def _launch_argv_preview(request: PlanRequest, action: str,
     if action == "refused":
         return ()            # nothing executes, so nothing launches
     if action == "transcript":
+        if target == "opencode":
+            return ("opencode", "--session", "<imported-session-id>")
         return ("<transcript-writer>", target) if target else ()
     if not target:
         return ()
@@ -527,7 +529,11 @@ def collect_plan_facts(store: Any, request: PlanRequest) -> PlanFacts:
         key=lambda m: (m.get("updated_at") or 0, m.get("id") or ""),
     ) if options else None
 
-    writer_available = bool(target and writer_supported(target))
+    # R40.1: OpenCode has an official `session import` native importer (not the
+    # JSONL file writers in writers.py), so transcript/native-history strategy
+    # is available for OpenCode through the official CLI surface.
+    writer_available = bool(
+        target and (writer_supported(target) or target == "opencode"))
     thread_id = request.thread_id or src.get("thread_id")
     session_id = ((candidate or {}).get("id")
                   or (live[0].get("id") if live else None)
