@@ -819,7 +819,8 @@ def cmd_integrate_status(args) -> int:
         deep = {}
         for p in (providers or ["codex", "claude", "grok", "zcode", "cursor",
                                 "kiro", "antigravity", "dsh", "opencode"]):
-            ev = collect_evidence(p)
+            ev = (collect_evidence(p, db_path=_db_arg)
+                  if _db_arg is not None else collect_evidence(p))
             deep[p] = {d: resolve_cell(p, d, ev) for d in DIMENSIONS}
         if args.json:
             print(json.dumps({"integration": results, "capabilities": deep},
@@ -2328,11 +2329,19 @@ def cmd_project(args) -> int:
                 "SELECT id, status, origin, title FROM threads WHERE project_id=? "
                 "ORDER BY updated_at DESC", (res.get("project_id"),)) \
                 if res.get("project_id") else []
+            bound_aliases = []
+            if res.get("project_id"):
+                bound_aliases = [dict(a) for a in store.q(
+                    "SELECT path, bound_thread_id FROM project_aliases "
+                    "WHERE active=1 AND project_id=? ORDER BY path LIMIT 50",
+                    (res["project_id"],))]
             out = {
                 "cwd": cwd,
                 "project": {k: res.get(k) for k in ("status", "project_id",
                                                       "match_kind", "reason",
-                                                      "requires_confirmation")},
+                                                      "requires_confirmation",
+                                                      "bound_thread_id")},
+                "bound_aliases": bound_aliases,
                 "candidates": res.get("candidate_project_ids") or [],
                 "threads": [dict(t) for t in threads],
                 "default_project_thread": [dict(d) for d in defaults],
@@ -2348,6 +2357,8 @@ def cmd_project(args) -> int:
                 return 0
             p = out["project"]
             print("project:   {0}".format(p["project_id"] or "(none)"))
+            if p.get("bound_thread_id"):
+                print("pinned thread: {0}".format(p["bound_thread_id"]))
             print("matched by:{0}{1}".format(
                 " " + str(p["match_kind"]) if p["project_id"] else "",
                 "  [" + str(p["reason"]) + "]" if p["reason"] else ""))
@@ -2373,20 +2384,38 @@ def cmd_project(args) -> int:
                       "  voyager project bind --path \"{0}\" --project <project id>".format(cwd))
             return 0
 
+        if action == "unbind":
+            path = getattr(args, "path", None) or cwd
+            try:
+                res = pid.unbind_project_path(store, path)
+            except ValueError as e:
+                print("project unbind failed: {0}".format(e), file=sys.stderr)
+                return 1
+            print("project unbind: {0} ({1}, deactivated {2})".format(
+                path, res["status"], res["deactivated"]))
+            return 0
+
         if action in ("confirm", "bind"):
             path = getattr(args, "path", None) or cwd
             if action == "bind" and not (getattr(args, "thread", None) or getattr(args, "project", None)):
                 print("project bind needs --thread or --project", file=sys.stderr)
                 return 2
             try:
-                res = pid.confirm_relocation(
-                    store, path, project_id_hint=getattr(args, "project", None),
-                    thread_id=getattr(args, "thread", None))
+                if action == "bind":
+                    res = pid.bind_project(
+                        store, path, project_id=getattr(args, "project", None),
+                        thread_id=getattr(args, "thread", None))
+                else:
+                    res = pid.confirm_relocation(
+                        store, path, project_id_hint=getattr(args, "project", None),
+                        thread_id=getattr(args, "thread", None))
             except ValueError as e:
                 print("project {0} failed: {1}".format(action, e), file=sys.stderr)
                 return 1
-            print("project {0}: {1} is now a location of {2}".format(
-                action, path, res["project_id"]))
+            extra = (" (pinned thread {0})".format(res["bound_thread_id"])
+                     if res.get("bound_thread_id") else "")
+            print("project {0}: {1} is now a location of {2}{3}".format(
+                action, path, res["project_id"], extra))
             return 0
 
         if action == "continuity":
@@ -3187,7 +3216,8 @@ def build_parser() -> argparse.ArgumentParser:
     for prj_name, prj_help in (
             ("confirm", "confirm that a directory continues a known project "
                         "(the only thing that settles a cross-volume non-Git move)"),
-            ("bind", "bind a directory to a WorkThread or a project")):
+            ("bind", "bind a directory to a WorkThread or a project"),
+            ("unbind", "unbind a directory from its project/thread (keeps history)")):
         prj_p = prj_sub.add_parser(prj_name, parents=[common], help=prj_help)
         prj_p.add_argument("--path", help="directory (default: current directory)")
         prj_p.add_argument("--thread", help="WorkThread the directory belongs to")

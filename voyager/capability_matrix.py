@@ -411,7 +411,7 @@ def _log_dir() -> Path:
     return app_home() / "logs"
 
 
-def collect_evidence(provider: str) -> Evidence:
+def collect_evidence(provider: str, db_path: Optional[Path] = None) -> Evidence:
     """Read the machine state for one provider. Best effort, never raises.
 
     Runtime evidence (hook fired, zero-touch observed) comes **only** from the
@@ -443,7 +443,7 @@ def collect_evidence(provider: str) -> Evidence:
     # the ceiling is UNIT_VERIFIED.  That is correct.
     try:
         from .verification_harness import _connect, observed_state, has_evidence_table
-        con = _connect()
+        con = _connect(db_path=db_path) if db_path is not None else _connect()
         if con is not None:
             try:
                 if has_evidence_table(con):
@@ -555,11 +555,13 @@ def _explain(ev: Evidence, ceiling: str) -> str:
     return "not observed on this machine"
 
 
-def matrix(providers: Optional[List[str]] = None) -> Dict[str, Dict[str, Dict[str, str]]]:
+def matrix(providers: Optional[List[str]] = None,
+           db_path: Optional[Path] = None) -> Dict[str, Dict[str, Dict[str, str]]]:
     """The resolved matrix: {provider: {dimension: {state, note}}}."""
     out: Dict[str, Dict[str, Dict[str, str]]] = {}
     for p in (providers or PROVIDERS):
-        ev = collect_evidence(p)
+        ev = (collect_evidence(p, db_path=db_path)
+              if db_path is not None else collect_evidence(p))
         out[p] = {}
         for d in DIMENSIONS:
             state, note = resolve_cell(p, d, ev)
@@ -619,11 +621,12 @@ def provider_status(provider: str, ev: Optional[Evidence] = None) -> Dict[str, A
     }
 
 
-def summary() -> Dict[str, Any]:
+def summary(db_path: Optional[Path] = None) -> Dict[str, Any]:
     """What `doctor` prints and `--json` emits."""
     providers = {}
     for p in PROVIDERS:
-        ev = collect_evidence(p)
+        ev = (collect_evidence(p, db_path=db_path)
+              if db_path is not None else collect_evidence(p))
         info = provider_status(p, ev)
         info.update({
             "hook_registered": ev.hook_registered,

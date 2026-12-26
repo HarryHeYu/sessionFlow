@@ -141,7 +141,7 @@ def write_context_rules(
     # calls it the "rules-writer hook"), so the chain opened here carries the
     # real context-transport facts.  The passive SessionStart recorder keeps
     # its own separate chain -- the two are never spliced together.
-    correlation_id = begin_hook("grok", cwd=cwd)
+    correlation_id = begin_hook("grok", cwd=cwd, store=store)
     try:
         result = startup_continuity(provider="grok", cwd=cwd, store=store,
                                     context_format=CONTEXT_FORMAT_TIERED)
@@ -181,7 +181,7 @@ def write_context_rules(
     # O5: the rules file IS grok's context transport -- CONTEXT_PREPARED is
     # the compiled document, CONTEXT_EMITTED the successfully written file.
     # A failed write leaves the chain at PREPARED, never EMITTED.
-    note_result("grok", correlation_id, result)
+    note_result("grok", correlation_id, result, store=store)
 
     try:
         path.parent.mkdir(parents=True, exist_ok=True)
@@ -231,7 +231,8 @@ def session_start(
     # Record evidence that the hook fired.  This code executing *is* the proof
     # that Grok fired its SessionStart hook; the chain id ties the later
     # resolution back to this session.
-    correlation_id = begin_hook("grok", cwd=cwd, native_session_id=session_id)
+    correlation_id = begin_hook("grok", cwd=cwd, native_session_id=session_id,
+                                store=store)
 
     try:
         result = startup_continuity(
@@ -252,7 +253,8 @@ def session_start(
         }
 
     # Record what the continuity core produced for this chain.
-    note_result("grok", correlation_id, result, native_session_id=session_id)
+    note_result("grok", correlation_id, result, native_session_id=session_id,
+                store=store)
 
     attach_status = getattr(result, "attach_status", None)
     

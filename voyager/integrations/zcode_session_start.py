@@ -160,7 +160,8 @@ def handle_zcode_session_start(
     # Evidence: this code running is proof the provider fired its hook,
     # and the chain id ties the later resolution back to this session.
     result = None
-    correlation_id = begin_hook(PROVIDER, cwd=cwd, native_session_id=session_id)
+    correlation_id = begin_hook(PROVIDER, cwd=cwd, native_session_id=session_id,
+                                store=store)
     try:
         # Anything the core prints would splice into our protocol stdout, so the
         # call is buffered; the envelope is written afterwards, on purpose.
@@ -185,7 +186,8 @@ def handle_zcode_session_start(
     # after the call returns: it used to live inside the except branch, so a
     # successful run recorded nothing and a failed one raised
     # UnboundLocalError on `result`.
-    note_result(PROVIDER, correlation_id, result, native_session_id=session_id)
+    note_result(PROVIDER, correlation_id, result, native_session_id=session_id,
+                store=store)
     
     # Store correlation_id in internal metadata (for emit() to read via dict.get())
     if isinstance(result, dict):

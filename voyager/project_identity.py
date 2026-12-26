@@ -120,8 +120,11 @@ def init_project_schema(target: Any, *, commit: bool = True) -> None:
         "project_id TEXT NOT NULL, path TEXT NOT NULL, path_key TEXT NOT NULL, "
         "active INTEGER NOT NULL DEFAULT 1, dev INTEGER, ino INTEGER, "
         "root_commit TEXT, remote TEXT, fp_hash TEXT, bound_by TEXT, "
+        "bound_thread_id TEXT, "
         "created_at REAL, last_verified_at REAL, "
         "UNIQUE(project_id, path_key))")
+    if "bound_thread_id" not in [r[1] for r in con.execute("PRAGMA table_info(project_aliases)")]:
+        con.execute("ALTER TABLE project_aliases ADD COLUMN bound_thread_id TEXT")
     con.execute(
         "CREATE INDEX IF NOT EXISTS idx_project_aliases_lookup "
         "ON project_aliases(path_key, active)")
@@ -284,22 +287,24 @@ def _new_project_id() -> str:
 
 def _upsert_alias_con(con: sqlite3.Connection, project_id: str,
                       anchors: Dict[str, Any], *, bound_by: str,
-                      touch_git_fields: bool = True) -> None:
+                      touch_git_fields: bool = True,
+                      bound_thread_id: Optional[str] = None) -> None:
     now = time.time()
     con.execute(
         "INSERT INTO project_aliases("
         "project_id, path, path_key, active, dev, ino, root_commit, remote, "
-        "fp_hash, bound_by, created_at, last_verified_at) "
-        "VALUES(?,?,?,1,?,?,?,?,?,?,?,?) "
+        "fp_hash, bound_by, bound_thread_id, created_at, last_verified_at) "
+        "VALUES(?,?,?,1,?,?,?,?,?,?,?,?,?) "
         "ON CONFLICT(project_id, path_key) DO UPDATE SET "
         "active=1, dev=excluded.dev, ino=excluded.ino, "
         "root_commit=COALESCE(excluded.root_commit, project_aliases.root_commit), "
         "remote=COALESCE(excluded.remote, project_aliases.remote), "
         "fp_hash=COALESCE(excluded.fp_hash, project_aliases.fp_hash), "
+        "bound_thread_id=COALESCE(excluded.bound_thread_id, project_aliases.bound_thread_id), "
         "last_verified_at=excluded.last_verified_at",
         (project_id, anchors["root_path"], anchors["path_key"], anchors["dev"],
          anchors["ino"], anchors["root_commit"], anchors["remote"],
-         anchors["fp_hash"], bound_by, now, now))
+         anchors["fp_hash"], bound_by, bound_thread_id, now, now))
     con.execute(
         "UPDATE projects SET last_known_path=?, updated_at=? WHERE id=?",
         (anchors["root_path"], now, project_id))
@@ -349,10 +354,12 @@ def project_path_still_matches(store: Any, project_id: str,
     return False
 
 
-def _try_auto_alias(store: Any, project_id: str, anchors: Dict[str, Any]) -> bool:
+def _try_auto_alias(store: Any, project_id: str, anchors: Dict[str, Any],
+                    *, bound_thread_id: Optional[str] = None) -> bool:
     """Record ``anchors`` as another location of ``project_id``. Never raises."""
     try:
-        _upsert_alias_con(store.con, project_id, anchors, bound_by="auto-anchor")
+        _upsert_alias_con(store.con, project_id, anchors, bound_by="auto-anchor",
+                          bound_thread_id=bound_thread_id)
         store.con.commit()
         return True
     except Exception:
@@ -363,8 +370,22 @@ def _try_auto_alias(store: Any, project_id: str, anchors: Dict[str, Any]) -> boo
         return False
 
 
+def _project_thread_pin(con: sqlite3.Connection, project_id: str) -> Optional[str]:
+    """The project's single active thread pin, or None when absent/conflicting."""
+    try:
+        rows = con.execute(
+            "SELECT DISTINCT bound_thread_id FROM project_aliases "
+            "WHERE project_id=? AND active=1 AND bound_thread_id IS NOT NULL",
+            (project_id,)).fetchall()
+    except Exception:
+        return None
+    vals = {r[0] for r in rows if r[0]}
+    return next(iter(vals)) if len(vals) == 1 else None
+
+
 def _claim_absent_project(store: Any, project_id: str,
-                          anchors: Dict[str, Any]) -> bool:
+                          anchors: Dict[str, Any], *,
+                          bound_thread_id: Optional[str] = None) -> bool:
     """Bind a project whose recorded locations are all gone to ``anchors``.
 
     The absence test is repeated under the write lock, so of two directories
@@ -381,7 +402,8 @@ def _claim_absent_project(store: Any, project_id: str,
                 if own:
                     con.rollback()
                 return False
-            _upsert_alias_con(con, project_id, anchors, bound_by="auto-anchor")
+            _upsert_alias_con(con, project_id, anchors, bound_by="auto-anchor",
+                              bound_thread_id=bound_thread_id)
             if own:
                 con.commit()
             return True
@@ -498,6 +520,7 @@ def resolve_project(store: Any, cwd: str, *,
         "status": "no_project", "project_id": None, "match_kind": None,
         "requires_confirmation": False, "candidate_project_ids": [],
         "reason": "no_project_anchor_match", "anchors": None,
+        "bound_thread_id": None,
     }
     try:
         anchors = collect_anchors(cwd)
@@ -531,13 +554,22 @@ def resolve_project(store: Any, cwd: str, *,
             pk_pids.append(r["project_id"])
     if len(pk_pids) == 1:
         pid = pk_pids[0]
+        pins = {r["bound_thread_id"] for r in pk_rows
+                if r["project_id"] == pid and r["bound_thread_id"]}
+        if len(pins) > 1:
+            out.update({"status": "ambiguous", "project_id": None,
+                        "candidate_project_ids": [pid], "requires_confirmation": True,
+                        "reason": "conflicting_bound_thread_pins"})
+            return out
+        pin = next(iter(pins)) if pins else None
         # Same place as last time. Refresh the stored anchors anyway: a project
         # that became a Git repository (or gained a remote) after it was first
         # recorded needs root_commit/remote on file for a later cross-volume move.
         if allow_auto_alias:
-            _try_auto_alias(store, pid, anchors)
+            _try_auto_alias(store, pid, anchors, bound_thread_id=pin)
         out.update({"status": "matched", "project_id": pid,
-                    "match_kind": "path_key", "reason": "path_alias_inode_verified"})
+                    "match_kind": "path_key", "reason": "path_alias_inode_verified",
+                    "bound_thread_id": pin})
         return out
     if len(pk_pids) > 1:
         out.update({"status": "ambiguous", "candidate_project_ids": pk_pids,
@@ -556,10 +588,25 @@ def resolve_project(store: Any, cwd: str, *,
             ino_pids = []
         if len(ino_pids) == 1:
             pid = ino_pids[0]
+            try:
+                irows = store.q(
+                    "SELECT bound_thread_id FROM project_aliases "
+                    "WHERE active=1 AND dev=? AND ino=? AND project_id=?",
+                    (anchors["dev"], anchors["ino"], pid))
+            except Exception:
+                irows = []
+            pins = {r["bound_thread_id"] for r in irows if r["bound_thread_id"]}
+            if len(pins) > 1:
+                out.update({"status": "ambiguous", "project_id": None,
+                            "candidate_project_ids": [pid], "requires_confirmation": True,
+                            "reason": "conflicting_bound_thread_pins"})
+                return out
+            pin = next(iter(pins)) if pins else None
             if allow_auto_alias:
-                _try_auto_alias(store, pid, anchors)
+                _try_auto_alias(store, pid, anchors, bound_thread_id=pin)
             out.update({"status": "matched", "project_id": pid,
-                        "match_kind": "anchor_inode", "reason": "inode_match"})
+                        "match_kind": "anchor_inode", "reason": "inode_match",
+                        "bound_thread_id": pin})
             return out
         if len(ino_pids) > 1:
             out.update({"status": "ambiguous", "candidate_project_ids": ino_pids,
@@ -588,15 +635,18 @@ def resolve_project(store: Any, cwd: str, *,
                 cand_pids.append(pid)
         if len(cand_pids) == 1:
             pid = cand_pids[0]
+            pin = _project_thread_pin(store.con, pid)
             if allow_auto_alias:
                 # The "nowhere else" test and the write must be one step: two
                 # directories first resolved at the same moment (a copy next to
                 # a move) would otherwise both pass it and share the project.
-                if not _claim_absent_project(store, pid, anchors):
+                if not _claim_absent_project(store, pid, anchors,
+                                             bound_thread_id=pin):
                     return out
             out.update({"status": "matched", "project_id": pid,
                         "match_kind": "git_root_cross_volume",
-                        "reason": "unique_git_root_commit_cross_volume"})
+                        "reason": "unique_git_root_commit_cross_volume",
+                        "bound_thread_id": pin})
             return out
         if len(cand_pids) > 1:
             out.update({"status": "needs_confirmation",
@@ -677,7 +727,9 @@ def confirm_relocation(store: Any, new_path: str,
                     (pid, Path(anchors["root_path"]).name,
                      1 if anchors["is_git"] else 0, time.time(), time.time(),
                      anchors["root_path"]))
-            _upsert_alias_con(store.con, pid, anchors, bound_by="explicit")
+            pin = _project_thread_pin(store.con, pid)
+            _upsert_alias_con(store.con, pid, anchors, bound_by="explicit",
+                              bound_thread_id=pin)
             store.con.execute("UPDATE threads SET project_id=? WHERE id=?",
                               (pid, target_tid))
             store.con.commit()
@@ -685,13 +737,14 @@ def confirm_relocation(store: Any, new_path: str,
             store.con.rollback()
             raise
         return {"status": "confirmed", "project_id": pid, "path": str(new_path),
-                "thread_id": target_tid}
+                "thread_id": target_tid, "bound_thread_id": pin}
 
     assert pid is not None
     anchors = collect_anchors(new_path)
     own = not store.con.in_transaction
     if own:
         store.con.execute("BEGIN IMMEDIATE")
+    pin = None
     try:
         prow = store.con.execute("SELECT id FROM projects WHERE id=?", (pid,)).fetchone()
         if prow is None:
@@ -701,14 +754,17 @@ def confirm_relocation(store: Any, new_path: str,
                 (pid, Path(anchors["root_path"]).name,
                  1 if anchors["is_git"] else 0, time.time(), time.time(),
                  anchors["root_path"]))
-        _upsert_alias_con(store.con, pid, anchors, bound_by="confirmed")
+        pin = _project_thread_pin(store.con, pid)
+        _upsert_alias_con(store.con, pid, anchors, bound_by="confirmed",
+                          bound_thread_id=pin)
         store.con.commit()
     except Exception:
         if own:
             store.con.rollback()
         raise
     # Threads bound to this project share the project binding automatically.
-    return {"status": "confirmed", "project_id": pid, "path": str(new_path)}
+    return {"status": "confirmed", "project_id": pid, "path": str(new_path),
+            "bound_thread_id": pin}
 
 
 # Alias requested by the method decision document.
@@ -717,17 +773,88 @@ bind_project_path = confirm_relocation
 
 def bind_project(store: Any, path: str, *, thread_id: Optional[str] = None,
                  project_id: Optional[str] = None) -> Dict[str, Any]:
-    """Explicitly bind ``path`` to a WorkThread (and its project) or a project."""
+    """Explicitly bind ``path`` to a WorkThread or a project.
+
+    Contract (R41.1 Phase D):
+      * ``thread_id`` pins that specific WorkThread on this directory so two
+        ChatGPT Projects on the same repo can follow two different tasks without
+        merging; if that thread is later archived/inactive, no sibling task is
+        ever silently substituted;
+      * ``project_id`` binds by project (and clears any earlier thread pin);
+      * re-binding an already-bound path CORRECTS it atomically: other active
+        aliases on the same ``path_key`` are soft-deactivated (rows kept), never
+        left behind to make the directory `ambiguous`;
+      * a non-existent ``project_id`` is rejected (no phantom project created);
+      * idempotent for repeated identical binds.
+    """
     init_project_schema(store)
+    if not thread_id and not project_id:
+        raise ValueError("bind_project requires thread_id or project_id")
     if thread_id:
         trow = store.thread_get(thread_id)
         if trow is None:
             raise ValueError(f"thread_not_found: {thread_id}")
-        return confirm_relocation(store, path, project_id_hint=project_id,
-                                  thread_id=thread_id)
-    if not project_id:
-        raise ValueError("bind_project requires thread_id or project_id")
-    return confirm_relocation(store, path, project_id_hint=project_id)
+    if project_id:
+        prow = store.con.execute("SELECT id FROM projects WHERE id=?",
+                                 (project_id,)).fetchone()
+        if prow is None:
+            raise ValueError(f"project_not_found: {project_id}")
+    res = confirm_relocation(store, path, project_id_hint=project_id,
+                             thread_id=thread_id)
+    target_pid = res["project_id"]
+    pin_tid = thread_id if thread_id else None
+    anchors = collect_anchors(path)
+    pk = anchors["path_key"]
+    con = store.con
+    own = not con.in_transaction
+    try:
+        if own:
+            con.execute("BEGIN IMMEDIATE")
+        con.execute(
+            "UPDATE project_aliases SET active=0 "
+            "WHERE path_key=? AND project_id<>? AND active=1",
+            (pk, target_pid))
+        con.execute(
+            "UPDATE project_aliases SET bound_thread_id=?, bound_by=?, "
+            "last_verified_at=? WHERE project_id=? AND path_key=?",
+            (pin_tid, "explicit", time.time(), target_pid, pk))
+        con.commit()
+    except Exception:
+        if own:
+            con.rollback()
+        raise
+    res["bound_thread_id"] = pin_tid
+    return res
+
+
+def unbind_project_path(store: Any, path: str) -> Dict[str, Any]:
+    """Unbind ``path``: soft-deactivate its active alias rows (never DELETE).
+
+    Threads, sessions, events, checkpoints and evidence are untouched.
+    Idempotent: unbinding an unbound path reports ``not_bound`` with 0 changes.
+    """
+    init_project_schema(store)
+    pk = norm_key(path)
+    con = store.con
+    own = not con.in_transaction
+    try:
+        if own:
+            con.execute("BEGIN IMMEDIATE")
+        rows = con.execute(
+            "SELECT project_id FROM project_aliases WHERE active=1 AND path_key=?",
+            (pk,)).fetchall()
+        pids = sorted({r["project_id"] for r in rows})
+        cur = con.execute(
+            "UPDATE project_aliases SET active=0 WHERE path_key=? AND active=1",
+            (pk,))
+        n = cur.rowcount if cur.rowcount is not None else len(rows)
+        con.commit()
+    except Exception:
+        if own:
+            con.rollback()
+        raise
+    return {"status": "unbound" if n else "not_bound", "path": str(path),
+            "path_key": pk, "deactivated": n, "previous_project_ids": pids}
 
 
 # ---------------------------------------------------------------------------

@@ -22,6 +22,13 @@ returns text, and never leases, records a pending attach or launches. The
 `continuity.handoff_thread()`, which the CLI and MCP share. A UI that wants
 to hand work over must call that engine through the CLI/MCP surface rather
 than growing a second pipeline here.
+
+Exception (R41.1 Phase E): ``dsh_session_start`` and ``dsh_sync`` are the two
+explicit DSH-runtime lifecycle ops.  They are called by the mounted
+``dsh-sessionflow`` plugin from native Cordis events, and only perform Core's
+own index/delivery bookkeeping (pending attach, incremental DSH scan, delivery
+cache, Grok rule refresh) — never a model call, network request, or write to
+DSH's native artifacts.
 """
 
 from __future__ import annotations
@@ -33,6 +40,7 @@ from pathlib import Path
 from typing import Any, Dict, List, Optional
 
 from .budget import apply_budget, parse_budget, resolve_auto_budget
+from .integrations import dsh_runtime
 from .continuity import (build_continuation_bundle, build_delta_bundle,
                          concrete_resume)
 from .evidence import verify
@@ -791,7 +799,8 @@ def integration_info() -> Dict[str, Any]:
         "continue_context.delta",
         "current_work.delta",
         "search.thread_id",
-    })
+    } | ({"dsh_runtime.session_start", "dsh_runtime.sync"}
+         if "dsh_session_start" in _OPS and "dsh_sync" in _OPS else set()))
     return {
         "name": "sessionFlow",
         "package": "voyager",
@@ -818,6 +827,8 @@ _OPS = {
     "continue_context": continue_context,
     "evidence_verify": evidence_verify,
     "integration_info": integration_info,
+    "dsh_session_start": dsh_runtime.dsh_session_start,
+    "dsh_sync": dsh_runtime.dsh_sync,
 }
 
 

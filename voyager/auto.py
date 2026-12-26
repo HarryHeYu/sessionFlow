@@ -169,7 +169,8 @@ def resolve_pending_attaches(store: Store, now: Optional[float] = None,
                 from .verification_harness import note_attach_resolved_for_session
                 note_attach_resolved_for_session(
                     pend["provider"], c["native_id"],
-                    thread_id=pend["thread_id"], source_session_id=c["id"])
+                    thread_id=pend["thread_id"], source_session_id=c["id"],
+                    store=store)
             except Exception:
                 pass
             store._continuity_log("auto-attach", thread=pend["thread_id"],

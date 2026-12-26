@@ -209,7 +209,8 @@ def _handle_later_invocation(store: Optional[Any], payload: Dict[str, Any]
             correlation_id = None
             try:
                 correlation_id = begin_hook(
-                    PROVIDER, cwd=payload["cwd"], native_session_id=session_id)
+                    PROVIDER, cwd=payload["cwd"], native_session_id=session_id,
+                    store=st)
             except Exception:
                 correlation_id = None
             _log_event({"ts": time.time(), "event": "context_ready_delta",
@@ -254,7 +255,8 @@ def handle_antigravity_pre_invocation(
     # and the chain id ties the later resolution back to this session.
     result = None
     try:
-        correlation_id = begin_hook(PROVIDER, cwd=payload["cwd"], native_session_id=session_id)
+        correlation_id = begin_hook(PROVIDER, cwd=payload["cwd"],
+                                    native_session_id=session_id, store=store)
     except Exception:
         correlation_id = None
     try:
@@ -280,7 +282,8 @@ def handle_antigravity_pre_invocation(
     # successful run recorded nothing and a failed one raised
     # UnboundLocalError on `result`.
     try:
-        note_result(PROVIDER, correlation_id, result, native_session_id=session_id)
+        note_result(PROVIDER, correlation_id, result, native_session_id=session_id,
+                    store=store)
     except Exception:
         pass
 

@@ -261,9 +261,37 @@ def startup_continuity(
             })
         matched_pid = (proj_res.get("project_id")
                        if proj_res.get("status") == "matched" else None)
+        bound_tid = (proj_res.get("bound_thread_id")
+                     if proj_res.get("status") == "matched" else None)
 
         # Step 2: Find active WorkThreads matching this repo/project
-        threads = _find_matching_threads(store, git_root, project_id=matched_pid)
+        if bound_tid:
+            # Explicit `project bind --thread T` pins THIS thread on this
+            # directory.  It never falls back to a sibling task on the same
+            # repo/project if T is archived or missing: delivering a different
+            # task's context would be wrong-task delivery.
+            trow = store.thread_get(bound_tid)
+            if trow is not None and (trow["status"] or "active") == "active":
+                threads = [trow]
+                if matched_pid is None:
+                    matched_pid = dict(trow).get("project_id")
+            else:
+                return StartupContinuityResult({
+                    "continuity_available": False, "thread_id": None,
+                    "repo_root": git_root, "goal": None,
+                    "previous_provider": None, "previous_session": None,
+                    "current_provider": provider,
+                    "current_session": native_session_id,
+                    "lease_state": {"held": False, "expired": False, "why": "free",
+                                    "holder": None, "pid": None},
+                    "attach_status": "no_auto_attach", "context": None,
+                    "context_stale": False, "context_source": "none",
+                    "recommended_action": "pick_thread",
+                    "auto_attach_reason": "bound_thread_not_active",
+                    "compiled_at": None,
+                })
+        else:
+            threads = _find_matching_threads(store, git_root, project_id=matched_pid)
 
         # Step 2b (R41): no thread at all.  With the user's authorization the
         # project gets its default thread here; otherwise nothing is created.

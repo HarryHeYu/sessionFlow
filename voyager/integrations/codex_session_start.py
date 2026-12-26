@@ -199,7 +199,8 @@ def handle_codex_session_start(
     # that Codex fired its SessionStart hook; the chain id ties the later
     # resolution back to this session.
     try:
-        correlation_id = begin_hook("codex", cwd=cwd, native_session_id=session_id)
+        correlation_id = begin_hook("codex", cwd=cwd, native_session_id=session_id,
+                                    store=store)
     except Exception:
         correlation_id = None
 
@@ -222,7 +223,8 @@ def handle_codex_session_start(
 
     # Record what the continuity core produced for this chain.
     try:
-        note_result("codex", correlation_id, result, native_session_id=session_id)
+        note_result("codex", correlation_id, result, native_session_id=session_id,
+                    store=store)
     except Exception:
         pass
 
