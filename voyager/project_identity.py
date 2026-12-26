@@ -981,6 +981,26 @@ def _default_threads_con(con: sqlite3.Connection, project_id: str) -> List[sqlit
         "ORDER BY created_at", (project_id, THREAD_ORIGIN_PROJECT)).fetchall()
 
 
+# SQLite primary/extended result codes that represent transient write
+# contention (including Windows WAL shared-memory initialisation).  Raw codes
+# are preferred on Python 3.11+; message matching remains as the 3.10 fallback
+# and for injected OperationalError instances without a code.
+_RETRYABLE_SQLITE_CODES = frozenset({
+    5,    # SQLITE_BUSY
+    6,    # SQLITE_LOCKED
+    8,    # SQLITE_READONLY
+    261,  # SQLITE_BUSY_RECOVERY
+    517,  # SQLITE_BUSY_SNAPSHOT
+    773,  # SQLITE_BUSY_TIMEOUT
+    264,  # SQLITE_READONLY_RECOVERY
+    520,  # SQLITE_READONLY_CANTLOCK
+    776,  # SQLITE_READONLY_ROLLBACK
+    1032, # SQLITE_READONLY_DBMOVED
+    1288, # SQLITE_READONLY_CANTINIT
+    1544, # SQLITE_READONLY_DIRECTORY
+})
+
+
 def _retryable_operational(exc: BaseException) -> bool:
     """Is this SQLite OperationalError transient write contention?
 
@@ -988,8 +1008,12 @@ def _retryable_operational(exc: BaseException) -> bool:
     POSIX and, on Windows, as ``attempt to write a readonly database`` -- the
     same pair ``Store._setup`` already retries (R41.1 Phase D).  A genuinely
     read-only file keeps failing and the bounded retry ends with the error
-    surfaced, so the reason is never swallowed.
+    surfaced, so the reason is never swallowed.  SQLITE_PERM (3) and other
+    non-contention codes are never retried.
     """
+    code = getattr(exc, "sqlite_errorcode", None)
+    if isinstance(code, int):
+        return (code & 0xFF) in (5, 6, 8) or code in _RETRYABLE_SQLITE_CODES
     msg = str(exc).lower()
     return "locked" in msg or "readonly" in msg
 

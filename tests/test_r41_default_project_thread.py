@@ -751,3 +751,23 @@ def test_transient_wal_readonly_error_is_retried_and_bounded(iso, monkeypatch):
     assert out2["reason"].startswith("schema_unavailable:")
     assert calls2["n"] == 4, calls2
     s.close()
+
+
+def test_wal_retry_uses_sqlite_error_codes_when_available():
+    """R41.2 Phase B: prefer SQLite raw/extended codes, keep 3.10 fallback."""
+    import sqlite3
+
+    class Coded(sqlite3.OperationalError):
+        def __init__(self, msg, code):
+            super().__init__(msg)
+            self.sqlite_errorcode = code
+
+    assert pid._retryable_operational(Coded("database is locked", 5))
+    assert pid._retryable_operational(Coded("database table is locked", 6))
+    assert pid._retryable_operational(Coded("attempt to write a readonly database", 8))
+    assert pid._retryable_operational(Coded("attempt to write a readonly database", 1288))
+    assert not pid._retryable_operational(Coded("permission denied", 3))
+    assert not pid._retryable_operational(Coded("disk I/O error", 10))
+    # injected/plain exceptions without a code still use the message fallback
+    assert pid._retryable_operational(sqlite3.OperationalError("attempt to write a readonly database"))
+    assert not pid._retryable_operational(sqlite3.OperationalError("permission denied"))
