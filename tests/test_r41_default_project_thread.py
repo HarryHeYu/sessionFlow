@@ -538,3 +538,216 @@ def test_project_cli_is_the_authorization_surface(iso, capsys):
     s = Store(iso / "voyager.db")
     assert [d["status"] for d in _defaults(s)] == ["archived"]
     s.close()
+
+
+# --- E6: an illegal project path creates no project, alias or thread --------
+
+def _drop_identity_schema(s):
+    s.con.execute("DROP TABLE IF EXISTS project_aliases")
+    s.con.execute("DROP TABLE IF EXISTS projects")
+    s.con.execute("DELETE FROM meta WHERE key='project_identity_schema_version'")
+    s.con.commit()
+
+
+def _identity_tables(s):
+    return {r["name"] for r in s.q(
+        "SELECT name FROM sqlite_master WHERE type='table'")}
+
+
+def test_illegal_project_path_never_creates_project_alias_or_thread(iso):
+    """E6: a regular file (or a missing path) is not a project directory.
+
+    ``os.stat`` succeeds on a file, so an inode-only check anchored it; the
+    forcing ``continuity on`` path skipped eligibility and created a Project
+    plus a default WorkThread for ``main.py``.  Every entry must refuse before
+    any write, including the additive identity schema.
+    """
+    p = _project(iso, "legal", git=False)
+    f = p / "main.py"
+    f.write_text("print('x')\n", encoding="utf-8")
+    missing = iso / "projects" / "not-there-e6"
+    s = Store(iso / "voyager.db")
+    _drop_identity_schema(s)
+    # Authorization on record without touching the identity schema, so the
+    # non-forcing path reaches the directory guard rather than the off gate.
+    s.meta_set(pid.GLOBAL_AUTO_THREAD_KEY, "1")
+    # the legal directory itself stays eligible
+    assert pid.default_thread_eligibility(
+        str(p), pid.collect_anchors(str(p))) == (True, "eligible")
+
+    for bad in (f, missing):
+        anchors = pid.collect_anchors(str(bad))
+        assert anchors["ino"] is None and anchors["exists"] is False
+        assert anchors["is_dir"] is False and anchors["fp_hash"] is None
+        assert pid.default_thread_eligibility(str(bad), anchors) == (
+            False, "not_a_directory")
+        res = pid.resolve_project(s, str(bad), init_schema=False)
+        assert res["status"] == "no_project" and res["project_id"] is None
+        assert res["reason"] == "not_a_directory"
+        for force in (False, True):
+            out = pid.ensure_default_project_thread(
+                s, str(bad), repo_root=str(bad), force_new=force)
+            assert out["status"] == "skipped" and out["thread_id"] is None
+            assert out["reason"] == "directory_not_anchored", out
+        for enabled in (True, False):
+            out = pid.set_project_auto_thread(s, str(bad), enabled)
+            assert out["status"] == "failed", out
+            assert out["reason"] == "directory_not_anchored", out
+
+    tables = _identity_tables(s)
+    assert "projects" not in tables and "project_aliases" not in tables
+    assert s.meta_get("project_identity_schema_version") is None
+    assert s.q("SELECT COUNT(*) AS n FROM threads")[0]["n"] == 0
+
+    for bad in (f, missing):
+        # hook path and the API/DSH entry share the same guard (opening a
+        # Store may create the additive schema, but no business row may appear)
+        r = startup_continuity("codex", cwd=str(bad), native_session_id="c1",
+                               store=s, compile_context=False)
+        assert r.thread_id is None and not r.continuity_available
+        from voyager import api as _api
+        resp = _api.handle_request(
+            {"op": "dsh_session_start",
+             "params": {"cwd": str(bad), "native_session_id": "dsh-1"}},
+            db=iso / "voyager.db")
+        assert resp["result"]["thread_id"] is None, resp
+    assert s.q("SELECT COUNT(*) AS n FROM projects")[0]["n"] == 0
+    assert s.q("SELECT COUNT(*) AS n FROM project_aliases")[0]["n"] == 0
+    assert s.q("SELECT COUNT(*) AS n FROM threads")[0]["n"] == 0
+    s.close()
+
+
+def test_illegal_project_path_is_rejected_by_bind_confirm_and_cli(iso, capsys):
+    from voyager.cli import main
+
+    p = _project(iso, "legal2", git=False)
+    f = p / "notes.txt"
+    f.write_text("x", encoding="utf-8")
+    missing = iso / "projects" / "missing2"
+    s = Store(iso / "voyager.db")
+    _enable(s)
+    t = s.thread_create(repo_root=str(p), title="t")
+    prj = s.thread_get(t)["project_id"]
+    assert prj
+    before = {
+        "projects": s.q("SELECT COUNT(*) AS n FROM projects")[0]["n"],
+        "aliases": s.q("SELECT COUNT(*) AS n FROM project_aliases")[0]["n"],
+        "threads": s.q("SELECT COUNT(*) AS n FROM threads")[0]["n"],
+    }
+    for bad in (f, missing):
+        for call in (
+            lambda: pid.bind_project(s, str(bad), thread_id=t),
+            lambda: pid.bind_project(s, str(bad), project_id=prj),
+            lambda: pid.confirm_relocation(s, str(bad), thread_id=t),
+        ):
+            with pytest.raises(ValueError) as ei:
+                call()
+            assert "directory_not_anchored" in str(ei.value)
+        rc = main(["project", "continuity", "on", "--cwd", str(bad),
+                   "--db", str(iso / "voyager.db")])
+        err = capsys.readouterr().err
+        assert rc == 1 and "directory_not_anchored" in err, (rc, err)
+        rc = main(["project", "continuity", "off", "--cwd", str(bad),
+                   "--db", str(iso / "voyager.db")])
+        err = capsys.readouterr().err
+        assert rc == 1 and "directory_not_anchored" in err, (rc, err)
+        rc = main(["project", "bind", "--path", str(bad), "--project", prj,
+                   "--db", str(iso / "voyager.db")])
+        err = capsys.readouterr().err
+        assert rc == 1 and "directory_not_anchored" in err, (rc, err)
+        rc = main(["project", "confirm", "--path", str(bad), "--thread", t,
+                   "--db", str(iso / "voyager.db")])
+        err = capsys.readouterr().err
+        assert rc == 1 and "directory_not_anchored" in err, (rc, err)
+    after = {
+        "projects": s.q("SELECT COUNT(*) AS n FROM projects")[0]["n"],
+        "aliases": s.q("SELECT COUNT(*) AS n FROM project_aliases")[0]["n"],
+        "threads": s.q("SELECT COUNT(*) AS n FROM threads")[0]["n"],
+    }
+    assert after == before
+    s.close()
+
+
+def test_legal_directory_forms_share_one_project_and_reuse_the_alias(iso):
+    p = _project(iso, "legalgit", git=True)
+    s = Store(iso / "voyager.db")
+    _enable(s)
+    on = pid.set_project_auto_thread(s, str(p), True)
+    assert on["status"] == "enabled", on
+    prj, tid = on["project_id"], on["thread_id"]
+    again = pid.set_project_auto_thread(s, str(p), True)
+    assert again["status"] == "enabled" and again["project_id"] == prj
+    assert again["thread_id"] == tid and again["created"] is False
+
+    # a subdirectory of the Git project resolves to the same project and gets
+    # no second project or default thread
+    sub = p / "pkg" / "sub"
+    sub.mkdir(parents=True)
+    (sub / "a.py").write_text("x", encoding="utf-8")
+    res_sub = pid.resolve_project(s, str(sub))
+    assert res_sub["project_id"] == prj, res_sub
+    out_sub = pid.ensure_default_project_thread(
+        s, str(sub), repo_root=str(sub), force_new=True)
+    assert out_sub["status"] == "existing" and out_sub["thread_id"] == tid
+
+    if os.name == "nt":
+        res_case = pid.resolve_project(s, str(p).upper())
+        assert res_case["project_id"] == prj, res_case
+        link = iso / "projects" / "legalgit_link"
+        import _winapi
+        _winapi.CreateJunction(str(p), str(link))
+        res_j = pid.resolve_project(s, str(link))
+        assert res_j["project_id"] == prj, res_j
+        out_j = pid.ensure_default_project_thread(
+            s, str(link), repo_root=str(link), force_new=True)
+        assert out_j["status"] == "existing" and out_j["thread_id"] == tid
+
+    assert s.q("SELECT COUNT(*) AS n FROM projects")[0]["n"] == 1
+    assert s.q("SELECT COUNT(*) AS n FROM threads WHERE origin='project'")[0]["n"] == 1
+    s.close()
+
+
+# --- Phase D: transient WAL contention is retried, bounded, never swallowed --
+
+def test_transient_wal_readonly_error_is_retried_and_bounded(iso, monkeypatch):
+    import sqlite3
+
+    assert pid._retryable_operational(
+        sqlite3.OperationalError("attempt to write a readonly database"))
+    assert pid._retryable_operational(
+        sqlite3.OperationalError("database is locked"))
+    assert not pid._retryable_operational(
+        sqlite3.OperationalError("no such table: threads"))
+
+    p = _project(iso, "wal")
+    s = Store(iso / "voyager.db")
+    _enable(s)
+    real = pid.init_project_schema
+    calls = {"n": 0}
+
+    def flaky(target, *, commit=True):
+        calls["n"] += 1
+        if calls["n"] == 1:
+            raise sqlite3.OperationalError("attempt to write a readonly database")
+        return real(target, commit=commit)
+
+    monkeypatch.setattr(pid, "init_project_schema", flaky)
+    out = pid.ensure_default_project_thread(s, str(p), repo_root=str(p))
+    assert out["status"] == "created", out
+    assert calls["n"] >= 2, calls   # the first attempt raised, the retry won
+
+    # a genuinely failing path is retried a bounded number of times and the
+    # error is still reported, not swallowed
+    calls2 = {"n": 0}
+
+    def always_readonly(target, *, commit=True):
+        calls2["n"] += 1
+        raise sqlite3.OperationalError("attempt to write a readonly database")
+
+    monkeypatch.setattr(pid, "init_project_schema", always_readonly)
+    p2 = _project(iso, "wal2")
+    out2 = pid.ensure_default_project_thread(s, str(p2), repo_root=str(p2))
+    assert out2["status"] == "skipped" and out2["thread_id"] is None
+    assert out2["reason"].startswith("schema_unavailable:")
+    assert calls2["n"] == 4, calls2
+    s.close()

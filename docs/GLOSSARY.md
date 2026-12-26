@@ -116,6 +116,13 @@ moved non-Git project is a *candidate* until the user confirms it.
 
 Nothing is ever written into the user's project to maintain this.
 
+`voyager project unbind --path <dir>` soft-deactivates the directory's active
+alias rows: it stops resolving there and deletes nothing. The project's
+threads, sessions and checkpoints stay intact. A new explicit WorkThread
+created at that directory afterwards therefore belongs to a new project (the
+unbind is not silently undone); `voyager project bind --path <dir> --project
+<id>` restores the old project at that directory and keeps the new one.
+
 Code: `voyager/project_identity.py` (`projects`, `project_aliases`) ·
 `voyager/cli.py::cmd_project`
 

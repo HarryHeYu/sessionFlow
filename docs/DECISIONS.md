@@ -749,6 +749,13 @@ frontier intact — undiscoverable.
 - Earlier sessions of the project stay where they are. They are counted in a
   bounded `[Project History -- not part of this thread]` hint and searchable;
   joining one is an explicit `thread attach` / `merge`.
+- `voyager project unbind --path <dir>` soft-deactivates the directory's active
+  alias rows and deletes nothing: the directory stops resolving, the project's
+  threads, sessions, events, checkpoints and evidence are untouched, and the
+  command is idempotent. A new explicit WorkThread created at that directory
+  afterwards is anchored as a new project -- creation does not undo the
+  unbind. `voyager project bind` restores the old project at the directory and
+  corrects the active alias atomically; the new thread and its project remain.
 - Sessions that start in the project while the default thread is active join
   it through the ordinary pending/identity path, so later work flows to the
   next agent.

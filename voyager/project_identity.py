@@ -246,6 +246,11 @@ def collect_anchors(path: str) -> Dict[str, Any]:
     root_path = top if is_git else raw
     root_key = norm_key(root_path)
     try:
+        if not cwd_exists:
+            # A file or a path that is not there is not a project directory:
+            # stat() succeeds on a regular file, so checking ino alone would
+            # anchor it and let a project be created for it (R41.1 E6).
+            raise OSError("not a directory")
         st = os.stat(root_path)
         dev, ino, exists = _i64(st.st_dev), _i64(st.st_ino), True
     except OSError:
@@ -269,6 +274,7 @@ def collect_anchors(path: str) -> Dict[str, Any]:
         "dev": dev,
         "ino": ino,
         "exists": exists,
+        "is_dir": cwd_exists,
         "is_git": is_git,
         "git_toplevel": top,
         "root_commit": root_commit,
@@ -528,6 +534,9 @@ def resolve_project(store: Any, cwd: str, *,
         out["reason"] = f"anchor_collection_failed: {exc}"
         return out
     out["anchors"] = anchors
+    if not anchors.get("is_dir"):
+        out["reason"] = "not_a_directory"
+        return out
 
     # Best-effort additive init; SELECT queries below tolerate legacy DBs.
     if init_schema:
@@ -695,6 +704,8 @@ def confirm_relocation(store: Any, new_path: str,
     passed to bind a specific WorkThread directly. Idempotent per
     ``(project_id, path_key)``.
     """
+    if not os.path.isdir(str(new_path)):
+        raise ValueError("directory_not_anchored")
     init_project_schema(store)
     pid = project_id_hint
     target_tid = thread_id
@@ -790,6 +801,8 @@ def bind_project(store: Any, path: str, *, thread_id: Optional[str] = None,
     init_project_schema(store)
     if not thread_id and not project_id:
         raise ValueError("bind_project requires thread_id or project_id")
+    if not os.path.isdir(str(path)):
+        raise ValueError("directory_not_anchored")
     if thread_id:
         trow = store.thread_get(thread_id)
         if trow is None:
@@ -931,6 +944,8 @@ def default_thread_eligibility(cwd: str, anchors: Dict[str, Any]) -> tuple:
     directories, temp trees, the home directory and drive roots.  None of them
     is a project; a default thread there would only mix unrelated chats.
     """
+    if not os.path.isdir(str(cwd or "")):
+        return False, "not_a_directory"
     for raw in (cwd, anchors.get("root_path")):
         if not raw:
             continue
@@ -966,6 +981,19 @@ def _default_threads_con(con: sqlite3.Connection, project_id: str) -> List[sqlit
         "ORDER BY created_at", (project_id, THREAD_ORIGIN_PROJECT)).fetchall()
 
 
+def _retryable_operational(exc: BaseException) -> bool:
+    """Is this SQLite OperationalError transient write contention?
+
+    WAL initialisation contention is reported as ``database is locked`` on
+    POSIX and, on Windows, as ``attempt to write a readonly database`` -- the
+    same pair ``Store._setup`` already retries (R41.1 Phase D).  A genuinely
+    read-only file keeps failing and the bounded retry ends with the error
+    surfaced, so the reason is never swallowed.
+    """
+    msg = str(exc).lower()
+    return "locked" in msg or "readonly" in msg
+
+
 def ensure_default_project_thread(store: Any, cwd: str, *, repo_root: Optional[str] = None,
                                   force_new: bool = False,
                                   resolved: Optional[Dict[str, Any]] = None) -> Dict[str, Any]:
@@ -989,12 +1017,30 @@ def ensure_default_project_thread(store: Any, cwd: str, *, repo_root: Optional[s
         if not _authorized_anywhere(store):
             out["reason"] = "auto_project_thread_disabled"
             return out
-    try:
-        init_project_schema(store)
-    except Exception as exc:
-        out["reason"] = f"schema_unavailable: {exc}"
-        return out
     root = repo_root or cwd
+    # A regular file, a missing path or anything else that is not a directory
+    # cannot be a project: reject it before any write, including the schema
+    # (R41.1 E6: the forcing path skipped eligibility and created a project and
+    # a default thread for a file).
+    if not os.path.isdir(str(cwd)) or not os.path.isdir(str(root)):
+        out["reason"] = "directory_not_anchored"
+        return out
+    schema_err: Optional[BaseException] = None
+    for attempt in range(4):
+        try:
+            init_project_schema(store)
+            schema_err = None
+            break
+        except Exception as exc:
+            schema_err = exc
+            if (isinstance(exc, sqlite3.OperationalError)
+                    and _retryable_operational(exc) and attempt < 3):
+                time.sleep(0.05 * (attempt + 1))
+                continue
+            break
+    if schema_err is not None:
+        out["reason"] = f"schema_unavailable: {schema_err}"
+        return out
     try:
         anchors = collect_anchors(root)
     except Exception as exc:
@@ -1096,7 +1142,7 @@ def ensure_default_project_thread(store: Any, cwd: str, *, repo_root: Optional[s
         except sqlite3.OperationalError as exc:
             if own:
                 con.rollback()
-            if "locked" in str(exc).lower() and attempt < 3:
+            if _retryable_operational(exc) and attempt < 3:
                 time.sleep(0.05 * (attempt + 1))
                 continue
             out["reason"] = f"database_busy: {exc}"
@@ -1119,6 +1165,8 @@ def set_project_auto_thread(store: Any, path: str, enabled: bool) -> Dict[str, A
     to carry it; no thread is).  It never settles an unconfirmed relocation,
     and it fails -- writing nothing -- for a directory that cannot be anchored.
     """
+    if not os.path.isdir(str(path)):
+        return {"status": "failed", "reason": "directory_not_anchored"}
     init_project_schema(store)
     if enabled:
         res = ensure_default_project_thread(store, path, repo_root=path,
@@ -1145,7 +1193,7 @@ def set_project_auto_thread(store: Any, path: str, enabled: bool) -> Dict[str, A
         # the user excluded; giving the directory its project identity (and
         # nothing else) is what carries it.
         anchors = res.get("anchors") or collect_anchors(path)
-        if anchors.get("ino") is None:
+        if not anchors.get("is_dir") or anchors.get("ino") is None:
             return {"status": "failed", "reason": "directory_not_anchored"}
     retired = None
     con = store.con
@@ -1200,7 +1248,7 @@ _UNSPECIAL_SKIP = ("auto_project_thread_disabled", "directory_not_anchored",
                    "anchor_collection_failed", "schema_unavailable")
 
 _NOT_A_PROJECT = ("filesystem_root", "home_directory", "temporary_directory",
-                  "system_directory")
+                  "system_directory", "not_a_directory")
 
 
 def explain_skipped_default_thread(reason: Any) -> tuple:

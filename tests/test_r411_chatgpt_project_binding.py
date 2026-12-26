@@ -240,6 +240,68 @@ def test_view_unbind_rebind_correction_and_wrong_pin_never_delivers(world, capsy
         s.close()
 
 
+def test_l1_unbind_then_new_thread_is_a_new_project_contract(world):
+    """L1 (R41.1 Phase E): after `project unbind`, the directory resolves to
+    nothing and every row is kept.  A new explicit thread created at that same
+    path is therefore a new project -- unbind is not silently undone by
+    creation -- while the old project's thread, members and history stay
+    intact and a later `project bind` restores the old project.
+    """
+    w = world
+    repo = w["iso"] / "l1-repo"
+    t_old = _make_explicit_thread(w, repo, "antigravity", "ag-l1", "l1OldMarker")
+    s = Store(w["db"])
+    try:
+        old_pid = s.thread_get(t_old)["project_id"]
+        assert old_pid
+        assert s.thread_member_ids(t_old) == ["antigravity:ag-l1"]
+    finally:
+        s.close()
+
+    assert cli_main(["--db", str(w["db"]), "project", "unbind",
+                     "--path", str(repo)]) == 0
+    s = Store(w["db"])
+    try:
+        assert pid.resolve_project(s, str(repo), allow_auto_alias=False)[
+            "project_id"] is None
+        # soft-deactivated, never deleted; old thread untouched
+        assert s.q("SELECT COUNT(*) AS n FROM project_aliases WHERE active=0 "
+                   "AND path_key=?", (pid.norm_key(str(repo)),))[0]["n"] >= 1
+        assert s.thread_get(t_old)["project_id"] == old_pid
+        assert s.thread_get(t_old)["status"] == "active"
+        assert s.thread_member_ids(t_old) == ["antigravity:ag-l1"]
+        # the new explicit thread at the same directory is a new project
+        t_new = s.thread_create(repo_root=str(repo), title="after unbind",
+                                goal="new task")
+        s.con.commit()
+        new_pid = s.thread_get(t_new)["project_id"]
+        assert new_pid and new_pid != old_pid
+        res = pid.resolve_project(s, str(repo), allow_auto_alias=False)
+        assert res["status"] == "matched" and res["project_id"] == new_pid, res
+        owners = {r["project_id"] for r in s.q(
+            "SELECT project_id FROM project_aliases WHERE active=1 AND path_key=?",
+            (pid.norm_key(str(repo)),))}
+        assert owners == {new_pid}, owners
+        assert s.thread_member_ids(t_old) == ["antigravity:ag-l1"]
+    finally:
+        s.close()
+
+    # re-binding the old project corrects the directory back to it; the new
+    # thread/project is kept, not deleted
+    assert cli_main(["--db", str(w["db"]), "project", "bind",
+                     "--path", str(repo), "--project", old_pid]) == 0
+    s = Store(w["db"])
+    try:
+        res2 = pid.resolve_project(s, str(repo), allow_auto_alias=False)
+        assert res2["status"] == "matched" and res2["project_id"] == old_pid, res2
+        assert res2["bound_thread_id"] is None
+        assert s.thread_get(t_old)["project_id"] == old_pid
+        assert s.thread_get(t_new) is not None
+        assert s.thread_member_ids(t_old) == ["antigravity:ag-l1"]
+    finally:
+        s.close()
+
+
 def test_bind_to_nonexistent_project_id_fails_without_phantom_project(world):
     w = world
     d = _chatgpt_dir(w, "g-p-" + "6" * 32, "typo-test")
