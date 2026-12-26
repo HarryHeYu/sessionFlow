@@ -74,6 +74,32 @@ def _event_key(ev: Dict[str, Any]) -> tuple:
     return (int(seq) if seq is not None else -1, int(ev.get("id") or 0))
 
 
+def event_after_boundary(ev: Dict[str, Any], boundary: Dict[str, Any]) -> bool:
+    """Whether ``ev`` lies after a session boundary in ``frontier``.
+
+    R41/C6: SQLite rowids (``events.id``) are reassigned by non-Codex DELETE+INSERT
+    re-indexing. Comparing ``(seq, id)`` against ``max_event_id`` therefore marks
+    an unchanged ``seq == max_seq`` row as "new" whenever its new rowid exceeds an
+    old rowid from another session. When both sides carry a non-negative logical
+    ``seq``, compare by ``seq`` alone; only NULL/legacy boundaries fall back to
+    the historical ``(seq, id)`` tuple rule.
+    """
+    try:
+        cut_seq = int(boundary.get("max_seq", -1))
+    except (TypeError, ValueError):
+        cut_seq = -1
+    if ev.get("seq") is not None and cut_seq >= 0:
+        try:
+            return int(ev["seq"]) > cut_seq
+        except (TypeError, ValueError):
+            pass
+    try:
+        max_id = int(boundary.get("max_event_id") or 0)
+    except (TypeError, ValueError):
+        max_id = 0
+    return _event_key(ev) > (cut_seq, max_id)
+
+
 def collect_delta_events(store: Store, thread_id: str,
                          frontier: Optional[Dict[str, Any]] = None
                          ) -> List[Dict[str, Any]]:
@@ -112,7 +138,7 @@ def collect_delta_events(store: Store, thread_id: str,
             out.extend(rows)
             continue
         for ev in rows:
-            if _event_key(ev) > cut:
+            if event_after_boundary(ev, boundary):
                 out.append(ev)
     return out
 

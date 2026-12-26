@@ -34,6 +34,28 @@ import time
 from pathlib import Path
 from typing import Any, Dict, Optional, Tuple
 
+def _prefer_own_voyager_tree() -> None:
+    """Ensure this script imports its OWN sibling ``voyager`` package (R41/C9)."""
+    own_root = str(Path(__file__).resolve().parent.parent.parent)
+    own_pkg = Path(own_root).resolve() / "voyager"
+    cached = sys.modules.get("voyager")
+    cached_file = getattr(cached, "__file__", None) if cached is not None else None
+    if cached_file:
+        try:
+            cached_pkg = Path(cached_file).resolve().parent
+        except Exception:
+            cached_pkg = None
+        if cached_pkg is not None and cached_pkg != own_pkg:
+            for _n in [n for n in list(sys.modules)
+                       if n == "voyager" or n.startswith("voyager.")]:
+                sys.modules.pop(_n, None)
+    while own_root in sys.path:
+        sys.path.remove(own_root)
+    sys.path.insert(0, own_root)
+
+
+_prefer_own_voyager_tree()
+
 try:
     from voyager.continuity import CONTEXT_FORMAT_TIERED
     from voyager.integrations.hook_payload import (
@@ -176,7 +198,10 @@ def handle_codex_session_start(
     # Record evidence that the hook fired. This code executing *is* the proof
     # that Codex fired its SessionStart hook; the chain id ties the later
     # resolution back to this session.
-    correlation_id = begin_hook("codex", cwd=cwd, native_session_id=session_id)
+    try:
+        correlation_id = begin_hook("codex", cwd=cwd, native_session_id=session_id)
+    except Exception:
+        correlation_id = None
 
     try:
         result = startup_continuity(
@@ -196,7 +221,10 @@ def handle_codex_session_start(
         return {"status": "error", "message": str(e)}
 
     # Record what the continuity core produced for this chain.
-    note_result("codex", correlation_id, result, native_session_id=session_id)
+    try:
+        note_result("codex", correlation_id, result, native_session_id=session_id)
+    except Exception:
+        pass
 
     if not result.continuity_available or not result.context:
         out = {
@@ -205,6 +233,9 @@ def handle_codex_session_start(
             "continuity_info": {
                 "context_source": getattr(result, "context_source", None),
                 "recommended_action": getattr(result, "recommended_action", None),
+                # Same field the shared classifier reports: why there is
+                # nothing to continue here.
+                "reason": getattr(result, "auto_attach_reason", None),
             },
             "_verification_correlation_id": correlation_id,  # Internal metadata for emit()
         }
@@ -252,7 +283,8 @@ def emit(result: Dict[str, Any]) -> int:
     """
     try:
         if result.get("status") == "context_ready" and result.get("context"):
-            context, spilled = cap_tiered_with_note(result["context"], "codex")
+            raw_ctx = result["context"].encode("utf-8", "replace").decode("utf-8")
+            context, spilled = cap_tiered_with_note(raw_ctx, "codex")
             nbytes = len(context.encode("utf-8"))
             # Get correlation_id from handler's internal metadata field
             correlation_id = result.get("_verification_correlation_id")

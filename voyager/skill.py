@@ -1051,6 +1051,14 @@ def check_integration_status(providers: Optional[List[str]] = None,
                 and checks.get("voyager_entry_present")
                 and checks.get("command_uses_entrypoint"))
             status["hook"]["command"] = hook_verify.get("command")
+            # R41/C10: an entry whose matcher misses resume/clear/compact reaches
+            # the session only at startup.  The hook IS registered, so the letter
+            # stands; the warning says what is wrong and how to repair it.
+            if (status["hook"]["registered"]
+                    and checks.get("matcher_reaches_required_sources") is False):
+                status["hook"]["matcher"] = hook_verify.get("matcher")
+                status["hook"]["warning"] = "; ".join(
+                    hook_verify.get("next_steps") or [])
         elif provider == "grok":
             from .integrations.grok import GrokIntegration
 

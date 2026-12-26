@@ -343,16 +343,24 @@ def _detect_claude_capabilities(home: Path) -> ProviderCapabilities:
 
     hook_status = ClaudeIntegration(home=home).verify()
     hook_registered = bool(hook_status["verified"])
+    hook_present = bool(hook_status["checks"].get("voyager_entry_present"))
 
     # The platform ceiling is a native session-start hook.  Whether one is
     # configured here, and whether it has been observed firing, are separate
     # facts carried by `config_valid` / `hook_invoked` below.
     max_level = ZeroTouchLevel.SESSION_START_ZERO_TOUCH
+    if hook_registered:
+        hook_note = "Voyager hook registered in ~/.claude/settings.json"
+    elif hook_present:
+        # Registered but not reaching resume/clear/compact (R41/C10): say so
+        # rather than "not registered".
+        hook_note = ("Voyager hook entry is present but incomplete: "
+                     + "; ".join(hook_status.get("next_steps") or []))
+    else:
+        hook_note = "No Voyager hook registered - run `voyager integrate install claude`"
     notes = [
         "Native SessionStart hooks are supported and Voyager ships a handler",
-        ("Voyager hook registered in ~/.claude/settings.json"
-         if hook_registered else
-         "No Voyager hook registered - run `voyager integrate install claude`"),
+        hook_note,
         "Hook installation is detectable here; historical live invocation is not "
         "persisted by this detector",
     ]

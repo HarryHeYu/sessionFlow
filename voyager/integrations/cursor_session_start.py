@@ -34,6 +34,28 @@ import time
 from pathlib import Path
 from typing import Any, Dict, List, Optional
 
+def _prefer_own_voyager_tree() -> None:
+    """Ensure this script imports its OWN sibling ``voyager`` package (R41/C9)."""
+    own_root = str(Path(__file__).resolve().parent.parent.parent)
+    own_pkg = Path(own_root).resolve() / "voyager"
+    cached = sys.modules.get("voyager")
+    cached_file = getattr(cached, "__file__", None) if cached is not None else None
+    if cached_file:
+        try:
+            cached_pkg = Path(cached_file).resolve().parent
+        except Exception:
+            cached_pkg = None
+        if cached_pkg is not None and cached_pkg != own_pkg:
+            for _n in [n for n in list(sys.modules)
+                       if n == "voyager" or n.startswith("voyager.")]:
+                sys.modules.pop(_n, None)
+    while own_root in sys.path:
+        sys.path.remove(own_root)
+    sys.path.insert(0, own_root)
+
+
+_prefer_own_voyager_tree()
+
 try:
     from voyager.continuity import CONTEXT_FORMAT_TIERED
     from voyager.integrations.hook_payload import (

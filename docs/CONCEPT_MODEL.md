@@ -171,7 +171,7 @@ Native Resume ──uses──▶ Provider capability + an intact Source   (not 
 | Session is backed by Source | `sources` table; `(provider, path, sid)` | `tests/test_scan_consistency.py` |
 | Session contains Event | `events`, `event_fts` | `tests/test_store.py`, `tests/test_search.py` |
 | WorkThread groups Sessions | `threads`, `thread_sessions` | `tests/test_threads.py` |
-| WorkThread is resolved, never guessed | `auto.resolve_work_thread` | `tests/test_auto.py` |
+| Which explicit WorkThread is meant is resolved, never guessed; a default project thread stands in only under the user's authorization and only when no explicit thread is in scope | `auto.resolve_work_thread`, `project_identity.partition_threads_by_origin` | `tests/test_auto.py`, `tests/test_r41_default_project_thread.py` |
 | WorkThread carries explicit current state | `checkpoints.state_json`, `voyager/checkpoint_state.py` | `tests/test_workthread_state.py` |
 | Bundle synthesises session evidence | `continuity.handoff_thread` | `tests/test_continuity.py` |
 | Handoff transfers context | `continuity.handoff_thread` (one engine) | `tests/test_continuity.py` |

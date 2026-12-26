@@ -848,6 +848,9 @@ def cmd_integrate_status(args) -> int:
         auto = "Y" if r.get("auto_attach") else "N"
 
         print(f"{r['installed']:<15} {skill_y:<8} {mcp_reg:<10} {start_stat:<10} {auto:<6}")
+        hook_warning = (r.get("hook") or {}).get("warning")
+        if hook_warning:
+            print(f"  ! {r['installed']}: {hook_warning}")
 
     # Add notes section
     print("\nLegend:")
@@ -2295,6 +2298,140 @@ def _print_lease(store: Store, tid: str) -> None:
             holder, _time.time() - (lease["heartbeat_at"] or 0)))
 
 
+def cmd_project(args) -> int:
+    """`voyager project`: project identity, relocation, default-thread switches.
+
+    ``status`` is read-only.  ``confirm``/``bind`` are the user's say-so that a
+    directory is a known project (the only thing that settles a cross-volume
+    non-Git move).  ``continuity`` holds the experimental default project
+    thread's authorization: off unless the user turns it on, globally once or
+    per project, and per project it can be turned back off.
+    """
+    import json as _json
+    from . import project_identity as pid
+
+    action = args.project_cmd
+    cwd = getattr(args, "cwd", None) or os.getcwd()
+    sub = getattr(args, "continuity_cmd", None)
+    read_only = action == "status" or (action == "continuity" and sub == "status")
+    store = open_read(args.db) if read_only else Store(args.db)
+    try:
+        if action == "status":
+            res = pid.resolve_project(store, cwd, allow_auto_alias=False,
+                                      init_schema=False)
+            defaults = []
+            if res.get("project_id"):
+                defaults = store.q(
+                    "SELECT id, status, title FROM threads WHERE project_id=? "
+                    "AND origin='project' ORDER BY created_at", (res["project_id"],))
+            threads = store.q(
+                "SELECT id, status, origin, title FROM threads WHERE project_id=? "
+                "ORDER BY updated_at DESC", (res.get("project_id"),)) \
+                if res.get("project_id") else []
+            out = {
+                "cwd": cwd,
+                "project": {k: res.get(k) for k in ("status", "project_id",
+                                                      "match_kind", "reason",
+                                                      "requires_confirmation")},
+                "candidates": res.get("candidate_project_ids") or [],
+                "threads": [dict(t) for t in threads],
+                "default_project_thread": [dict(d) for d in defaults],
+                "continuity": {
+                    "global": pid.global_auto_thread_enabled(store),
+                    "project": pid.project_auto_thread_setting(store, res.get("project_id")),
+                },
+                "eligible": pid.default_thread_eligibility(
+                    cwd, res.get("anchors") or {})[1],
+            }
+            if getattr(args, "json", False):
+                print(_json.dumps(out, indent=2, ensure_ascii=False, default=str))
+                return 0
+            p = out["project"]
+            print("project:   {0}".format(p["project_id"] or "(none)"))
+            print("matched by:{0}{1}".format(
+                " " + str(p["match_kind"]) if p["project_id"] else "",
+                "  [" + str(p["reason"]) + "]" if p["reason"] else ""))
+            if p["status"] == "needs_confirmation":
+                print("candidates: {0}".format(", ".join(out["candidates"])))
+                print("this looks like a moved project; confirm it with: "
+                      "voyager project confirm --path \"{0}\" --project <id> "
+                      "(or --thread <id>)".format(cwd))
+            for t in out["threads"]:
+                kind = "default project thread" if t["origin"] == "project" else "explicit"
+                print("thread:    {0} [{1}] ({2}) {3}".format(
+                    t["id"], t["status"], kind, (t["title"] or "")[:60]))
+            c = out["continuity"]
+            print("continuity: global {0}; project {1}; directory: {2}".format(
+                "on" if c["global"] else "off",
+                c["project"] or "follows global", out["eligible"]))
+            if pid.explain_skipped_default_thread(out["eligible"])[1] == "bind_project_directory":
+                # e.g. a Codex ChatGPT Project: its sessions run from a folder
+                # inside .codex, not from the user's project folder.
+                print("note: this is a provider's own state directory, so no default "
+                      "project thread is made here. If a project's sessions run "
+                      "from it, join it to that project once:\n"
+                      "  voyager project bind --path \"{0}\" --project <project id>".format(cwd))
+            return 0
+
+        if action in ("confirm", "bind"):
+            path = getattr(args, "path", None) or cwd
+            if action == "bind" and not (getattr(args, "thread", None) or getattr(args, "project", None)):
+                print("project bind needs --thread or --project", file=sys.stderr)
+                return 2
+            try:
+                res = pid.confirm_relocation(
+                    store, path, project_id_hint=getattr(args, "project", None),
+                    thread_id=getattr(args, "thread", None))
+            except ValueError as e:
+                print("project {0} failed: {1}".format(action, e), file=sys.stderr)
+                return 1
+            print("project {0}: {1} is now a location of {2}".format(
+                action, path, res["project_id"]))
+            return 0
+
+        if action == "continuity":
+            if sub == "enable":
+                res = pid.set_global_auto_thread(store, True)
+                print("default project threads: ON (global)")
+                print("a project with no explicit WorkThread gets one default "
+                      "thread when an agent first starts in it; explicit "
+                      "threads always take precedence")
+            elif sub == "disable":
+                pid.set_global_auto_thread(store, False)
+                print("default project threads: OFF (global); existing default "
+                      "threads stay (archive them with `voyager thread archive`)")
+            elif sub == "on":
+                res = pid.set_project_auto_thread(store, cwd, True)
+                if res["status"] != "enabled":
+                    print("could not enable: {0}".format(res.get("reason")), file=sys.stderr)
+                    return 1
+                print("project continuity ON for {0}; default thread {1}".format(
+                    cwd, res["thread_id"]))
+            elif sub == "off":
+                res = pid.set_project_auto_thread(store, cwd, False)
+                if res["status"] != "disabled":
+                    print("could not disable: {0}".format(res.get("reason")),
+                          file=sys.stderr)
+                    return 1
+                print("project continuity OFF for {0} (project {1}){2}".format(
+                    cwd, res["project_id"],
+                    "; archived default thread " + res["retired_thread"]
+                    if res.get("retired_thread") else ""))
+            else:  # status
+                res = pid.resolve_project(store, cwd, allow_auto_alias=False,
+                                          init_schema=False)
+                setting = pid.project_auto_thread_setting(store, res.get("project_id"))
+                print("global: {0}".format("on" if pid.global_auto_thread_enabled(store) else "off"))
+                print("project: {0}".format(setting or "follows global"))
+                return 0
+            return 0
+
+        print("unknown project action: {0}".format(action), file=sys.stderr)
+        return 2
+    finally:
+        store.close()
+
+
 def cmd_thread(args) -> int:
     action = args.thread_cmd
     # Read-only thread surfaces must honour the same guarantee as every other
@@ -2312,8 +2449,9 @@ def cmd_thread(args) -> int:
             print("no {0} threads".format(status))
             return 0
         for t in rows:
-            print("{0}  [{1}]  members:{2}  repo: {3}".format(
-                t["id"], t["status"], t["members"], t["repo_root"] or "?"))
+            origin = "  (default project thread)" if t["origin"] == "project" else ""
+            print("{0}  [{1}]  members:{2}  repo: {3}{4}".format(
+                t["id"], t["status"], t["members"], t["repo_root"] or "?", origin))
             print("    " + (t["title"] or "")[:100])
         return 0
     if action == "timeline":
@@ -3037,6 +3175,42 @@ def build_parser() -> argparse.ArgumentParser:
                     help="directory for the default bundle instead of "
                          "~/.voyager/bundles/ (an explicit --output wins)")
     sp.set_defaults(func=cmd_switch)
+
+    prj_sp = sub.add_parser(
+        "project", help="Project Identity: status / confirm / bind / continuity")
+    prj_sub = prj_sp.add_subparsers(dest="project_cmd")
+    prj_p = prj_sub.add_parser(
+        "status", parents=[common],
+        help="which project this directory is, and its threads")
+    prj_p.add_argument("--cwd", help="directory to inspect (default: current directory)")
+    prj_p.add_argument("--json", action="store_true")
+    for prj_name, prj_help in (
+            ("confirm", "confirm that a directory continues a known project "
+                        "(the only thing that settles a cross-volume non-Git move)"),
+            ("bind", "bind a directory to a WorkThread or a project")):
+        prj_p = prj_sub.add_parser(prj_name, parents=[common], help=prj_help)
+        prj_p.add_argument("--path", help="directory (default: current directory)")
+        prj_p.add_argument("--thread", help="WorkThread the directory belongs to")
+        prj_p.add_argument("--project", help="project id")
+    prj_p = prj_sub.add_parser(
+        "continuity",
+        help="default project thread (experimental, off by default): a project "
+             "with no explicit WorkThread gets one when an agent first starts "
+             "in it; explicit threads always take precedence", parents=[common])
+    prj_csub = prj_p.add_subparsers(dest="continuity_cmd")
+    prj_csub.add_parser("enable", parents=[common],
+                        help="turn on globally (one-time authorization)")
+    prj_csub.add_parser("disable", parents=[common],
+                        help="turn off globally (existing default threads stay)")
+    prj_c = prj_csub.add_parser("status", parents=[common],
+                               help="show the global and the project setting")
+    prj_c.add_argument("--cwd", help="project directory (default: current directory)")
+    for prj_name, prj_help in (
+            ("on", "turn on for this project and make sure its default thread exists"),
+            ("off", "turn off for this project and archive its default thread")):
+        prj_c = prj_csub.add_parser(prj_name, parents=[common], help=prj_help)
+        prj_c.add_argument("--cwd", help="project directory (default: current directory)")
+    prj_sp.set_defaults(func=cmd_project)
 
     sp = sub.add_parser("thread", help="WorkThread: list/show/create/attach/close/unlock")
     tsub = sp.add_subparsers(dest="thread_cmd", required=True)

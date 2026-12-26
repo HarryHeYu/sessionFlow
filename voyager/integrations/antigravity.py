@@ -74,6 +74,15 @@ class AntigravityIntegration:
                 "command": cmd,
                 "timeout": 30,
             }],
+            # R41/C2: without PreInvocation registered, later turns of an open
+            # Antigravity conversation never receive other agents' new work.
+            # The handler deduplicates invocationNum=0 (120s stamp) and only
+            # emits undelivered receiver deltas on later turns.
+            "PreInvocation": [{
+                "type": "command",
+                "command": cmd,
+                "timeout": 30,
+            }],
         }
         bak = write_json_atomic(self.settings_file, cfg)
         return {

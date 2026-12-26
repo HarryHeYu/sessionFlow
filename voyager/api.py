@@ -27,6 +27,7 @@ than growing a second pipeline here.
 from __future__ import annotations
 
 import json
+import os
 import sys
 from pathlib import Path
 from typing import Any, Dict, List, Optional
@@ -379,8 +380,33 @@ def _resolve_thread(store: Store, repo: Optional[str] = None,
     import graph as thin as it was.
     """
     from .auto import resolve_work_thread
+    # R41: a real directory also brings its verified project into scope, so
+    # a moved project resolves here as it does for the session-start hook.
+    # Read-only: no schema work, no alias written.
+    project_id = None
+    if repo and not thread_id and os.path.isdir(repo):
+        try:
+            from . import project_identity as _pid
+            res = _pid.resolve_project(store, repo, allow_auto_alias=False,
+                                       init_schema=False)
+            project_id = res.get("project_id") if res.get("status") == "matched" else None
+        except Exception:
+            project_id = None
     return resolve_work_thread(store, repo=repo, thread_id=thread_id,
-                               repo_strict=repo_strict)
+                               repo_strict=repo_strict, project_id=project_id)
+
+
+def _maybe_default_project_thread(store: Store, repo: Optional[str]) -> None:
+    """Never raises; see :func:`voyager.project_identity.ensure_default_project_thread`."""
+    if not repo or not os.path.isdir(repo):
+        return
+    try:
+        from . import project_identity as _pid
+        from .adapters.base import git_info
+        _pid.ensure_default_project_thread(
+            store, repo, repo_root=git_info(repo).get("repo_root") or repo)
+    except Exception:
+        pass
 
 
 def _newest_thread_for_repo(store: Store, repo: Optional[str]):
@@ -644,6 +670,11 @@ def continue_context(db: Optional[Path] = None,
     try:
         refs = list(session_refs or [])
         if not refs:
+            # R41: a caller that named a directory may establish the project's
+            # default thread exactly as the session-start hook does -- and only
+            # under the same prior authorization.  An unscoped or read-only
+            # call never creates anything.
+            _maybe_default_project_thread(store, repo)
             resolved = _resolve_thread(store, repo=repo, thread_id=thread_id,
                                        repo_strict=True)
             if resolved["not_found"]:

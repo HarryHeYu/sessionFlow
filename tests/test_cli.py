@@ -344,7 +344,9 @@ def test_integrate_install_registers_native_hook(tmp_path, capsys):
     cfg = json.loads((home / ".claude/settings.json").read_text(encoding="utf-8"))
     entries = cfg["hooks"]["SessionStart"]
     assert len(entries) == 1
-    assert entries[0]["matcher"] == "startup"
+    # R41/C10: the matcher must also fire on resume/clear/compact, or the
+    # context silently stops refreshing after the first compact.
+    assert entries[0]["matcher"] == "startup|resume|clear|compact"
     assert entries[0]["hooks"][0]["type"] == "command"
 
 

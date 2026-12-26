@@ -62,10 +62,14 @@ def resolve_pending_attaches(store: Store, now: Optional[float] = None,
     - if the pending carries a `native_session_id`, the session's native id must
       equal it (identity match)
     - exactly one such candidate exists (0 → keep waiting; >1 → AMBIGUOUS)
+    - no pending of ANOTHER thread also claims the session
 
     A pending recorded by a native session start carries a native id, so it
     matches by identity; one recorded by a switch launch does not, and falls
-    back to the uniqueness rule. A pending past its TTL is marked stale.
+    back to the uniqueness rule. Several slots of the SAME thread claiming one
+    session is one intent seen twice (a handoff slot beside the launch's own
+    native slot): the session attaches once and every claiming slot closes.
+    A pending past its TTL is marked stale.
     Returns a stats dict; every auto-attach is written to the continuity audit
     log.
     """
@@ -77,6 +81,7 @@ def resolve_pending_attaches(store: Store, now: Optional[float] = None,
 
     claims: Dict[str, List[Dict[str, Any]]] = {}   # session sid -> pendings
     plans: List[Tuple[Any, List[Any]]] = []
+    settled: set = set()        # rids closed alongside an earlier attach
 
     for pend in open_rows:
         stats["checked"] = stats.get("checked", 0) + 0
@@ -89,42 +94,72 @@ def resolve_pending_attaches(store: Store, now: Optional[float] = None,
         repo_ref = pend["repo_root"] or pend["cwd"]
         # A recorder that already knew the native session id (a native session
         # start does; a switch launch does not) narrows the match to that exact
-        # session. `provider` + `native_id` is unique, so this removes the
-        # reliance on the "exactly one candidate" heuristic without loosening
-        # any of the safety conditions below.
+        # session. `provider` + `native_id` is unique, so identity match does
+        # NOT depend on wall-clock birth-time slack or non-NULL adapter cwd
+        # (Antigravity's adapter legitimately stores cwd=NULL).
         expected_native = pend["native_session_id"]
         cands = []
-        for s in store.q(
-            """SELECT * FROM sessions
-               WHERE provider=?
-                 AND id NOT IN (SELECT session_id FROM thread_sessions)
-                 AND COALESCE(started_at, updated_at, 0) >= ?""",
-            (pend["provider"], launched - LAUNCH_TIME_SLACK),
-        ):
-            if expected_native and s["native_id"] != expected_native:
-                continue
-            if repo_ref and same_repo_loose(
-                    s["repo_root"] or s["cwd"] or "", repo_ref):
-                cands.append(s)
+        if expected_native:
+            cands = list(store.q(
+                """SELECT * FROM sessions
+                   WHERE provider=? AND native_id=?
+                     AND id NOT IN (SELECT session_id FROM thread_sessions)""",
+                (pend["provider"], expected_native),
+            ))
+        else:
+            # Without an exact native id, path scope is a WRITE-authorizing
+            # filter: strict same_repo only — same_repo_loose substring matching
+            # must never attach a sibling directory (e.g. app-backup -> app).
+            for s in store.q(
+                """SELECT * FROM sessions
+                   WHERE provider=?
+                     AND id NOT IN (SELECT session_id FROM thread_sessions)
+                     AND COALESCE(started_at, updated_at, 0) >= ?""",
+                (pend["provider"], launched - LAUNCH_TIME_SLACK),
+            ):
+                if repo_ref and same_repo(
+                        s["repo_root"] or s["cwd"] or "", repo_ref):
+                    cands.append(s)
         plans.append((pend, cands))
         for c in cands:
             claims.setdefault(c["id"], []).append(pend)
 
     for pend, cands in plans:
-        # cross-pending conflict: a session claimed by more than one
-        # pending must not be silently attached to either
+        if pend["rid"] in settled:
+            continue
+        # cross-pending conflict: a session that pendings of more than one
+        # thread claim must not be silently attached to either.  Claimants of
+        # a single thread agree on the answer, so they are not a conflict.
         cands = [c for c in cands
-                 if len(claims.get(c["id"], [])) == 1]
+                 if len({p["thread_id"] for p in claims.get(c["id"], [])}) == 1]
         if len(cands) == 1:
             c = cands[0]
             # R20/C5: one transaction, not two commits.  A crash between the
             # old calls left an open pending row pointing at an attached
             # session, and the candidate query excludes attached sessions, so
             # the record was unrecoverable until TTL expiry.
+            siblings = [p["rid"] for p in claims.get(c["id"], [])
+                        if p["rid"] != pend["rid"]]
             if not store.thread_attach_resolve_pending(
-                    pend["thread_id"], c["id"], pend["rid"]):
+                    pend["thread_id"], c["id"], pend["rid"],
+                    also_resolve=siblings):
                 stats["open"] += 1
                 continue
+            settled.update(siblings)
+            # Backfill NULL cwd/repo_root from the hook's authoritative cwd when
+            # the adapter indexed this exact native session without a cwd (C3).
+            expected_native = pend["native_session_id"]
+            repo_ref = pend["repo_root"] or pend["cwd"]
+            if expected_native and (not c["repo_root"] or not c["cwd"]) and repo_ref:
+                try:
+                    store.con.execute(
+                        "UPDATE sessions SET repo_root=COALESCE(repo_root, ?), "
+                        "cwd=COALESCE(cwd, ?) WHERE id=?",
+                        (pend["repo_root"] or repo_ref,
+                         pend["cwd"] or pend["repo_root"] or repo_ref, c["id"]))
+                    store.con.commit()
+                except Exception:
+                    pass
             # Evidence for the *second* half of the lifecycle.  The hook opened a
             # chain when the provider started; the resolution happens here, in a
             # scan, so the chain is recovered from the session id.  Without this
@@ -163,13 +198,19 @@ MAX_THREAD_CANDIDATES = 20
 
 def resolve_work_thread(store: Store, repo: Optional[str] = None,
                         thread_id: Optional[str] = None,
-                        *, repo_strict: bool = False) -> Dict[str, Any]:
+                        *, repo_strict: bool = False,
+                        project_id: Optional[str] = None) -> Dict[str, Any]:
     """Which WorkThread is the current work for this repo?  The one answer.
 
     Recency may suggest a **default**; it never establishes **intent**.  This is
     the single resolver behind ``discover_continuity`` (the session-start and MCP
     surface), ``api.current_work`` and ``api.continue_context``, so those three
     cannot drift into three different answers to the same question.
+
+    ``project_id`` (R41) adds the threads of a verified project to the scope,
+    so a moved project still resolves where its old path no longer matches.
+    A *default project thread* (created with the user's authorization when a
+    project had no thread) is used only when no explicit thread is in scope.
 
     Returns a dict with:
 
@@ -233,7 +274,15 @@ def resolve_work_thread(store: Store, repo: Optional[str] = None,
                 "not_found": False, "out_of_scope": out_of_scope}
 
     cands = [t for t in store.thread_list("active")
-             if not repo or (t["repo_root"] and match(t["repo_root"], repo))]
+             if not repo or (t["repo_root"] and match(t["repo_root"], repo)
+                             and _thread_still_owns_path(store, t))
+             or (project_id and t["project_id"] == project_id)]
+    # R41/I2: a default project thread is the fallback for a project without an
+    # explicit thread and never competes with one.
+    from .project_identity import partition_threads_by_origin
+    explicit, default = partition_threads_by_origin(cands)
+    cands = explicit or default
+    origin = "explicit" if explicit else "project"
     cands.sort(key=lambda t: (t["updated_at"] or 0, t["id"] or ""), reverse=True)
     truncated = len(cands) > MAX_THREAD_CANDIDATES
     shown = cands[:MAX_THREAD_CANDIDATES]
@@ -245,11 +294,26 @@ def resolve_work_thread(store: Store, repo: Optional[str] = None,
     if len(cands) == 1:
         return {"status": "success", "thread": _row(cands[0]),
                 "candidates": [_cand(cands[0])], "candidates_truncated": False,
-                "explicit": False, "not_found": False, "out_of_scope": False}
+                "explicit": False, "not_found": False, "out_of_scope": False,
+                "origin": origin}
     return {"status": "ambiguous", "thread": _row(cands[0]),
             "candidates": [_cand(t) for t in shown],
             "candidates_truncated": truncated, "explicit": False,
-            "not_found": False, "out_of_scope": False}
+            "not_found": False, "out_of_scope": False, "origin": origin}
+
+
+def _thread_still_owns_path(store: Store, t: Any) -> bool:
+    """A string-path match must not hand a thread to whatever new project later
+    occupies its old directory (D15).  Threads without an anchor keep the
+    path-only rule they always had."""
+    d = dict(t)
+    if not d.get("project_id"):
+        return True
+    try:
+        from .project_identity import project_path_still_matches
+        return project_path_still_matches(store, d["project_id"], d["repo_root"])
+    except Exception:
+        return True
 
 
 def discover_continuity(store: Store, cwd: Optional[str] = None,
@@ -257,7 +321,8 @@ def discover_continuity(store: Store, cwd: Optional[str] = None,
                         native_session_id: Optional[str] = None,
                         thread_id: Optional[str] = None,
                         repo: Optional[str] = None,
-                        repo_strict: bool = False) -> Dict[str, Any]:
+                        repo_strict: bool = False,
+                        create_default_project_thread: bool = False) -> Dict[str, Any]:
     """Deterministic continuity lookup for "I'm an agent, sitting in this
     repo — is there work to continue?".
 
@@ -265,6 +330,13 @@ def discover_continuity(store: Store, cwd: Optional[str] = None,
     WorkThread (via cwd git toplevel) → cwd fallback. No silent
     multi-signal clustering: if there is no persisted WorkThread, the
     answer is continuity_available=False.
+
+    R41: the project's verified identity extends the scope (a moved project
+    still resolves), and a *default project thread* may stand in when the
+    project has no explicit thread.  It is created only where the caller
+    explicitly asks (``create_default_project_thread`` with a ``cwd``) and
+    only under the user's prior authorization; a read-only lookup never
+    creates anything.
 
     SECURITY INVARIANT: multiple active WorkThreads in same repo → AMBIGUOUS.
     Never silently pick one by updated_at. This prevents accidentally resuming
@@ -277,8 +349,37 @@ def discover_continuity(store: Store, cwd: Optional[str] = None,
                     or (cwd or os.getcwd()).replace("\\", "/"))
 
     # One resolver for the whole codebase: see resolve_work_thread.
+    project: Dict[str, Any] = {}
+    if cwd and not thread_id:
+        try:
+            from . import project_identity as _pid
+            project = _pid.resolve_project(store, cwd, allow_auto_alias=False,
+                                            init_schema=False)
+        except Exception:
+            project = {}
     resolved = resolve_work_thread(store, repo=repo, thread_id=thread_id,
-                                   repo_strict=repo_strict)
+                                   repo_strict=repo_strict,
+                                   project_id=project.get("project_id")
+                                   if project.get("status") == "matched" else None)
+    recommended = "none"
+    if (resolved["status"] == "no_thread" and create_default_project_thread
+            and cwd and not thread_id):
+        made: Dict[str, Any] = {}
+        try:
+            from . import project_identity as _pid
+            made = _pid.ensure_default_project_thread(
+                store, cwd, repo_root=repo, resolved=project or None) or {}
+        except Exception:
+            made = {}
+        if made.get("thread_id"):
+            resolved = resolve_work_thread(store, repo=repo, repo_strict=repo_strict,
+                                           project_id=made.get("project_id"))
+        elif made.get("reason") == "default_thread_retired":
+            recommended = "enable_project_continuity"
+    if (recommended == "none" and resolved["status"] == "no_thread"
+            and project.get("status") == "needs_confirmation"):
+        # The directory looks like a moved project, but only the user can say so.
+        recommended = "confirm_relocation"
 
     result: Dict[str, Any] = {
         "repo_root": repo,
@@ -294,7 +395,10 @@ def discover_continuity(store: Store, cwd: Optional[str] = None,
         "lease_state": {"held": False, "expired": False, "why": "free",
                         "holder": None, "pid": None},
         "pending_attach": [],
-        "recommended_action": "none",
+        "recommended_action": recommended,
+        "origin": resolved.get("origin", "explicit"),
+        "project": ({"id": project.get("project_id"), "status": project.get("status")}
+                    if project else None),
     }
 
     # SECURITY CHECK: multiple active threads = ambiguous
@@ -406,10 +510,14 @@ def get_continuation_context(store: Optional[Store] = None,
             from .scanner import run_scan
             run_scan(store, force=False, quiet=True)
 
+        # A caller that named its directory is asking for continuation there;
+        # that is where a default project thread may be created (R41), never
+        # from a lookup that fell back to the process cwd.
         disc = discover_continuity(store, cwd=cwd, provider=provider,
                                    repo_strict=True,
                                    native_session_id=native_session_id,
-                                   thread_id=thread_id, repo=repo)
+                                   thread_id=thread_id, repo=repo,
+                                   create_default_project_thread=cwd is not None)
         thread = disc.get("active_thread")
         if not thread:
             return {"continuity_available": False, "discovery": disc,

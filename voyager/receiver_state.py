@@ -340,14 +340,25 @@ def _render_delta(thread_id: str, goal: Optional[str],
     return "\n".join(lines)
 
 
+def _utf16_len(text: str) -> int:
+    if text.isascii():
+        return len(text)
+    return len(text) + sum(1 for ch in text if ord(ch) > 0xFFFF)
+
+
 def _session_digests(store: Any, thread_id: str,
                      frontier: Dict[str, Any]) -> Dict[str, str]:
     """Content digest of the delivered event prefix per member session.
 
     Only events inside ``frontier`` boundaries are hashed, so appending new
-    events does not invalidate a delta baseline, whereas amending or
-    re-indexing an already-delivered event's content forces a Full re-delivery.
+    events does not invalidate a delta baseline, whereas amending an
+    already-delivered event's content forces a Full re-delivery.
+
+    R41/C6: hashes stable logical/content fields only — never ``events.id``
+    (rowid changes on non-Codex full-replace re-indexing) and never ``ts`` (a
+    re-parser may recompute timestamps without changing the evidence text).
     """
+    from .delta import event_after_boundary
     out: Dict[str, str] = {}
     known = (frontier.get("sessions") or {})
     # Hash ONLY sessions that belonged to this frontier.  A session attached
@@ -355,27 +366,128 @@ def _session_digests(store: Any, thread_id: str,
     for sid in sorted(known):
         h = hashlib.sha256()
         boundary = known.get(sid)
-        try:
-            cut = (int(boundary.get("max_seq", -1)),
-                   int(boundary.get("max_event_id", 0)))
-        except (AttributeError, TypeError, ValueError):
-            cut = None
-        if cut is not None:
+        if isinstance(boundary, dict):
             rows = store.q(
-                "SELECT id, seq, content, command, tool_output FROM events "
+                "SELECT id, seq, kind, role, content, command, tool_output, "
+                "tool_call_id, exit_code FROM events "
                 "WHERE sid=? ORDER BY (seq IS NULL) ASC, seq ASC, id ASC", (sid,))
+            cut_seq = boundary.get("max_seq", -1)
             for r in rows:
                 d = dict(r)
-                key = (int(d.get("seq")) if d.get("seq") is not None else -1,
-                       int(d.get("id") or 0))
-                if key <= cut:
+                # event_after_boundary tests "after"; invert to select prefix.
+                if not event_after_boundary(d, boundary):
                     h.update(json.dumps([
-                        d.get("id"), d.get("seq"), d.get("content"),
-                        d.get("command"), d.get("tool_output"),
-                    ], ensure_ascii=False).encode("utf-8"))
+                        d.get("seq"), d.get("kind"), d.get("role"),
+                        d.get("content"), d.get("command"),
+                        d.get("tool_output"), d.get("tool_call_id"),
+                        d.get("exit_code"),
+                    ], ensure_ascii=False, default=str).encode("utf-8"))
                     h.update(b"\n")
         out[sid] = h.hexdigest()
     return out
+
+
+def _fit_delivery_to_budget(store: Any, thread_id: str, goal: Optional[str],
+                            base: Optional[Dict[str, Any]], mode: str,
+                            max_chars: int) -> tuple:
+    """Return ``(context, frontier, event_count)`` fitting ``max_chars``.
+
+    Events are taken as an unbroken prefix per member session and the walk stops
+    globally at the first event that would overflow the budget. Because events
+    of each session are visited in ascending ``(seq, id)`` order, advancing each
+    included session's frontier to its last included event can NEVER skip an
+    omitted event — every omitted event remains strictly after the new frontier.
+    """
+    member_ids = list(store.thread_member_ids(thread_id))
+    known = (base or {}).get("sessions") or {}
+    if mode == "full":
+        by_sid: Dict[str, List[Dict[str, Any]]] = {}
+        for sid in member_ids:
+            by_sid[sid] = [dict(r) for r in store.q(
+                "SELECT id, sid, ts, seq, kind, role, content, command, "
+                "tool_output, tool_call_id, file_path, exit_code "
+                "FROM events WHERE sid=? ORDER BY (seq IS NULL) ASC, seq ASC, id ASC",
+                (sid,))]
+        lines = [
+            "## Voyager Continuation (Full — first delivery to this receiver)",
+            "",
+            f"Goal: {goal or '(unspecified)'}",
+            f"Thread: {thread_id}",
+            "",
+            "### Indexed evidence",
+        ]
+        count_idx = None
+    else:
+        evs = collect_delta_events(store, thread_id, frontier=base)
+        by_sid = {sid: [] for sid in member_ids}
+        for ev in evs:
+            by_sid.setdefault(ev.get("sid") or "", []).append(ev)
+        lines = [
+            "## Voyager Continuation Delta (new since THIS receiver's last delivery)",
+            "",
+            f"Goal: {goal or '(unspecified)'}",
+            f"Thread: {thread_id}",
+            "New events delivered: 0 (history this receiver already received is omitted)",
+            "",
+            "### New / not-yet-delivered evidence",
+        ]
+        count_idx = 4
+
+    # Leave headroom for the final count line and event reference suffixes.
+    hard_budget = max(0, int(max_chars) - 128)
+    kept_by_sid: Dict[str, List[Dict[str, Any]]] = {}
+    n_kept = 0
+    overflowed = False
+    for sid in member_ids:
+        for ev in by_sid.get(sid, []):
+            raw = ev.get("content") or ev.get("command") or ev.get("file_path") or ""
+            tag = (" [newly attached session history]"
+                   if (mode == "delta" and (ev.get("sid") or "") not in known) else "")
+            line = f"- [{ev.get('kind')}] {raw} [{ev.get('sid')}{event_ref(ev)}]{tag}"
+            candidate = "\n".join(lines + [line])
+            if _utf16_len(candidate) > hard_budget:
+                overflowed = True
+                break
+            lines.append(line)
+            kept_by_sid.setdefault(sid, []).append(ev)
+            n_kept += 1
+        if overflowed:
+            break
+
+    if count_idx is not None:
+        lines[count_idx] = (
+            f"New events delivered: {n_kept} "
+            "(history this receiver already received is omitted)")
+
+    if n_kept == 0:
+        return None, base, 0
+
+    if base is None:
+        partial_sessions: Dict[str, Any] = {}
+    else:
+        partial_sessions = {
+            k: dict(v) for k, v in ((base.get("sessions") or {}).items())
+            if isinstance(v, dict)
+        }
+    for sid, kept in kept_by_sid.items():
+        last_ev = kept[-1]
+        partial_sessions[sid] = {
+            "max_seq": int(last_ev["seq"]) if last_ev.get("seq") is not None else -1,
+            "max_event_id": int(last_ev.get("id") or 0),
+            "max_ts": float(last_ev["ts"]) if last_ev.get("ts") is not None else None,
+        }
+    partial: Dict[str, Any] = {
+        "version": base.get("version", 1) if base else 1,
+        "sessions": partial_sessions,
+        "thread_events": dict(base.get("thread_events") or {}) if base else {},
+    }
+    partial["session_digest"] = _session_digests(store, thread_id, partial)
+    ctx = "\n".join(lines)
+    if _utf16_len(ctx) > max_chars:
+        # Pathological single oversized header/event_ref line: refuse to emit
+        # something that cannot fit rather than advance an unproven frontier.
+        return None, base, 0
+    return ctx, partial, n_kept
 
 
 def compute_receiver_delivery(
@@ -385,8 +497,14 @@ def compute_receiver_delivery(
     *,
     full_text: Optional[str] = None,
     native_session_id: Optional[str] = None,
+    max_chars: Optional[int] = None,
 ) -> Dict[str, Any]:
-    """Compute (without mutating) what ``provider`` still needs for ``thread_id``."""
+    """Compute (without mutating) what ``provider`` still needs for ``thread_id``.
+
+    When ``max_chars`` is given, the returned ``context`` is guaranteed to fit
+    within ``max_chars`` UTF-16 units AND ``frontier`` only covers events whose
+    lines are actually present in that ``context`` (``emitted_frontier``).
+    """
     rec = get_receiver_record(store, thread_id, provider, native_session_id=native_session_id)
     base = parse_frontier(rec.get("delivered_frontier"))
     # Snapshot first: anything appended after this snapshot has a higher
@@ -398,15 +516,41 @@ def compute_receiver_delivery(
     goal, _ = _thread_goal_and_members(store, thread_id)
 
     if base is None:
-        ctx = full_text if full_text is not None else _render_full(store, thread_id, goal)
+        if full_text is not None:
+            # Caller supplied opaque text: we cannot map an interior cut to an
+            # exact event boundary, so never advance past it blindly.
+            return {
+                "mode": "full", "context": full_text, "frontier": snapshot,
+                "base_frontier": None, "event_count": None,
+                "model_consumption": "unknown",
+            }
+        ctx = _render_full(store, thread_id, goal)
+        if max_chars is None or _utf16_len(ctx) <= max_chars:
+            return {
+                "mode": "full", "context": ctx, "frontier": snapshot,
+                "base_frontier": None, "event_count": None,
+                "model_consumption": "unknown",
+            }
+        bctx, bfront, _ = _fit_delivery_to_budget(
+            store, thread_id, goal, None, "full", max_chars)
         return {
-            "mode": "full", "context": ctx, "frontier": snapshot,
+            "mode": "full", "context": bctx, "frontier": bfront or snapshot,
             "base_frontier": None, "event_count": None,
+            "budget_limited": bctx is not None,
             "model_consumption": "unknown",
         }
     base_dig = base.get("session_digest")
     if isinstance(base_dig, dict) and base_dig != _session_digests(store, thread_id, base):
         ctx = full_text if full_text is not None else _render_full(store, thread_id, goal)
+        if max_chars is not None and full_text is None and _utf16_len(ctx) > max_chars:
+            bctx, bfront, _ = _fit_delivery_to_budget(
+                store, thread_id, goal, None, "full", max_chars)
+            return {
+                "mode": "full", "context": bctx, "frontier": bfront or snapshot,
+                "base_frontier": base, "event_count": None,
+                "budget_limited": bctx is not None,
+                "model_consumption": "unknown",
+            }
         return {
             "mode": "full", "context": ctx, "frontier": snapshot,
             "base_frontier": base, "event_count": None,
@@ -419,8 +563,18 @@ def compute_receiver_delivery(
             "base_frontier": base, "event_count": 0,
             "model_consumption": "unknown",
         }
+    ctx = _render_delta(thread_id, goal, events, base)
+    if max_chars is not None and _utf16_len(ctx) > max_chars:
+        bctx, bfront, bcount = _fit_delivery_to_budget(
+            store, thread_id, goal, base, "delta", max_chars)
+        return {
+            "mode": "delta", "context": bctx, "frontier": bfront or base,
+            "base_frontier": base, "event_count": bcount,
+            "budget_limited": True, "remaining_undelivered": max(0, len(events) - bcount),
+            "model_consumption": "unknown",
+        }
     return {
-        "mode": "delta", "context": _render_delta(thread_id, goal, events, base),
-        "frontier": snapshot, "base_frontier": base, "event_count": len(events),
+        "mode": "delta", "context": ctx, "frontier": snapshot,
+        "base_frontier": base, "event_count": len(events),
         "model_consumption": "unknown",
     }

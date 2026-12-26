@@ -23,7 +23,7 @@ from . import paths
 from .model import ORIGIN_UNKNOWN
 from .util import event_digest
 from pathlib import Path
-from typing import Any, Dict, Iterable, List, Optional, Tuple
+from typing import Any, Dict, Iterable, List, Optional, Sequence, Tuple
 
 # Raw events bigger than this are truncated (full data stays at source_path;
 # raw's unique value is provider fields missing from the normalized columns,
@@ -205,6 +205,33 @@ CREATE TABLE IF NOT EXISTS thread_pending (
     resolved_sid TEXT,
     PRIMARY KEY (thread_id, provider)
 );
+
+-- R41/C4: per-native-session pending slots. ``thread_pending`` keeps its legacy
+-- (thread_id, provider) representative row for existing SQL readers, while this
+-- additive table preserves every distinct native session's open pending intent.
+CREATE TABLE IF NOT EXISTS thread_pending_sessions (
+    id         INTEGER PRIMARY KEY AUTOINCREMENT,
+    thread_id  TEXT NOT NULL,
+    provider   TEXT NOT NULL,
+    native_session_id TEXT,
+    native_key TEXT NOT NULL DEFAULT '',
+    note       TEXT,
+    created_at REAL,
+    repo_root  TEXT,
+    cwd        TEXT,
+    source_provider TEXT,
+    source_session  TEXT,
+    goal       TEXT,
+    lease_token TEXT,
+    launch_cmd TEXT,
+    pid        INTEGER,
+    status     TEXT DEFAULT 'open',
+    resolved_at REAL,
+    resolved_sid TEXT,
+    UNIQUE (thread_id, provider, native_key)
+);
+CREATE INDEX IF NOT EXISTS idx_thread_pending_sessions_open
+    ON thread_pending_sessions(thread_id, provider, status);
 
 -- O3 lifecycle log.  Append-only, and deliberately small: it exists because
 -- some facts have nowhere else to live.  `threads.status` has no timestamp
@@ -537,6 +564,28 @@ class Store:
                 "SELECT 1 FROM meta WHERE key='schema'").fetchone():
             self.con.execute(
                 "INSERT OR IGNORE INTO meta(key, value) VALUES('schema', '1')")
+        # R41/C4: backfill per-native pending slots from legacy representative
+        # rows.  Guarded like the two statements above: an INSERT takes the
+        # write lock even when OR IGNORE would skip every row, so on an index
+        # with nothing to backfill (any current one) this must stay a read.
+        if self.con.execute(
+                "SELECT 1 FROM thread_pending p WHERE NOT EXISTS ("
+                " SELECT 1 FROM thread_pending_sessions s"
+                " WHERE s.thread_id = p.thread_id AND s.provider = p.provider"
+                " AND s.native_key = COALESCE(p.native_session_id, ''))"
+                " LIMIT 1").fetchone():
+            self.con.execute(
+                "INSERT OR IGNORE INTO thread_pending_sessions("
+                "thread_id, provider, native_session_id, native_key, note, created_at, "
+                "repo_root, cwd, source_provider, source_session, goal, lease_token, "
+                "launch_cmd, pid, status, resolved_at, resolved_sid) "
+                "SELECT thread_id, provider, native_session_id, "
+                "COALESCE(native_session_id, ''), note, created_at, repo_root, cwd, "
+                "source_provider, source_session, goal, lease_token, launch_cmd, pid, "
+                "COALESCE(status, 'open'), resolved_at, resolved_sid FROM thread_pending")
+        # R41/P5: additive persistent project identity schema (threads.project_id).
+        from .project_identity import init_project_schema
+        init_project_schema(self, commit=False)
         self.con.commit()
 
     # -- source tracking ---------------------------------------------------
@@ -1073,6 +1122,20 @@ class Store:
             "INSERT INTO threads(id, repo_root, title, goal, created_at,"
             " updated_at, status) VALUES (?,?,?,?,?,?,'active')",
             (tid, repo_root, title, goal, now, now))
+        # R41/P5: anchor project identity immediately at creation so a later move
+        # can still be recovered even if startup_continuity never ran beforehand.
+        # Savepoint-scoped: an anchor failure never rolls back the new thread row.
+        try:
+            self.con.execute("SAVEPOINT r41_project_anchor")
+            try:
+                from .project_identity import anchor_thread_creation
+                anchor_thread_creation(self.con, tid, repo_root)
+                self.con.execute("RELEASE SAVEPOINT r41_project_anchor")
+            except Exception:
+                self.con.execute("ROLLBACK TO SAVEPOINT r41_project_anchor")
+                self.con.execute("RELEASE SAVEPOINT r41_project_anchor")
+        except Exception:
+            pass
         self.con.commit()
         return tid
 
@@ -1160,7 +1223,7 @@ class Store:
         return cur2.rowcount > 0
 
     def thread_attach_resolve_pending(self, tid: str, sid: str,
-                                      rid: int) -> bool:
+                                      rid, also_resolve: Sequence = ()) -> bool:
         """Attach a session and resolve its pending record in one transaction.
 
         R20/C5: doing these as two commits left an orphan ``open`` pending row
@@ -1168,6 +1231,10 @@ class Store:
         excludes already-attached sessions, so that orphan could never resolve
         again and had to wait for the 7-day TTL.  Both halves now commit or
         roll back together.
+
+        ``also_resolve`` names further slots of the same thread that waited
+        for this very session (a handoff slot beside the launch's own native
+        slot); they close in the same transaction.
         """
         import time as _time
         self.con.execute("BEGIN IMMEDIATE")
@@ -1184,9 +1251,9 @@ class Store:
             self.con.execute(
                 "INSERT OR IGNORE INTO thread_sessions VALUES (?,?,?,?)",
                 (tid, sid, now, nxt))
-            self.con.execute(
-                "UPDATE thread_pending SET status='resolved', resolved_at=?, "
-                "resolved_sid=? WHERE rowid=?", (now, sid, rid))
+            self._apply_pending_status(rid, "resolved", sid, now)
+            for other in also_resolve or ():
+                self._apply_pending_status(other, "resolved", sid, now)
             self.con.execute(
                 "UPDATE threads SET updated_at=? WHERE id=?", (now, tid))
             self.con.commit()
@@ -1482,58 +1549,199 @@ class Store:
                        "launch_cmd", "pid", "status", "resolved_at",
                        "resolved_sid")
 
-    def pending_record(self, thread_id: str, provider: str, **meta) -> None:
-        """Record (or refresh) an open pending-attach record with the launch
-        metadata the auto-resolver matches on. One open record per
-        (thread_id, provider); a re-launch replaces the previous record."""
-        import time as _time
-        vals = {"thread_id": thread_id, "provider": provider,
-                "created_at": _time.time(), "status": "open"}
-        for k, v in meta.items():
-            if k in self.PENDING_COLUMNS and k not in ("thread_id", "provider"):
-                vals[k] = v
-        # INSERT OR REPLACE wipes columns omitted from the statement. Preserve
-        # open-row fields that this caller did NOT explicitly pass (e.g. startup
-        # hook refreshing native_session_id must not wipe source_provider /
-        # source_session / lease_token recorded by a handoff switch).
-        existing = self.q(
-            "SELECT * FROM thread_pending WHERE thread_id=? AND provider=? "
-            "AND COALESCE(status, 'open')='open'",
-            (thread_id, provider))
-        if existing:
-            row = existing[0]
-            for col in self.PENDING_COLUMNS:
-                if (col not in meta and col not in ("thread_id", "provider", "created_at", "status")
-                        and row[col] is not None):
-                    vals[col] = row[col]
+    # R41/C4 slot model.  ``thread_pending_sessions`` is the source of truth:
+    # one row (a slot) per pending intent, keyed (thread_id, provider,
+    # native_key), where native_key is the native session id or '' for a
+    # provider-level handoff that preallocated none.  Each native session of a
+    # provider gets its own slot, so a second window of the same provider can
+    # neither overwrite nor close the first one's intent.  ``thread_pending``
+    # keeps its legacy (thread_id, provider) primary key and holds ONE
+    # representative row per group -- the newest open slot, else the most
+    # recently closed slot -- which is exactly the single row every pre-R41
+    # reader saw, because a group with one slot has one representative.
+    #
+    # A rid names a slot as ``"ps:<id>"``; a bare int is the rowid of a
+    # ``thread_pending`` row that no slot mirrors (written by a pre-R41 binary
+    # or by hand).
+
+    def _pending_slot_id(self, rid) -> Optional[int]:
+        if isinstance(rid, str) and rid.startswith("ps:"):
+            try:
+                return int(rid[3:])
+            except ValueError:
+                return None
+        return None
+
+    def _sync_pending_representative(self, thread_id: str, provider: str) -> None:
+        """Mirror a group's representative slot into the legacy table.
+
+        Runs inside the caller's transaction.  A group with no slots is left
+        alone: its legacy row is a record no slot knows about.
+        """
+        open_slots = self.q(
+            "SELECT * FROM thread_pending_sessions WHERE thread_id=? AND provider=? "
+            "AND COALESCE(status, 'open') = 'open' "
+            "ORDER BY created_at DESC, id DESC", (thread_id, provider))
+        if open_slots:
+            rep = open_slots[0]
+        else:
+            closed = self.q(
+                "SELECT * FROM thread_pending_sessions WHERE thread_id=? AND provider=? "
+                "ORDER BY COALESCE(resolved_at, created_at, 0) DESC, id DESC",
+                (thread_id, provider))
+            if not closed:
+                return
+            rep = closed[0]
         cols = list(self.PENDING_COLUMNS)
+        vals = tuple(rep[c] for c in cols)
+        row = self.con.execute(
+            "SELECT rowid FROM thread_pending WHERE thread_id=? AND provider=?",
+            (thread_id, provider)).fetchone()
+        if row:
+            self.con.execute(
+                "UPDATE thread_pending SET " + ", ".join(f"{c}=?" for c in cols)
+                + " WHERE rowid=?", vals + (row[0],))
+        else:
+            self.con.execute(
+                "INSERT INTO thread_pending({0}) VALUES ({1})".format(
+                    ", ".join(cols), ", ".join("?" * len(cols))), vals)
+
+    def pending_record(self, thread_id: str, provider: str, **meta) -> None:
+        """Record (or refresh) one pending-attach slot.
+
+        The slot is keyed by ``native_session_id`` when the caller knows it, so
+        two native sessions of one provider never overwrite each other.  A
+        handoff that preallocated no id records a provider-level slot (''), and
+        when that launch's own hook later arrives with its native id, that slot
+        is narrowed in place rather than duplicated: the same launch, now with
+        its id, keeping the handoff's metadata.  Re-recording an open slot
+        keeps the values the caller did not pass (a startup hook refreshing the
+        native id must not wipe ``source_provider``); they are never taken from
+        a *different* slot.  Re-recording a closed slot reopens it fresh.
+        """
+        import time as _time
+        native = meta.get("native_session_id") or None
+        key = native or ""
+        explicit = {k: v for k, v in meta.items()
+                    if k in self.PENDING_COLUMNS and k not in ("thread_id", "provider")}
+        explicit["native_session_id"] = native
+        slots = self.q(
+            "SELECT * FROM thread_pending_sessions WHERE thread_id=? AND provider=?",
+            (thread_id, provider))
+        slot = next((r for r in slots if r["native_key"] == key), None)
+        if slot is None and native:
+            slot = next((r for r in slots
+                         if r["native_key"] == ""
+                         and (r["status"] or "open") == "open"), None)
+        vals = {"thread_id": thread_id, "provider": provider,
+                "created_at": _time.time(), "status": "open",
+                "resolved_at": None, "resolved_sid": None}
+        vals.update(explicit)
+        if slot is not None and (slot["status"] or "open") == "open":
+            for c in self.PENDING_COLUMNS:
+                if (c not in explicit
+                        and c not in ("thread_id", "provider", "created_at", "status")
+                        and slot[c] is not None):
+                    vals[c] = slot[c]
+        cols = list(self.PENDING_COLUMNS)
+        params = tuple(vals.get(c) for c in cols)
+        if slot is not None:
+            slot_id = slot["id"]
+        else:
+            # OR IGNORE: a concurrent writer may have created the same slot
+            # first.  Never trust lastrowid afterwards (an ignored insert
+            # leaves the previous one's) -- read the id back by key.
+            self.con.execute(
+                "INSERT OR IGNORE INTO thread_pending_sessions(native_key, {0}) "
+                "VALUES ({1})".format(", ".join(cols), ", ".join("?" * (len(cols) + 1))),
+                (key,) + params)
+            slot_id = self.q(
+                "SELECT id FROM thread_pending_sessions "
+                "WHERE thread_id=? AND provider=? AND native_key=?",
+                (thread_id, provider, key))[0]["id"]
         self.con.execute(
-            "INSERT OR REPLACE INTO thread_pending({0}) VALUES ({1})".format(
-                ", ".join(cols), ", ".join("?" * len(cols))),
-            tuple(vals.get(c) for c in cols))
+            "UPDATE thread_pending_sessions SET "
+            + ", ".join(f"{c}=?" for c in cols)
+            + " WHERE id=?", params + (slot_id,))
+        self._sync_pending_representative(thread_id, provider)
         self.con.commit()
 
     def pending_open(self, thread_id: str = None, provider: str = None) -> List[sqlite3.Row]:
-        """Open (unresolved, not stale) pending-attach records."""
-        sql = "SELECT rowid AS rid, * FROM thread_pending "               "WHERE COALESCE(status, 'open') = 'open'"
-        args = []
+        """Open (unresolved, not stale) pending-attach slots.
+
+        Every open slot, plus a legacy ``thread_pending`` row that no open slot
+        mirrors.
+        """
+        sql_ps = ("SELECT ('ps:' || id) AS rid, " + ", ".join(self.PENDING_COLUMNS)
+                  + " FROM thread_pending_sessions WHERE COALESCE(status, 'open') = 'open'")
+        sql_legacy = (
+            "SELECT rowid AS rid, * FROM thread_pending "
+            "WHERE COALESCE(status, 'open') = 'open' "
+            "AND NOT EXISTS (SELECT 1 FROM thread_pending_sessions ps "
+            "WHERE ps.thread_id = thread_pending.thread_id "
+            "AND ps.provider = thread_pending.provider "
+            "AND COALESCE(ps.native_session_id, '') = COALESCE(thread_pending.native_session_id, '') "
+            "AND COALESCE(ps.status, 'open') = 'open')")
+        extra = ""
+        args: list = []
         if thread_id:
-            sql += " AND thread_id=?"
+            extra += " AND thread_id=?"
             args.append(thread_id)
         if provider:
-            sql += " AND provider=?"
+            extra += " AND provider=?"
             args.append(provider)
-        return self.q(sql, tuple(args))
+        out = list(self.q(sql_ps + extra, tuple(args)))
+        out += list(self.q(sql_legacy + extra, tuple(args)))
+        out.sort(key=lambda r: (r["created_at"] or 0.0, str(r["rid"])))
+        return out
 
     def pending_get_by_rowid(self, rid) -> Optional[sqlite3.Row]:
+        slot_id = self._pending_slot_id(rid)
+        if slot_id is not None:
+            rows = self.q(
+                "SELECT ('ps:' || id) AS rid, " + ", ".join(self.PENDING_COLUMNS)
+                + " FROM thread_pending_sessions WHERE id=?", (slot_id,))
+            return rows[0] if rows else None
         return self.q("SELECT rowid AS rid, * FROM thread_pending WHERE rowid=?",
                       (rid,))[0]
 
+    def _apply_pending_status(self, rid, status: str, resolved_sid,
+                              now: float) -> None:
+        """Set a pending slot's status, then re-derive the legacy representative.
+
+        A legacy int rid is a row no slot mirrors; mark it directly, and keep
+        any open slot that does share its native id in step so the two cannot
+        disagree.
+        """
+        con = self.con
+        slot_id = self._pending_slot_id(rid)
+        if slot_id is not None:
+            rows = con.execute(
+                "SELECT thread_id, provider FROM thread_pending_sessions WHERE id=?",
+                (slot_id,)).fetchall()
+            con.execute(
+                "UPDATE thread_pending_sessions SET status=?, resolved_at=?, "
+                "resolved_sid=? WHERE id=?", (status, now, resolved_sid, slot_id))
+            for r in rows:
+                self._sync_pending_representative(r[0], r[1])
+            return
+        rows = con.execute(
+            "SELECT rowid, thread_id, provider, native_session_id "
+            "FROM thread_pending WHERE rowid=?", (rid,)).fetchall()
+        if not rows:
+            return
+        con.execute(
+            "UPDATE thread_pending SET status=?, resolved_at=?, resolved_sid=? "
+            "WHERE rowid=?", (status, now, resolved_sid, rows[0][0]))
+        con.execute(
+            "UPDATE thread_pending_sessions SET status=?, resolved_at=?, "
+            "resolved_sid=? WHERE thread_id=? AND provider=? "
+            "AND native_key=? AND COALESCE(status, 'open') = 'open'",
+            (status, now, resolved_sid, rows[0][1], rows[0][2], rows[0][3] or ""))
+
     def pending_mark(self, rid, status: str, resolved_sid: str = None) -> None:
         import time as _time
-        self.con.execute(
-            "UPDATE thread_pending SET status=?, resolved_at=?, resolved_sid=? "
-            "WHERE rowid=?", (status, _time.time(), resolved_sid, rid))
+        self._apply_pending_status(rid, status, resolved_sid, _time.time())
         self.con.commit()
 
     def thread_pending_list(self, tid: str) -> List[sqlite3.Row]:
@@ -1546,6 +1754,9 @@ class Store:
     def thread_pending_clear(self, tid: str, provider: str) -> None:
         self.con.execute(
             "DELETE FROM thread_pending WHERE thread_id=? AND provider=?",
+            (tid, provider))
+        self.con.execute(
+            "DELETE FROM thread_pending_sessions WHERE thread_id=? AND provider=?",
             (tid, provider))
         self.con.commit()
 
@@ -1583,52 +1794,53 @@ class Store:
 
     def pending_mark_open_resolved(self, tid: str, provider: str,
                                   native_session_id: Optional[str] = None) -> None:
-        """Mark open pending records for (thread, provider) resolved — the
+        """Mark open pending records for (thread, provider) resolved -- the
         target agent's new session showed up and was attached."""
         import time as _time
         if native_session_id:
-            # Caller resolved a specific native session: never let its UPDATE
-            # sweep up a *different* preallocated pending row.
+            # Caller resolved a specific native session: close the slots that
+            # waited for it -- its own, and a provider-level handoff slot this
+            # launch satisfies -- never a different native id's slot.
+            now = _time.time()
             self.con.execute(
-                "UPDATE thread_pending SET status='resolved', resolved_at=?, "
-                "resolved_sid=? "
+                "UPDATE thread_pending_sessions SET status='resolved', "
+                "resolved_at=?, resolved_sid=? "
                 "WHERE thread_id=? AND provider=? "
                 "AND COALESCE(status, 'open')='open' "
-                "AND (native_session_id IS NULL OR native_session_id='' OR native_session_id=?)",
-                (_time.time(), f"{provider}:{native_session_id}", tid, provider,
+                "AND native_key IN ('', ?)",
+                (now, f"{provider}:{native_session_id}", tid, provider,
                  native_session_id))
+            self._sync_pending_representative(tid, provider)
             self.con.commit()
             return
         # Prefer the exact preallocated native_session_id recorded on the
         # pending row; a bare `LIKE 'provider%'` subquery without ORDER BY/LIMIT
         # picks an arbitrary (index-first, often OLD) session of the same
-        # provider in this thread.  Only close the pending row when a matching
+        # provider in this thread.  Only close a native slot when a matching
         # session actually exists in the index (otherwise keep it open so a
         # later scan can still resolve it).
         self.con.execute(
-            "UPDATE thread_pending SET status='resolved', resolved_at=?, "
-            "resolved_sid=("
-            "  SELECT ts.session_id FROM thread_sessions ts "
-            "  WHERE ts.thread_id = thread_pending.thread_id "
-            "  AND ts.session_id = (thread_pending.provider || ':' || thread_pending.native_session_id) "
-            "  LIMIT 1) "
+            "UPDATE thread_pending_sessions SET status='resolved', resolved_at=?, "
+            "resolved_sid=(provider || ':' || native_session_id) "
             "WHERE thread_id=? AND provider=? "
             "AND COALESCE(status, 'open') = 'open' "
-            "AND native_session_id IS NOT NULL AND native_session_id != '' "
+            "AND native_key <> '' "
             "AND EXISTS (SELECT 1 FROM thread_sessions ts "
-            "            WHERE ts.thread_id = thread_pending.thread_id "
-            "            AND ts.session_id = (thread_pending.provider || ':' || thread_pending.native_session_id))",
+            "            WHERE ts.thread_id = thread_pending_sessions.thread_id "
+            "            AND ts.session_id = (thread_pending_sessions.provider || ':' "
+            "                                 || thread_pending_sessions.native_session_id))",
             (_time.time(), tid, provider))
         self.con.execute(
-            "UPDATE thread_pending SET status='resolved', resolved_at=?, "
+            "UPDATE thread_pending_sessions SET status='resolved', resolved_at=?, "
             "resolved_sid=(SELECT session_id FROM thread_sessions "
             "WHERE thread_id=? AND session_id LIKE ? ESCAPE '\\' "
             "ORDER BY rowid DESC LIMIT 1) "
             "WHERE thread_id=? AND provider=? "
             "AND COALESCE(status, 'open') = 'open' "
-            "AND (native_session_id IS NULL OR native_session_id = '')",
+            "AND native_key = ''",
             (_time.time(), tid,
              provider.replace("%", "").replace("_", "") + ":%", tid, provider))
+        self._sync_pending_representative(tid, provider)
         self.con.commit()
 
     # -- reading -----------------------------------------------------------

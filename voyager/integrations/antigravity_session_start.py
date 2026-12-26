@@ -37,6 +37,28 @@ import time
 from pathlib import Path
 from typing import Any, Dict, List, Optional
 
+def _prefer_own_voyager_tree() -> None:
+    """Ensure this script imports its OWN sibling ``voyager`` package (R41/C9)."""
+    own_root = str(Path(__file__).resolve().parent.parent.parent)
+    own_pkg = Path(own_root).resolve() / "voyager"
+    cached = sys.modules.get("voyager")
+    cached_file = getattr(cached, "__file__", None) if cached is not None else None
+    if cached_file:
+        try:
+            cached_pkg = Path(cached_file).resolve().parent
+        except Exception:
+            cached_pkg = None
+        if cached_pkg is not None and cached_pkg != own_pkg:
+            for _n in [n for n in list(sys.modules)
+                       if n == "voyager" or n.startswith("voyager.")]:
+                sys.modules.pop(_n, None)
+    while own_root in sys.path:
+        sys.path.remove(own_root)
+    sys.path.insert(0, own_root)
+
+
+_prefer_own_voyager_tree()
+
 try:
     from voyager.continuity import CONTEXT_FORMAT_TIERED
     from voyager.integrations.hook_payload import (
@@ -144,12 +166,75 @@ def normalize_event(stdin_raw: str, cwd: Optional[str] = None) -> Dict[str, Any]
     }
 
 
+def _handle_later_invocation(store: Optional[Any], payload: Dict[str, Any]
+                             ) -> Dict[str, Any]:
+    """R41/C2: deliver ONLY undelivered new thread events on turns > 0.
+
+    Never re-dumps unchanged history (frontier is per native conversation),
+    and never injects without a prior baseline for this native session.
+    """
+    from voyager import receiver_state as _rs
+    from voyager.store import Store as _Store
+
+    session_id = payload["native_session_id"]
+    own_store = store is None
+    st = store or _Store()
+    try:
+        if not session_id:
+            return {"status": "skipped", "reason": "not_first_invocation"}
+        with contextlib.redirect_stdout(io.StringIO()):
+            res = startup_continuity(
+                provider=PROVIDER, cwd=payload["cwd"],
+                native_session_id=session_id, auto_attach=False,
+                store=st, compile_context=False)
+        if not res.continuity_available or not res.thread_id:
+            return {"status": "skipped", "reason": "no_single_continuity_thread",
+                    "attach_status": getattr(res, "attach_status", None)}
+        tid = res.thread_id
+        rec = _rs.get_receiver_record(st, tid, PROVIDER, native_session_id=session_id)
+        if not rec.get("delivered_frontier"):
+            # This native session has no recorded first-turn delivery: injecting
+            # mid-conversation from an arbitrary turn index would be a surprise.
+            return {"status": "skipped", "reason": "not_first_invocation"}
+
+        d = _rs.compute_receiver_delivery(
+            st, tid, PROVIDER, native_session_id=session_id,
+            max_chars=PROVIDER_L1_BUDGET)
+        if d.get("mode") in ("delta", "full") and d.get("context"):
+            _rs.mark_receiver_delivered(
+                st, tid, PROVIDER, channel="hook",
+                native_session_id=session_id, frontier=d["frontier"],
+                clear_pending=True, runtime_ack="hook_context_compiled_for_emit")
+            _mark_delivered_now(session_id)
+            correlation_id = None
+            try:
+                correlation_id = begin_hook(
+                    PROVIDER, cwd=payload["cwd"], native_session_id=session_id)
+            except Exception:
+                correlation_id = None
+            _log_event({"ts": time.time(), "event": "context_ready_delta",
+                        "cwd": payload["cwd"], "session_id": session_id,
+                        "thread_id": tid, "mode": d.get("mode"),
+                        "event_count": d.get("event_count")})
+            return {"status": "context_ready", "context": d["context"],
+                    "thread": {"id": tid, "goal": res.goal, "repo": res.repo_root},
+                    "native_session_id": session_id,
+                    "_verification_correlation_id": correlation_id}
+        return {"status": "skipped", "reason": "no_new_events_since_last_delivery"}
+    finally:
+        if own_store:
+            try:
+                st.close()
+            except Exception:
+                pass
+
+
 def handle_antigravity_pre_invocation(
     cwd: Optional[str] = None,
     store: Optional[Any] = None,
     stdin_raw: Optional[str] = None,
 ) -> Dict[str, Any]:
-    """One PreInvocation -> tiered-v1 text for the first model call only."""
+    """PreInvocation -> persistent context: full on first turn, delta later."""
     if stdin_raw is None:
         stdin_raw = _read_stdin()
     stdin_raw = repair_decoding(stdin_raw)
@@ -157,16 +242,21 @@ def handle_antigravity_pre_invocation(
 
     invocation_num = payload["invocation_num"]
     if invocation_num is not None and invocation_num != 0:
-        # A later model call: injecting again would repeat the whole window every
-        # turn.  An absent field means a provider version that does not send it,
-        # which is treated as the first call.
-        return {"status": "skipped", "reason": "not_first_invocation"}
+        try:
+            return _handle_later_invocation(store, payload)
+        except Exception as e:
+            _log_event({"ts": time.time(), "event": "later_invocation_error",
+                        "error": str(e), "session_id": payload["native_session_id"]})
+            return {"status": "skipped", "reason": "later_invocation_check_failed"}
 
     session_id = payload["native_session_id"]
     # Evidence: this code running is proof the provider fired its hook,
     # and the chain id ties the later resolution back to this session.
     result = None
-    correlation_id = begin_hook(PROVIDER, cwd=payload["cwd"], native_session_id=session_id)
+    try:
+        correlation_id = begin_hook(PROVIDER, cwd=payload["cwd"], native_session_id=session_id)
+    except Exception:
+        correlation_id = None
     try:
         # Anything the core prints would splice into our protocol stdout, so the
         # call is buffered; the envelope is written afterwards, on purpose.
@@ -189,7 +279,10 @@ def handle_antigravity_pre_invocation(
     # after the call returns: it used to live inside the except branch, so a
     # successful run recorded nothing and a failed one raised
     # UnboundLocalError on `result`.
-    note_result(PROVIDER, correlation_id, result, native_session_id=session_id)
+    try:
+        note_result(PROVIDER, correlation_id, result, native_session_id=session_id)
+    except Exception:
+        pass
 
     if not result.continuity_available or not result.context:
         attach_status = getattr(result, "attach_status", None) or ""
@@ -212,6 +305,18 @@ def handle_antigravity_pre_invocation(
         return {"status": "skipped", "reason": "already_delivered_for_conversation"}
     if session_id:
         _mark_delivered_now(session_id)
+    if session_id and store is not None:
+        try:
+            from voyager import receiver_state as _rs
+            if not _rs.get_receiver_record(
+                    store, result.thread_id, PROVIDER,
+                    native_session_id=session_id).get("delivered_frontier"):
+                _rs.mark_receiver_delivered(
+                    store, result.thread_id, PROVIDER, channel="hook",
+                    native_session_id=session_id, clear_pending=False,
+                    runtime_ack="hook_context_compiled_for_emit")
+        except Exception:
+            pass
 
     _log_event({"ts": time.time(), "event": "context_ready", "cwd": payload["cwd"],
                 "session_id": session_id, "thread_id": result.thread_id,
@@ -279,7 +384,10 @@ def emit(result: Dict[str, Any]) -> int:
     """
     try:
         if result.get("status") == "context_ready" and result.get("context"):
-            context, spilled = cap_tiered_with_note(result["context"], PROVIDER)
+            # R41/C12: strip lone surrogate codepoints BEFORE any UTF-8 byte
+            # measurement so a broken transcript char cannot abort stdout.
+            raw_ctx = result["context"].encode("utf-8", "replace").decode("utf-8")
+            context, spilled = cap_tiered_with_note(raw_ctx, PROVIDER)
             if spilled:
                 _log_event({"ts": time.time(), "event": "payload_capped",
                             "original_chars": payload_len(result["context"]),

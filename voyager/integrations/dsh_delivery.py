@@ -30,8 +30,11 @@ def delivery_dir() -> Path:
     explicit = os.environ.get("VOYAGER_DSH_DELIVERY_DIR")
     if explicit:
         return Path(explicit)
-    home = os.environ.get("VOYAGER_HOME") or str(Path.home())
-    return Path(home) / "dsh-delivery"
+    # R41/C8: agree with the dsh-sessionflow plugin's deliveryDir() — both use
+    # app_home() (VOYAGER_HOME or ~/.voyager) + "dsh-delivery", never ~/.voyager
+    # only when VOYAGER_HOME is set and ~ alone otherwise.
+    from ..paths import app_home
+    return app_home() / "dsh-delivery"
 
 
 def _norm_dir(path: Optional[str]) -> Optional[str]:

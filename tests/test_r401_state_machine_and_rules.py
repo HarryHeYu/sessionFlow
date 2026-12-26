@@ -161,15 +161,18 @@ def test_same_provider_two_preallocated_sessions_do_not_clobber(iso):
         a1, a2 = r1["native_session_id"], r2["native_session_id"]
     finally:
         td.find_launcher = orig
-    # One open pending slot per (thread, provider): the latest preallocated
-    # native id (a2) wins; an unrelated session must not overwrite it.
+    # R41/C4: one open pending slot per (thread, provider, native session).
+    # Both preallocated launches keep their own slot, and a session that is
+    # neither gets its own -- where the single-slot row used to be overwritten
+    # by the latest id and an unrelated start could not be recorded at all.
     startup_continuity(provider="claude", native_session_id="unrelated-x",
                        cwd=REPO_A, store=s)
     rows = s.pending_open(thread_id=tid, provider="claude")
-    assert [r["native_session_id"] for r in rows] == [a2]
+    assert sorted(r["native_session_id"] for r in rows) == sorted([a1, a2, "unrelated-x"])
     # Resolving a2 closes its row (and only its row).
     s.pending_mark_open_resolved(tid, "claude", native_session_id=a2)
-    assert not s.pending_open(thread_id=tid, provider="claude")
+    assert sorted(r["native_session_id"] for r in
+                  s.pending_open(thread_id=tid, provider="claude")) == sorted([a1, "unrelated-x"])
     s.close()
 
 

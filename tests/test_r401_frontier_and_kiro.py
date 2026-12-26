@@ -318,20 +318,43 @@ def test_unrelated_session_does_not_clobber_or_wipe_handoff_pending(isolated_env
     # Unrelated new claude session A3 starts in the same repo and is not indexed yet.
     from voyager.startup import startup_continuity
     startup_continuity(provider="claude", native_session_id="uuid-A3", cwd=REPO, store=s)
-    rows = s.pending_open(thread_id=tid, provider="claude")
-    assert len(rows) == 1
-    row = dict(rows[0])
-    assert row["native_session_id"] == "uuid-A2", row
+    # R41/C4 changed one thing here and must change nothing else: A3 now gets a
+    # pending slot of its own, because a single (thread_id, provider) row let a
+    # second window of the same provider silently drop out of the WorkThread.
+    # A2's handoff must be exactly as intact as it was when A3 was not recorded.
+    rows = {r["native_session_id"]: dict(r) for r in
+            s.pending_open(thread_id=tid, provider="claude")}
+    assert set(rows) == {"uuid-A2", "uuid-A3"}, rows
+    row = rows["uuid-A2"]
     assert row["source_provider"] == "codex" and row["source_session"] == "codex:srcB"
     assert row["goal"] == "keep-goal"
+    assert row["note"] == "handoff continuation: bundle.md"
+    a2_rid = row["rid"]
+    # A3 is NOT the handoff target: nothing of A2's may bleed into its slot.
+    a3 = rows["uuid-A3"]
+    assert a3["source_provider"] is None and a3["source_session"] is None, a3
+    assert a3["note"] != "handoff continuation: bundle.md", a3
 
     # A2's own session starts: attaching A2 resolves ONLY A2's matching pending,
     # and explicit native_session_id keeps source metadata intact until resolution.
     _put_session(s, root, "claude", "uuid-A2", "targetA2", 0, 2, base_ts=7000.0)
     s.thread_attach(tid, "claude:uuid-A2")
     s.pending_mark_open_resolved(tid, "claude", native_session_id="uuid-A2")
-    assert not s.pending_open(thread_id=tid, provider="claude")
-    done = s.q("SELECT * FROM thread_pending WHERE thread_id=? AND provider='claude'", (tid,))[0]
+    left = s.pending_open(thread_id=tid, provider="claude")
+    assert [r["native_session_id"] for r in left] == ["uuid-A3"], [dict(r) for r in left]
+    done = dict(s.pending_get_by_rowid(a2_rid))
+    assert done["status"] == "resolved"
     assert done["resolved_sid"] == "claude:uuid-A2"
     assert done["source_provider"] == "codex"
+    # The legacy single-row view still reports A2's group faithfully.
+    legacy = s.q("SELECT * FROM thread_pending WHERE thread_id=? AND provider='claude'", (tid,))
+    assert len(legacy) == 1
+    assert legacy[0]["native_session_id"] == "uuid-A3" and legacy[0]["status"] == "open"
+
+    # A3's own session attaches once indexed -- the reason its slot exists.
+    _put_session(s, root, "claude", "uuid-A3", "targetA3", 0, 1, base_ts=8000.0)
+    from voyager.auto import resolve_pending_attaches
+    resolve_pending_attaches(s)
+    assert s.attached_to_thread(tid, "claude:uuid-A3")
+    assert not s.pending_open(thread_id=tid, provider="claude")
     s.close()

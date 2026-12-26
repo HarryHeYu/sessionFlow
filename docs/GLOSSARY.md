@@ -88,7 +88,10 @@ goal, a repo scope and a status. It is the thing continuity operates on: the
 question "what was I doing" is answered for a WorkThread, not for a session.
 
 A WorkThread may span providers. Attaching a session to an explicit thread is an
-explicit action; the resolver never guesses.
+explicit action, and the resolver never guesses *which explicit thread* is
+meant: several in scope stay `ambiguous`. What it may do unasked (D24) is fall
+back to a project's [Default Project Thread](#default-project-thread) — one the
+user authorized in advance, created from a verified project identity.
 
 The resolver reports `status` as one of `success`, `no_thread` or `ambiguous`.
 **`ambiguous` is not `no_thread`:** it means several threads are in scope and
@@ -99,6 +102,43 @@ result are stating something false.
 
 Code: `voyager/store.py` (`threads`, `thread_sessions`) ·
 `voyager/auto.py::resolve_work_thread` (the single entry point)
+
+### Project Identity
+
+**Project Identity** (项目身份) — the answer to "which project is this
+directory?", kept apart from where the directory currently is. A project has a
+random id and one or more recorded locations; a directory is tied to a project
+through anchors — the working tree's filesystem identity first, then a path
+alias whose recorded identity still matches, then the Git root commit for a
+move across volumes. A copy made next to a live original, a second clone and a
+linked worktree are different projects. A directory that merely resembles a
+moved non-Git project is a *candidate* until the user confirms it.
+
+Nothing is ever written into the user's project to maintain this.
+
+Code: `voyager/project_identity.py` (`projects`, `project_aliases`) ·
+`voyager/cli.py::cmd_project`
+
+### Default Project Thread
+
+**Default Project Thread** (默认项目线程) — the WorkThread sessionFlow creates
+for a project that has none, so continuity can start without `thread create`.
+Experimental and off by default: it exists only after the user's authorization
+(`voyager project continuity enable`, or `… on` for one project), one active
+per project, and it never competes with an explicit WorkThread — when an
+explicit one is in scope it wins, and several explicit ones are still
+`ambiguous`. Creating it adopts no earlier session: those stay retrievable
+history, not this task. Archiving it retires it until the user turns it back on.
+`… continuity off` is a decision about the project: it is recorded even before
+sessionFlow has resolved the directory, and it never confirms a relocation on
+the user's behalf.
+It is never created in a directory that is not a project — the home directory,
+a drive root, a temp tree, or a provider's own state directory (a Codex ChatGPT
+Project runs from one); from such a directory, continuity needs an explicit
+`voyager project bind` to the project it belongs to.
+
+Code: `voyager/project_identity.py::ensure_default_project_thread` ·
+`voyager/auto.py::resolve_work_thread` · `docs/DECISIONS.md` D24
 
 ### Context
 

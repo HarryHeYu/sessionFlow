@@ -1224,6 +1224,17 @@ def build_continuation_bundle(
         L.append(f"- **{prov}** `{nid}`: {title} ({counts}, {t_span}{repo}){note}")
     L.append("")
 
+    # R41: same bounded note as the tiered bundle -- earlier sessions of a
+    # default project thread's project are retrievable, never adopted.
+    if thread is not None:
+        try:
+            from .project_identity import project_history_note
+            note_text = project_history_note(store, thread)
+        except Exception:
+            note_text = ""
+        if note_text:
+            L.extend([note_text, ""])
+
     return "\n".join(L)
 
 
@@ -1305,6 +1316,13 @@ def build_tiered_bundle(
         "voyager merge (compiles the flat bundle with the full evidence)"
         % thread["id"],
     ])
+    # R41: for a default project thread, earlier sessions of the project are
+    # named, not joined -- a shared directory does not make them this task.
+    try:
+        from .project_identity import project_history_note
+        project_note = project_history_note(store, thread)
+    except Exception:
+        project_note = ""
 
     # O2: retained sessions keep their history but do not seed the live
     # working window; exclude_session_id (self-echo) stacks on top.
@@ -1348,6 +1366,7 @@ def build_tiered_bundle(
         "",
         hint,
         "",
+    ] + ([project_note, ""] if project_note else []) + [
         l1,
     ])
     return "\n".join(parts)
