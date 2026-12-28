@@ -201,7 +201,7 @@ DECLARED: Dict[str, Dict[str, Tuple[str, str]]] = {
         "session_indexing": (LIVE_VERIFIED, _ADAPTER),
         "native_resume": (NOT_FOUND, "no resume surface found"),
         "startup_hook": (UNIT_VERIFIED, _HANDLER + "; PreInvocation, registered globally"),
-        "dynamic_context_injection": (UNIT_VERIFIED, "injectSteps.ephemeralMessage verified"),
+        "dynamic_context_injection": (UNIT_VERIFIED, "injectSteps.systemMessage (nested object, persistent across turns)"),
         "native_session_id_at_start": (UNIT_VERIFIED, "payload conversationId"),
         "native_auto_attach": (UNIT_VERIFIED, "shared core path exercised in tests"),
         "live_zero_touch_continuity": (NOT_FOUND, "LIVE_VERIFICATION_BLOCKED_BY_PROVIDER_UI"),

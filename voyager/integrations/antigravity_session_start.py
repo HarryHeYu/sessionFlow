@@ -1,10 +1,12 @@
-"""Antigravity hook handler (native hooks, PreInvocation).
+"""Antigravity hook handler (native hooks, SessionStart / PreInvocation).
 
-Antigravity (https://antigravity.google/docs/hooks) has **no session-start
-event**: its events are ``PreToolUse``, ``PostToolUse``, ``PreInvocation``,
-``PostInvocation`` and ``Stop``.  ``PreInvocation`` fires before each model call
-and carries ``invocationNum``, which is 0 for the first call — that is the
-session-start equivalent, and this handler injects exactly once.
+Antigravity's shared ``~/.gemini/config/hooks.json`` supports both the current
+``voyager.SessionStart + PreInvocation`` shape and the earlier pilot's legacy
+``voyager-continuity.PreInvocation`` shape.  ``PreInvocation`` fires before
+each model call and carries ``invocationNum``: 0 is the first call (the
+session-start equivalent, injected once), and later turns deliver only
+undelivered receiver deltas.  See ``antigravity.py`` for the configuration
+contract verified against the local ``hooks.md``.
 
   config   ``~/.gemini/config/hooks.json`` (global) or ``.agents/hooks.json``
            (workspace).  The shape maps a hook *name* to its events, and
@@ -201,11 +203,6 @@ def _handle_later_invocation(store: Optional[Any], payload: Dict[str, Any]
             st, tid, PROVIDER, native_session_id=session_id,
             max_chars=PROVIDER_L1_BUDGET)
         if d.get("mode") in ("delta", "full") and d.get("context"):
-            _rs.mark_receiver_delivered(
-                st, tid, PROVIDER, channel="hook",
-                native_session_id=session_id, frontier=d["frontier"],
-                clear_pending=True, runtime_ack="hook_context_compiled_for_emit")
-            _mark_delivered_now(session_id)
             correlation_id = None
             try:
                 correlation_id = begin_hook(
@@ -213,6 +210,16 @@ def _handle_later_invocation(store: Optional[Any], payload: Dict[str, Any]
                     store=st)
             except Exception:
                 correlation_id = None
+            # R43/C3: snapshot the pre-delivery frontier + dedup stamp so
+            # emit() can roll them back if protocol stdout fails. Direct
+            # handler callers keep the R41 baseline advancement contract.
+            before = _snapshot_delivery_state(st, tid, session_id)
+            _rs.mark_receiver_delivered(
+                st, tid, PROVIDER, channel="hook",
+                native_session_id=session_id, frontier=d["frontier"],
+                clear_pending=True, runtime_ack="hook_context_compiled_for_emit")
+            _mark_delivered_now(session_id)
+            after = _snapshot_delivery_state(st, tid, session_id)
             _log_event({"ts": time.time(), "event": "context_ready_delta",
                         "cwd": payload["cwd"], "session_id": session_id,
                         "thread_id": tid, "mode": d.get("mode"),
@@ -220,7 +227,10 @@ def _handle_later_invocation(store: Optional[Any], payload: Dict[str, Any]
             return {"status": "context_ready", "context": d["context"],
                     "thread": {"id": tid, "goal": res.goal, "repo": res.repo_root},
                     "native_session_id": session_id,
-                    "_verification_correlation_id": correlation_id}
+                    "_verification_correlation_id": correlation_id,
+                    "_dedup_session_id": session_id,
+                    "_delivery_state_before": before,
+                    "_delivery_state_after": after}
         return {"status": "skipped", "reason": "no_new_events_since_last_delivery"}
     finally:
         if own_store:
@@ -306,6 +316,9 @@ def handle_antigravity_pre_invocation(
         _log_event({"ts": time.time(), "event": "duplicate_delivery_skipped",
                     "session_id": session_id, "thread_id": result.thread_id})
         return {"status": "skipped", "reason": "already_delivered_for_conversation"}
+    # R43/C3: snapshot before advancing; emit() rolls back on stdout failure.
+    before = _snapshot_delivery_state(
+        store, result.thread_id, session_id) if (session_id and store is not None) else None
     if session_id:
         _mark_delivered_now(session_id)
     if session_id and store is not None:
@@ -321,6 +334,8 @@ def handle_antigravity_pre_invocation(
         except Exception:
             pass
 
+    after = _snapshot_delivery_state(
+        store, result.thread_id, session_id) if (session_id and store is not None) else None
     _log_event({"ts": time.time(), "event": "context_ready", "cwd": payload["cwd"],
                 "session_id": session_id, "thread_id": result.thread_id,
                 "context_chars": len(result.context),
@@ -331,7 +346,10 @@ def handle_antigravity_pre_invocation(
             "native_session_id": session_id,
             # internal verification metadata: consumed by emit(), never part of
             # the provider stdout payload
-            "_verification_correlation_id": correlation_id}
+            "_verification_correlation_id": correlation_id,
+            "_dedup_session_id": session_id,
+            "_delivery_state_before": before,
+            "_delivery_state_after": after}
 
 
 #: Window during which a second hook event (e.g. PreInvocation right after
@@ -359,17 +377,21 @@ def _recently_delivered(session_id: str) -> bool:
     return bool(ts and (time.time() - ts) < _DEDUP_WINDOW_S)
 
 
+def _write_stamps(stamps: Dict[str, float]) -> None:
+    p = _stamp_file()
+    p.parent.mkdir(parents=True, exist_ok=True)
+    tmp = p.with_name(p.name + f".{os.getpid()}.tmp")
+    tmp.write_text(json.dumps(stamps), encoding="utf-8")
+    os.replace(tmp, p)
+
+
 def _mark_delivered_now(session_id: str) -> None:
     try:
         stamps = _read_stamps()
         now = time.time()
         stamps = {k: v for k, v in stamps.items() if now - v < 3600}
         stamps[session_id] = now
-        p = _stamp_file()
-        p.parent.mkdir(parents=True, exist_ok=True)
-        tmp = p.with_name(p.name + f".{os.getpid()}.tmp")
-        tmp.write_text(json.dumps(stamps), encoding="utf-8")
-        os.replace(tmp, p)
+        _write_stamps(stamps)
     except Exception:
         pass
 
@@ -409,7 +431,102 @@ def emit(result: Dict[str, Any]) -> int:
                 note_context_emitted(PROVIDER, correlation_id, nbytes)
     except Exception as e:
         _log_event({"ts": time.time(), "event": "emit_error", "error": str(e)})
+        # R43/C3: stdout was not confirmed; undo the frontier + dedup stamp so
+        # the undelivered delta is not lost on the next invocation.
+        _rollback_delivery_state(result)
     return 0
+
+
+def _snapshot_delivery_state(store: Any, thread_id: str,
+                             session_id: Optional[str]) -> Dict[str, Any]:
+    """Capture pre-delivery frontier + dedup stamp for emit-failure rollback."""
+    from voyager import receiver_state as _rs
+    return {
+        "thread_id": thread_id,
+        "native_session_id": session_id,
+        "stamp": _read_stamps().get(session_id) if session_id else None,
+        "receiver_record": _rs.get_receiver_record(
+            store, thread_id, PROVIDER, native_session_id=session_id),
+    }
+
+
+def _rollback_delivery_state(result: Dict[str, Any]) -> None:
+    """Conditionally restore frontier + dedup stamp when stdout emission failed.
+
+    R43.1/C2: only undo *this* invocation's advance.  If another concurrent
+    Hook has already committed a newer frontier/dedup stamp, leave it intact.
+    Receiver state is checked and restored inside ``receiver_state._mutate_all``
+    (``BEGIN IMMEDIATE``), so the version check and write are one atomic step.
+    """
+    before = result.get("_delivery_state_before")
+    after = result.get("_delivery_state_after") or {}
+    if not isinstance(before, dict):
+        return
+    try:
+        sid = result.get("_dedup_session_id")
+        if sid and "stamp" in before:
+            stamps = _read_stamps()
+            if stamps.get(sid) == after.get("stamp"):
+                if before["stamp"] is None:
+                    stamps.pop(sid, None)
+                else:
+                    stamps[sid] = before["stamp"]
+                _write_stamps(stamps)
+        rec_before = before.get("receiver_record")
+        tid = before.get("thread_id")
+        if isinstance(rec_before, dict) and tid:
+            from voyager import receiver_state as _rs
+            from voyager.store import Store as _Store
+            expected = after.get("receiver_record") or {}
+            native_sid = before.get("native_session_id")
+            st = _Store()
+            try:
+                def _conditional_rollback(data: Dict[str, Any]) -> bool:
+                    prov = data.get(PROVIDER)
+                    sessions = (prov.get("sessions") if isinstance(prov, dict)
+                                else None)
+                    cur = (sessions.get(str(native_sid))
+                           if (native_sid and isinstance(sessions, dict))
+                           else prov)
+                    cur = cur if isinstance(cur, dict) else {}
+                    if (cur.get("delivery_count") != expected.get("delivery_count")
+                            or cur.get("delivered_frontier") != expected.get("delivered_frontier")
+                            or cur.get("delivered_at") != expected.get("delivered_at")):
+                        return False  # another Hook committed a newer state
+                    # Restore inside THIS transaction's `data` (a nested
+                    # _put_receiver_record would re-read the row and be
+                    # overwritten by this outer BEGIN IMMEDIATE commit).
+                    rec = dict(rec_before)
+                    rec["model_consumption"] = "unknown"
+                    if native_sid:
+                        if not isinstance(prov, dict):
+                            prov = {}
+                        if not isinstance(sessions, dict):
+                            sessions = {}
+                        sessions[str(native_sid)] = {
+                            k: rec.get(k) for k in _rs.SESSION_OVERLAY_KEYS
+                            if k in rec}
+                        prov["sessions"] = sessions
+                        for k in ("delivery_strategy", "delivery_channel",
+                                  "bundle_path", "prepared_frontier"):
+                            if k in rec:
+                                prov[k] = rec[k]
+                        prov["pending_delivery"] = False
+                        data[PROVIDER] = prov
+                    else:
+                        data[PROVIDER] = {k: v for k, v in rec.items()
+                                          if k != "sessions"}
+                    return True
+
+                _rs._mutate_all(st, tid, _conditional_rollback)
+            finally:
+                try:
+                    st.close()
+                except Exception:
+                    pass
+    except Exception as e:
+        _log_event({"ts": time.time(), "event": "delivery_state_error",
+                    "error": str(e)})
 
 
 def main() -> int:

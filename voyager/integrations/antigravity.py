@@ -29,6 +29,10 @@ from typing import Any, Dict, Optional
 from ._json_config import backup_corrupt_file, load_json_object, write_json_atomic
 
 HOOK_NAME = "voyager"
+#: Shipped by the earlier pilot and still in daily use on some machines:
+#: ``{"voyager-continuity": {"PreInvocation": [...]}}``.  R43/C3 accepts it in
+#: verify/remove/install without forcing a rewrite of a working configuration.
+LEGACY_HOOK_NAME = "voyager-continuity"
 ENTRYPOINT_BASENAME = "antigravity_session_start.py"
 
 
@@ -48,7 +52,8 @@ class AntigravityIntegration:
     def _load(self) -> tuple:
         return load_json_object(self.settings_file)
 
-    def install(self, interpreter: Optional[str] = None) -> Dict[str, Any]:
+    def install(self, interpreter: Optional[str] = None,
+                force: bool = False) -> Dict[str, Any]:
         cfg, err = self._load()
         if err is not None or cfg is None:
             bak = backup_corrupt_file(self.settings_file)
@@ -65,8 +70,58 @@ class AntigravityIntegration:
                 "message": f"hook entrypoint missing: {self.entrypoint}",
             }
         cmd = self.hook_command(interpreter)
-        # Drop any legacy misplaced hook list left under `hooks` only if it was
-        # ours; leave all unrelated named hooks untouched.
+        legacy = cfg.get(LEGACY_HOOK_NAME)
+        current = cfg.get(HOOK_NAME)
+        legacy_present = self._is_voyager_spec(legacy)
+        current_present = self._is_voyager_spec(current)
+
+        # R43/C3: never register Voyager twice.  An existing legacy
+        # `voyager-continuity.PreInvocation` entry is already a working hook;
+        # preserve it verbatim unless the user explicitly asks to migrate.
+        if legacy_present and not force:
+            if current_present:
+                # Both shapes present -> remove only our duplicate legacy entry.
+                cfg.pop(LEGACY_HOOK_NAME, None)
+                bak = write_json_atomic(self.settings_file, cfg)
+                return {
+                    "provider": "antigravity", "status": "installed",
+                    "strategy": "NATIVE_SESSIONSTART_HOOK",
+                    "settings_file": str(self.settings_file),
+                    "entrypoint": str(self.entrypoint),
+                    "command": cmd,
+                    "backup": str(bak) if bak else None,
+                    "warnings": ["Removed duplicate legacy Voyager hook entry."],
+                }
+            return {
+                "provider": "antigravity", "status": "already_installed_legacy",
+                "strategy": "NATIVE_PREINVOCATION_HOOK",
+                "settings_file": str(self.settings_file),
+                "entrypoint": str(self.entrypoint),
+                "command": self._first_command(legacy),
+                "backup": None,
+                "warnings": [
+                    "Existing legacy `voyager-continuity.PreInvocation` hook "
+                    "preserved; no duplicate registration. Use force=True to "
+                    "migrate to `voyager.SessionStart + PreInvocation`.",
+                ],
+            }
+
+        if current_present and self._first_command(current) == cmd and not force:
+            return {
+                "provider": "antigravity", "status": "already_installed",
+                "strategy": "NATIVE_SESSIONSTART_HOOK",
+                "settings_file": str(self.settings_file),
+                "entrypoint": str(self.entrypoint),
+                "command": cmd,
+                "backup": None,
+                "warnings": [],
+            }
+
+        # Remove only our legacy entry before installing the current shape, so
+        # the two never fire on the same PreInvocation.
+        if legacy_present:
+            cfg.pop(LEGACY_HOOK_NAME, None)
+        # Preserve every unrelated named hook in the file.
         cfg[HOOK_NAME] = {
             "enabled": True,
             "SessionStart": [{
@@ -106,34 +161,49 @@ class AntigravityIntegration:
             return {"provider": "antigravity", "status": "error",
                     "message": f"cannot parse {self.settings_file}: {err}"}
         removed = 0
-        entry = cfg.get(HOOK_NAME)
-        if entry is not None:
-            if self._is_voyager_spec(entry):
-                cfg.pop(HOOK_NAME, None)
-                removed = 1
+        for name in (HOOK_NAME, LEGACY_HOOK_NAME):
+            entry = cfg.get(name)
+            if entry is not None and self._is_voyager_spec(entry):
+                cfg.pop(name, None)
+                removed += 1
         if removed or self.settings_file.exists():
             write_json_atomic(self.settings_file, cfg)
         return {"provider": "antigravity", "status": "removed", "removed": removed,
                 "settings_file": str(self.settings_file)}
 
-    @staticmethod
-    def _is_voyager_spec(entry: Any) -> bool:
+    @classmethod
+    def _first_command(cls, entry: Any) -> Optional[str]:
         if not isinstance(entry, dict):
-            return False
-        handlers = entry.get("SessionStart")
-        if not isinstance(handlers, list):
-            return False
-        return any(isinstance(h, dict) and ENTRYPOINT_BASENAME in str(h.get("command", ""))
-                   for h in handlers)
+            return None
+        for event in ("SessionStart", "PreInvocation"):
+            handlers = entry.get(event)
+            if isinstance(handlers, list):
+                for h in handlers:
+                    if isinstance(h, dict) and ENTRYPOINT_BASENAME in str(h.get("command", "")):
+                        return str(h.get("command"))
+        return None
+
+    @classmethod
+    def _is_voyager_spec(cls, entry: Any) -> bool:
+        """True for both current `SessionStart` and legacy `PreInvocation` shapes."""
+        return cls._first_command(entry) is not None
 
     def verify(self) -> Dict[str, Any]:
         cfg, err = self._load()
         present = False
         enabled = False
+        legacy_shape = False
+        duplicates = False
+        command = None
         if err is None and cfg is not None:
-            spec = cfg.get(HOOK_NAME)
-            present = self._is_voyager_spec(spec)
+            current = self._is_voyager_spec(cfg.get(HOOK_NAME))
+            legacy = self._is_voyager_spec(cfg.get(LEGACY_HOOK_NAME))
+            present = bool(current or legacy)
+            duplicates = bool(current and legacy)
+            legacy_shape = bool(legacy and not current)
+            spec = cfg.get(HOOK_NAME) if current else cfg.get(LEGACY_HOOK_NAME)
             enabled = bool(isinstance(spec, dict) and spec.get("enabled", True) is not False)
+            command = self._first_command(spec)
         ok = bool(present and enabled and self.entrypoint.is_file())
         return {
             "verified": ok,
@@ -142,8 +212,13 @@ class AntigravityIntegration:
                 "voyager_entry_present": present,
                 "enabled": enabled,
                 "entrypoint_exists": self.entrypoint.is_file(),
+                "legacy_preinvocation_shape": legacy_shape,
+                "duplicate_voyager_registration": duplicates,
             },
-            "strategy": "NATIVE_SESSIONSTART_HOOK" if ok else "INSTALLED_INCOMPLETE",
+            "command": command,
+            "strategy": ("NATIVE_PREINVOCATION_HOOK" if (ok and legacy_shape)
+                         else "NATIVE_SESSIONSTART_HOOK" if ok
+                         else "INSTALLED_INCOMPLETE"),
         }
 
     def capabilities(self) -> Any:

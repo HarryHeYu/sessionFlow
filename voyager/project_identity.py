@@ -84,6 +84,79 @@ _NON_PROJECT_DIR_NAMES = _PROVIDER_STATE_DIR_NAMES | frozenset((
     "$recycle.bin", "system volume information",
 ))
 
+#: Shared directories that must never be pinned to a single project by an
+#: explicit `project bind` / `project confirm`.  A per-workspace leaf under
+#: these roots is fine; the root itself serves unrelated projects (R43/C2).
+_SHARED_BIND_ROOT_NAMES = _PROVIDER_STATE_DIR_NAMES | frozenset((
+    ".workbuddy-ai", "chatgpt-projects",
+))
+
+
+def codex_desktop_workspace_root(home: Optional[Path] = None) -> Optional[Path]:
+    """Read ``[desktop].projectlessWorkspaceRoot`` from ``~/.codex/config.toml``.
+
+    Strictly read-only. Returns None when the config is absent or malformed.
+    The Desktop app uses this root for projectless chats, so binding the root
+    itself would hand every unrelated chat one project's context.
+    """
+    try:
+        import tomllib
+    except ImportError:  # pragma: no cover - Python < 3.11
+        return None
+    cfg = (home or Path.home()) / ".codex" / "config.toml"
+    try:
+        data = tomllib.loads(cfg.read_text(encoding="utf-8"))
+        val = (data.get("desktop") or {}).get("projectlessWorkspaceRoot")
+        if isinstance(val, str) and val.strip():
+            return Path(val).expanduser().absolute()
+    except Exception:
+        return None
+    return None
+
+
+def validate_bindable_path(path: str, *, home: Optional[Path] = None) -> None:
+    """Reject binding a shared provider directory to one project (R43/C2).
+
+    Codex Desktop hands hooks a cwd under either
+    ``~/.codex/.chatgpt-projects/g-p-<id>`` (a ChatGPT Project) or
+    ``[desktop].projectlessWorkspaceRoot/<date>/<chat>`` (projectless chat).
+    Those specific leaves are stable and unique and may be bound to the project
+    they belong to.  Their shared parents are used by unrelated projects and
+    must never be pinned to one.
+    """
+    raw = str(path or "")
+    if not raw.strip():
+        raise ValueError("directory_not_anchored")
+    p = Path(raw).expanduser().absolute()
+    norm = os.path.normcase(os.path.realpath(str(p)))
+    parts = [x for x in norm.replace("/", "\\").split("\\") if x]
+    lowered = [x.lower() for x in parts]
+    if not parts or (len(parts) == 1 and lowered[0].endswith(":")):
+        raise ValueError("shared_provider_directory: filesystem root cannot be bound")
+    if lowered[-1] in _SHARED_BIND_ROOT_NAMES:
+        raise ValueError(
+            "shared_provider_directory: %s is a shared provider state directory; "
+            "bind the specific workspace directory instead" % raw)
+    for marker in _PROVIDER_STATE_DIR_NAMES:
+        if marker in lowered:
+            idx = lowered.index(marker)
+            if len(lowered) - idx <= 2:
+                raise ValueError(
+                    "shared_provider_directory: %s is a shared provider container; "
+                    "bind a specific workspace leaf (e.g. "
+                    ".codex/.chatgpt-projects/g-p-*)" % raw)
+            break
+    root = codex_desktop_workspace_root(home)
+    if root is not None:
+        try:
+            rn = os.path.normcase(os.path.realpath(str(root)))
+        except OSError:
+            rn = os.path.normcase(str(root))
+        if norm == rn or rn.startswith(norm + "\\"):
+            raise ValueError(
+                "shared_provider_directory: %s is Codex Desktop's shared workspace "
+                "root; bind a specific chat workspace directory under it" % raw)
+
 
 # ---------------------------------------------------------------------------
 # Schema (additive, idempotent)
@@ -706,6 +779,7 @@ def confirm_relocation(store: Any, new_path: str,
     """
     if not os.path.isdir(str(new_path)):
         raise ValueError("directory_not_anchored")
+    validate_bindable_path(new_path)
     init_project_schema(store)
     pid = project_id_hint
     target_tid = thread_id
@@ -803,6 +877,7 @@ def bind_project(store: Any, path: str, *, thread_id: Optional[str] = None,
         raise ValueError("bind_project requires thread_id or project_id")
     if not os.path.isdir(str(path)):
         raise ValueError("directory_not_anchored")
+    validate_bindable_path(path)
     if thread_id:
         trow = store.thread_get(thread_id)
         if trow is None:

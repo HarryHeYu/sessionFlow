@@ -791,7 +791,7 @@ def cmd_integrate_status(args) -> int:
     from .skill import check_integration_status
 
     VALID_PROVIDERS = ["codex", "claude", "grok", "zcode", "cursor",
-                       "kiro", "antigravity", "dsh", "opencode"]
+                       "kiro", "antigravity", "dsh", "opencode", "workbuddy"]
     
     # Validate provider arguments if any were provided
     if args.providers:
@@ -818,7 +818,7 @@ def cmd_integrate_status(args) -> int:
         from .capability_matrix import DIMENSIONS, collect_evidence, resolve_cell
         deep = {}
         for p in (providers or ["codex", "claude", "grok", "zcode", "cursor",
-                                "kiro", "antigravity", "dsh", "opencode"]):
+                                "kiro", "antigravity", "dsh", "opencode", "workbuddy"]):
             ev = (collect_evidence(p, db_path=_db_arg)
                   if _db_arg is not None else collect_evidence(p))
             deep[p] = {d: resolve_cell(p, d, ev) for d in DIMENSIONS}
@@ -881,7 +881,7 @@ def cmd_integrate_uninstall(args) -> int:
     from .skill import uninstall_integration
 
     valid = ["codex", "claude", "grok", "zcode", "cursor", "kiro",
-             "antigravity", "dsh", "opencode"]
+             "antigravity", "dsh", "opencode", "workbuddy"]
     if args.provider not in valid:
         print(f"voyager integrate uninstall: error: argument provider: "
               f"invalid choice: {args.provider!r} (choose from "
@@ -3437,7 +3437,8 @@ def build_parser() -> argparse.ArgumentParser:
     # voyager integrate install <provider>
     iisp = isp.add_parser("install", help="install full integration for provider")
     iisp.add_argument("provider", choices=["codex", "claude", "grok", "dsh",
-                                           "antigravity", "zcode", "cursor", "kiro", "opencode"],
+                                           "antigravity", "zcode", "cursor", "kiro",
+                                           "opencode", "workbuddy"],
                       help="target provider to integrate")
     iisp.add_argument("--force", action="store_true",
                       help="overwrite modified files and re-generate bootstraps")
@@ -3450,7 +3451,7 @@ def build_parser() -> argparse.ArgumentParser:
     istp = isp.add_parser("status", help="check integration status for providers")
     istp.add_argument("providers", nargs="*", default=None,
                       help="providers to check (codex/claude/grok/zcode/cursor/"
-                           "kiro/antigravity/dsh); omit for the 4 "
+                           "kiro/antigravity/dsh/opencode/workbuddy); omit for the 4 "
                            "integrate-install providers")
     istp.add_argument("--home", help="override HOME for paths (testing)")
     istp.add_argument("--json", action="store_true")
@@ -3523,7 +3524,8 @@ def build_parser() -> argparse.ArgumentParser:
     # voyager integrate remove <provider>
     irmp = isp.add_parser("remove", help="remove integration for provider")
     irmp.add_argument("provider", choices=["codex", "claude", "grok", "dsh",
-                                           "antigravity", "zcode", "cursor", "kiro", "opencode"],
+                                           "antigravity", "zcode", "cursor", "kiro",
+                                           "opencode", "workbuddy"],
                       help="provider to remove integration for")
     irmp.add_argument("--home", help="override HOME for paths (testing)")
     irmp.add_argument("--json", action="store_true",

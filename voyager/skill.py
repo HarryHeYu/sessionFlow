@@ -295,9 +295,12 @@ def startup_guidance(provider: str) -> str:
             "Voyager command at session start to \"recover\" context --\n"
             "continue the work.\n"
             "If it is absent (no active WorkThread for this repository, or\n"
-            "the hook is not registered on this machine), nothing will arrive\n"
-            "later. Read the index yourself: `voyager status`,\n"
-            "`voyager preview`, `voyager search \"<topic>\"`, `voyager show <id>`,\n"
+            "the hook is not registered / the workspace is not bound), nothing\n"
+            "will arrive later. On-demand MCP-assisted fallback (only now):\n"
+            "if `voyager_context` is among your MCP tools, call it once with\n"
+            "the current cwd to fetch the compiled Continuation; otherwise\n"
+            "read the index yourself: `voyager status`, `voyager preview`,\n"
+            "`voyager search \"<topic>\"`, `voyager show <id>`,\n"
             "`voyager brief`, or `voyager continue --plan` (read-only).\n"
             "Over the `voyager api` bridge the read-only ops are `current_work`,\n"
             "`continue_context`, `search`, `recent` and `session`.\n"
@@ -522,6 +525,51 @@ def _install_receiver_extension(provider: str, home: Path,
     return result
 
 
+def _install_workbuddy_integration(home: Path, force: bool = False) -> Dict[str, Any]:
+    """MCP-assisted install into WorkBuddy Desktop's public config contract.
+
+    WorkBuddy has no user-level session-start hook, so this never claims
+    ``startup_status="H"`` or ``"Y"``.  It writes only ``mcp.json`` and a
+    reversible Skill managed block.
+    """
+    from .integrations.workbuddy import HOST_CONSUMPTION, WorkBuddyIntegration
+
+    wb = WorkBuddyIntegration(home=home)
+    r = wb.install(force=force)
+    if r.get("status") == "error":
+        return {
+            "provider": "workbuddy", "status": "error",
+            "hook": r, "warnings": [str(r.get("message"))],
+            "startup_status": "N", "auto_attach": False,
+            "host_consumption": HOST_CONSUMPTION,
+        }
+    diag = None
+    try:
+        diag = wb.diagnose()
+    except Exception:
+        pass
+    return {
+        "provider": "workbuddy",
+        "status": "success",
+        "skill": {"status": "installed", "path": r["skill_file"]},
+        "mcp": {
+            "status": "registered",
+            "path": r["mcp_config"],
+            "message": "Voyager MCP registered (stdio, MCP-assisted)",
+        },
+        "hook": r,
+        "bootstrap": {"status": "not-applicable"},
+        "startup_status": "A",  # assisted only; never H/Y without a native hook
+        "auto_attach": False,
+        "verified": "pending_real_provider_test",
+        "mode": "MCP_ASSISTED",
+        "zero_touch": False,
+        "host_consumption": HOST_CONSUMPTION,
+        "desktop_diagnosis": diag,
+        "warnings": list(r.get("warnings") or []),
+    }
+
+
 def install_integration(provider: str, force: bool = False,
                         home: Optional[Path] = None) -> Dict[str, Any]:
     """Install complete integration for a provider.
@@ -532,6 +580,8 @@ def install_integration(provider: str, force: bool = False,
        verified:string}
     """
     home = home or Path.home()
+    if provider == "workbuddy":
+        return _install_workbuddy_integration(home=home, force=force)
     if provider in ("antigravity", "zcode", "cursor", "kiro", "opencode"):
         return _install_receiver_extension(provider, home=home, force=force)
     result: Dict[str, Any] = {"provider": provider, "status": "pending"}
@@ -700,7 +750,7 @@ def install_integration(provider: str, force: bool = False,
 
 KNOWN_UNINSTALL_PROVIDERS = (
     "codex", "claude", "grok", "zcode", "cursor", "kiro", "antigravity", "dsh",
-    "opencode",
+    "opencode", "workbuddy",
 )
 
 
@@ -745,6 +795,38 @@ def uninstall_integration(provider: str, home: Optional[Path] = None,
         dest.parent.mkdir(parents=True, exist_ok=True)
         shutil.copy2(path, dest)
         result["backups"].append({"original": str(path), "backup": str(dest)})
+
+    # WorkBuddy's public config root is <config_dir>/mcp.json and
+    # <config_dir>/skills/<name>/SKILL.md, not <home>/.workbuddy/skills/...
+    if provider == "workbuddy":
+        from .integrations.workbuddy import WorkBuddyIntegration
+        wb = WorkBuddyIntegration(home=home)
+        if dry_run:
+            result["status"] = "dry-run"
+            result["mcp"] = {"status": "would-remove", "path": str(wb.mcp_config)}
+            result["skill"] = {"status": "would-remove", "path": str(wb.skill_file)}
+            result["actions"].append(f"remove Voyager MCP entry from {wb.mcp_config}")
+            result["actions"].append(f"remove Voyager managed block from {wb.skill_file}")
+        else:
+            if wb.mcp_config.is_file():
+                _backup(wb.mcp_config)
+            if wb.skill_file.is_file():
+                _backup(wb.skill_file)
+            rr = wb.remove()
+            result["status"] = rr["status"] if rr.get("status") != "error" else "error"
+            result["mcp"] = {"status": "removed" if rr.get("removed") else "not-found",
+                             "path": str(wb.mcp_config)}
+            result["skill"] = {"status": "removed" if rr.get("removed") else "not-found",
+                               "path": str(wb.skill_file)}
+            result["hook"] = rr
+            result["actions"].append(f"remove Voyager MCP entry from {wb.mcp_config}")
+            result["actions"].append(f"remove Voyager managed block from {wb.skill_file}")
+            if rr.get("status") == "error":
+                result["warnings"].append(str(rr.get("message")))
+        if result["backups"]:
+            result["rollback"] = ("Restore each entry in `backups` from its "
+                                  "`backup` path to `original` to undo file changes.")
+        return result
 
     # Step 1: Skill file — never delete a file the user has edited unless forced.
     skill_root = home / SKILL_AGENT_ROOTS.get(provider, Path(f".{provider}/skills"))
@@ -1072,12 +1154,23 @@ def check_integration_status(providers: Optional[List[str]] = None,
         elif provider == "codex":
             from .integrations.codex import CodexIntegration
 
-            checks = CodexIntegration(home=home).verify().get("checks", {})
+            ci = CodexIntegration(home=home)
+            checks = ci.verify().get("checks", {})
             status["hook"]["registered"] = bool(
                 checks.get("hook_entrypoint_exists")
                 and checks.get("hooks_json_has_voyager"))
-            status["hook"]["command"] = str(
-                CodexIntegration(home=home).hook_command())
+            status["hook"]["command"] = str(ci.hook_command())
+            # R43/C2: "hook installed" is not "Desktop continuity works".
+            # Expose the eight-state diagnosis without changing the legacy
+            # startup_status letter consumed by existing callers.
+            try:
+                status["desktop_diagnosis"] = ci.diagnose()
+            except Exception as exc:
+                status["desktop_diagnosis"] = {
+                    "error": str(exc),
+                    "host_consumption": (
+                        "NOT VERIFIED — REAL PROVIDER EXECUTION PROHIBITED"),
+                }
         elif provider in ("antigravity", "zcode", "cursor"):
             import importlib
             mod_map = {
@@ -1102,6 +1195,29 @@ def check_integration_status(providers: Optional[List[str]] = None,
             status["hook"]["registered"] = bool(vr.get("verified"))
             status["hook"]["command"] = "OpenCode plugin context hook" if vr.get("verified") else None
             status["plugin"] = vr
+        elif provider == "workbuddy":
+            from .integrations.workbuddy import HOST_CONSUMPTION, WorkBuddyIntegration
+            wb = WorkBuddyIntegration(home=home)
+            vr = wb.verify()
+            status["skill"]["available"] = True
+            status["skill"]["installed"] = bool(vr["checks"]["skill_managed_block"])
+            status["skill"]["path"] = str(wb.skill_file)
+            status["mcp"]["available"] = True
+            status["mcp"]["registered"] = bool(vr["checks"]["voyager_mcp_registered"])
+            status["mcp"]["message"] = (
+                "Voyager MCP registered (stdio, MCP-assisted)"
+                if status["mcp"]["registered"] else "Voyager MCP not registered")
+            status["hook"]["registered"] = False  # no public session-start hook
+            status["hook"]["command"] = None
+            status["workbuddy"] = vr
+            # R43/C4: report the MCP-assisted chain honestly, never H/Y.
+            try:
+                status["desktop_diagnosis"] = wb.diagnose()
+            except Exception as exc:
+                status["desktop_diagnosis"] = {
+                    "error": str(exc),
+                    "host_consumption": HOST_CONSUMPTION,
+                }
 
         # Determine startup_status based on platform capabilities
         if status["hook"]["registered"]:
@@ -1115,7 +1231,12 @@ def check_integration_status(providers: Optional[List[str]] = None,
         
         # Auto-attach capability (core always supports this)
         status["auto_attach"] = True
-        
+        if provider == "workbuddy":
+            # MCP-assisted only: the model must call voyager_context; no
+            # zero-touch auto-attach exists in WorkBuddy Desktop.
+            status["auto_attach"] = False
+            status["startup_status"] = "A" if status["mcp"]["registered"] else "N"
+
         results.append(status)
     
     return results
