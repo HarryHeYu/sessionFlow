@@ -76,6 +76,22 @@ startup hook, which can attach a session *before* any handoff.
 `voyager/integrations/` and is covered by tests; it does not mean the provider
 has been seen firing it. "Yes" in any column is a statement about code.
 
+### Desktop host integration (v1.10.0 candidate, unpublished)
+
+The table above describes the published `v1.9.0` core. The locally prepared
+`v1.10.0` candidate adds minimal desktop host integration without changing the
+six-rung ladder or promoting any desktop host to rung 6:
+
+| Desktop host | Candidate configuration | Delivery mode | Observed in isolated tests | Real host consumption |
+|---|---|---|---|---|
+| Codex Desktop | `voyager integrate install/status/remove codex`, shared-directory bind guard, eight-state `desktop_diagnosis` | hook + on-demand MCP-assisted fallback | project identity, no cross-project leak, fallback, ambiguous threads | `NOT VERIFIED` |
+| WorkBuddy Desktop | `voyager integrate install/status/remove workbuddy`, `mcp.json` + `voyager-continuity` Skill | rung 4 `MCP_ASSISTED` (`zero_touch=False`, `auto_attach=False`) | config install/verify/remove, explicit `thread_id`, non-guessing attach | `NOT VERIFIED` |
+| Antigravity | legacy `PreInvocation` preserved, current `voyager.SessionStart + PreInvocation` | native `PreInvocation` hook | Full/Delta, no-change no-repeat, atomic rollback, hard-termination Full recovery | `NOT VERIFIED` |
+
+`CONTEXT_EMITTED` (protocol stdout written) is not a host ACK and does not
+establish rung 6. See [DESKTOP_HOSTS.md](DESKTOP_HOSTS.md) for commands and
+natural acceptance steps.
+
 ### DSH, stated precisely
 
 DSH is INDEXED, WORKTHREAD-CAPABLE, BUNDLE-CAPABLE and TARGET-DELIVERABLE (plugin

@@ -559,14 +559,31 @@ Provider 的文件只读不改。Adapter 把各平台事件翻译成统一的 `S
 细节见 [docs/architecture.md](docs/architecture.md) 和
 [docs/DECISIONS.md](docs/DECISIONS.md)。
 
+## 桌面宿主接入 —— v1.10.0 候选（尚未发布）
+
+上文的 `v1.9.0` 正式版**不提供**已验证的桌面 zero-touch 旅程。本地准备的
+**未发布** `v1.10.0` 候选为三个桌面宿主提供最小接入：
+
+| 宿主 | 候选改动 | 方式 |
+|---|---|---|
+| Codex Desktop | 共享目录绑定守卫、八态只读 `voyager integrate status codex --json` 诊断、按需 MCP-assisted fallback | hook + 按需 MCP |
+| WorkBuddy Desktop | 可逆 `mcp.json` + Skill 安装（`voyager integrate install workbuddy`） | `MCP_ASSISTED`，无 session-start hook |
+| Antigravity | 兼容 legacy `PreInvocation`、原子 frontier 回滚、硬终止后 Full Context 恢复 | 原生 `PreInvocation` hook |
+
+三者仅通过隔离环境确定性测试与合成 provider 历史验证；**真实宿主消费统一为
+`NOT VERIFIED — REAL PROVIDER EXECUTION PROHIBITED`**，不宣称任何桌面 L4
+zero-touch 或 L5 自动回流路径。命令、状态解释与自然验收步骤见
+[docs/DESKTOP_HOSTS.zh-CN.md](docs/DESKTOP_HOSTS.zh-CN.md)
+([English](docs/DESKTOP_HOSTS.md))；公开路线图见
+[docs/ROADMAP.zh-CN.md](docs/ROADMAP.zh-CN.md)。
+
 ## 下一步
 
-索引是地基。真正的跳跃是 **Continuity Engine**：把多个 Agent、多个会话
-编译成*下一个* Agent 真正需要的上下文，然后接着干。UI（VS Code 侧边栏 /
-Context Composer）排在这条 pipeline 之后。
-
-分阶段计划、CLI 草稿和 issue 列表：
+公开路线图按产品交付、桌面宿主接入、真实使用与长期维护组织：
 [docs/ROADMAP.zh-CN.md](docs/ROADMAP.zh-CN.md) · [English](docs/ROADMAP.md)。
+历史工程阶段记录归档于
+[docs/archive/roadmap-legacy-continuity-engine.zh-CN.md](docs/archive/roadmap-legacy-continuity-engine.zh-CN.md)。
+其他 1.0 之后的想法见 [docs/POST-1.0.md](docs/POST-1.0.md)。
 
 ## 参与贡献
 

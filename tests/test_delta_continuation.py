@@ -581,7 +581,7 @@ def test_r27_docs_and_contract_are_consistent(tmp_path):
     contract = (root / "docs" / "DELTA_CONTINUATION.md").read_text(encoding="utf-8")
     index = (root / "docs" / "INDEX.md").read_text(encoding="utf-8")
     api = (root / "docs" / "API.md").read_text(encoding="utf-8")
-    roadmap = (root / "docs" / "ROADMAP.md").read_text(encoding="utf-8")
+    roadmap = (root / "docs" / "archive" / "roadmap-legacy-continuity-engine.md").read_text(encoding="utf-8")
     readme = (root / "README.md").read_text(encoding="utf-8")
 
     assert "summary diff" in contract and "transcript truncation" in contract

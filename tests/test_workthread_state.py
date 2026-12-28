@@ -531,7 +531,7 @@ def test_r26_docs_and_budget_contract_are_consistent():
     repo = Path(__file__).resolve().parents[1]
     doc = (repo / "docs" / "WORKTHREAD_STATE.md").read_text(encoding="utf-8")
     index = (repo / "docs" / "INDEX.md").read_text(encoding="utf-8")
-    roadmap = (repo / "docs" / "ROADMAP.md").read_text(encoding="utf-8")
+    roadmap = (repo / "docs" / "archive" / "roadmap-legacy-continuity-engine.md").read_text(encoding="utf-8")
     budget = (repo / "voyager" / "budget.py").read_text(encoding="utf-8")
 
     assert "WORKTHREAD_STATE.md" in index

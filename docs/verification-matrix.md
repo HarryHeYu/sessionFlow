@@ -49,6 +49,7 @@ verified anywhere".
 | R38 storage reliability | INTEGRATION + UNIT VERIFIED | `INTEGRATION` + `UNIT` | WAL / low-disk / 102 MiB synthetic DB / diagnostics; see `r38-delivery/runtime-acceptance.md`. |
 | R38-Delivery installed artifact acceptance | INSTALL VERIFIED + L2 INTEGRATION (7/7, 10/10) | `INSTALL-ONLY` + `INTEGRATION` | Installed `dsh-sessionflow-1.5.0.tgz` on isolated DSH `sdk-minimal` host; no model. |
 | R39 real-task benchmark & L1/L2 delivery | UNIT/INTEGRATION VERIFIED (delivery only); L3 NOT VERIFIED | `UNIT` + `INTEGRATION` | 28 tasks / 22 families, B0–B7, real tokenizer; no model effect claim. |
+| Desktop host integration (v1.10.0 candidate): Codex Desktop, WorkBuddy Desktop, Antigravity | UNIT + INTEGRATION VERIFIED; real host consumption NOT VERIFIED | `UNIT` + `INTEGRATION` | Isolated HOME/DB, synthetic provider histories and Mock Hosts. Codex shared-directory bind guard and eight-state diagnosis, on-demand MCP fallback; WorkBuddy MCP-assisted config/Skill with non-guessing attach; Antigravity legacy compatibility, atomic frontier rollback and unconfirmed-frontier Full Context recovery. `CONTEXT_EMITTED` is stdout emission, never a host ACK. See [DESKTOP_HOSTS.md](DESKTOP_HOSTS.md). |
 
 ## Evidence-table reading (2026-12-12)
 

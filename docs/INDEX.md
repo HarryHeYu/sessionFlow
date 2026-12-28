@@ -16,6 +16,8 @@ wrong; it is history, and it should not be quoted as current state.
 | [../README.md](../README.md) | USER_GUIDE | new user | maintained |
 | [../README.zh-CN.md](../README.zh-CN.md) | USER_GUIDE (中文) | new user | maintained |
 | [QUICKSTART.md](QUICKSTART.md) | USER_GUIDE | new user | maintained |
+| [DESKTOP_HOSTS.md](DESKTOP_HOSTS.md) | USER_GUIDE | desktop host user | maintained — v1.10.0 candidate: Codex Desktop, WorkBuddy Desktop, Antigravity; real host consumption NOT VERIFIED |
+| [DESKTOP_HOSTS.zh-CN.md](DESKTOP_HOSTS.zh-CN.md) | USER_GUIDE (中文) | desktop host user | maintained — v1.10.0 candidate desktop host guide |
 | [TRY-SESSIONFLOW.md](TRY-SESSIONFLOW.md) | USER_GUIDE | new user | maintained — shortest safe trial path |
 | [GLOSSARY.md](GLOSSARY.md) | REFERENCE | everyone | maintained |
 | [CONCEPT_MODEL.md](CONCEPT_MODEL.md) | ARCHITECTURE | everyone | maintained |
@@ -114,8 +116,8 @@ true on a date; it is not a description of the product and is not updated.
 
 | Document | Kind | Audience | Status |
 |---|---|---|---|
-| [ROADMAP.md](ROADMAP.md) | ROADMAP | everyone | maintained |
-| [ROADMAP.zh-CN.md](ROADMAP.zh-CN.md) | ROADMAP (中文) | everyone | maintained |
+| [ROADMAP.md](ROADMAP.md) | ROADMAP | everyone | maintained — product delivery, desktop hosts, real usage and long-term maintenance |
+| [ROADMAP.zh-CN.md](ROADMAP.zh-CN.md) | ROADMAP (中文) | everyone | maintained — product-oriented public roadmap |
 | [POST-1.0.md](POST-1.0.md) | ROADMAP | maintainer | maintained — the post-1.0 backlog |
 | [DOGFOOD.md](DOGFOOD.md) | DEVELOPER_GUIDE | maintainer | maintained — how to verify against real agent sessions |
 
@@ -150,7 +152,7 @@ reports. `v1.2.0.md` and `v1.3.0.md` were backfilled on 2026-11-09 and say so.
 
 | Directory | What it holds | Status |
 |---|---|---|
-| [archive/](archive/) | Everything historical, in three groups: root phase reports (2026-09), one autonomous session (2026-09-29), completed audits (2026-10). Each has its own README. | frozen |
+| [archive/](archive/) | Everything historical: root phase reports (2026-09), one autonomous session (2026-09-29), completed audits (2026-10), and the legacy internal-phase Roadmap (`roadmap-legacy-continuity-engine.md` / `.zh-CN.md`). Each group has its own README. | frozen |
 
 Nothing in `archive/` is maintained, and paths inside archived files point at the
 layout of the day they were written.

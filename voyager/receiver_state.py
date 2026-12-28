@@ -47,7 +47,7 @@ SESSION_OVERLAY_KEYS = (
     "prepared_frontier", "prepared_at", "delivered_frontier", "delivered_at",
     "delivery_count", "delivered_basis", "runtime_ack", "pending_delivery",
     "inline_delivered", "inline_target_session_id", "inline_consumed",
-    "target_session_id",
+    "target_session_id", "emission_chain_id", "expect_stdout_emit",
 )
 DEFAULT_RECORD: Dict[str, Any] = {
     "prepared_frontier": None,
@@ -246,11 +246,17 @@ def mark_receiver_delivered(
     frontier: Optional[Dict[str, Any]] = None,
     clear_pending: bool = True,
     runtime_ack: str = "hook_emitted",
+    emission_chain_id: Optional[str] = None,
+    expect_stdout_emit: Optional[bool] = None,
 ) -> Dict[str, Any]:
     rec = get_receiver_record(store, thread_id, provider, native_session_id=native_session_id)
     snap = dict(frontier if frontier is not None else build_frontier(store, thread_id))
     snap["session_digest"] = _session_digests(store, thread_id, snap)
     rec["delivered_frontier"] = snap
+    if emission_chain_id is not None:
+        rec["emission_chain_id"] = emission_chain_id
+    if expect_stdout_emit is not None:
+        rec["expect_stdout_emit"] = expect_stdout_emit
     rec["delivered_at"] = time.time()
     rec["delivery_count"] = int(rec.get("delivery_count") or 0) + 1
     rec["delivery_channel"] = channel

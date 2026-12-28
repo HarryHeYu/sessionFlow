@@ -424,3 +424,16 @@ are not required to share a number; what binds them is **bridge schema 1**, whic
 the plugin declares and the core reports (`voyager integration-info --json`). A
 newer core that kept the schema would need no plugin release, and the plugin
 refuses an older core by name rather than misbehaving.
+
+---
+
+## 12. Desktop hosts (v1.10.0 candidate — unpublished)
+
+The published `v1.9.0` install above does not include the desktop host
+integration prepared in the local `v1.10.0` candidate. When that candidate is
+released, [DESKTOP_HOSTS.md](DESKTOP_HOSTS.md)
+([中文](DESKTOP_HOSTS.zh-CN.md)) covers Codex Desktop, WorkBuddy Desktop and
+Antigravity: install/status/remove commands, state interpretation, bind safety
+and natural acceptance steps. Its desktop behaviour is verified in isolated
+deterministic tests only; real host consumption is
+`NOT VERIFIED — REAL PROVIDER EXECUTION PROHIBITED`.

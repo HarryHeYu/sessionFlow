@@ -3,7 +3,68 @@
 All notable changes to Voyager are documented here. Format loosely follows
 [Keep a Changelog](https://keepachangelog.com/); versions are dated.
 
-## [Unreleased]
+## [1.10.0] — 2026-12-28
+
+> **Release candidate — unpublished.** Core `v1.10.0` is prepared locally for
+> review. Install pins and tagged release notes still point at the published
+> `v1.9.0`. Desktop host behaviour is verified with deterministic isolated tests
+> and synthetic provider histories only; real host consumption is
+> `NOT VERIFIED — REAL PROVIDER EXECUTION PROHIBITED`.
+
+### Added
+
+- **Codex Desktop integration hardening.** `validate_bindable_path()` rejects
+  binding a project to shared provider directories (`.codex`,
+  `.codex/.chatgpt-projects`, the `[desktop].projectlessWorkspaceRoot` root,
+  `.workbuddy-ai`, filesystem roots and shared ancestors) after path
+  normalisation, including case variants and Windows junctions. `voyager
+  integrate status codex --json` now includes a read-only eight-state
+  `desktop_diagnosis` with `first_gap` / `next_action`. The managed `AGENTS.md`
+  block adds an on-demand MCP-assisted fallback when `[L0 Thread State]` is
+  absent and `voyager_context` is available; `[L0 Thread State]` is documented
+  as a model continuation hint, not a delivery ACK.
+- **WorkBuddy Desktop integration.** `voyager integrate install|status|remove
+  workbuddy` writes a reversible `mcpServers.voyager` entry into WorkBuddy's
+  `mcp.json` and installs the `voyager-continuity` Skill. Mode is
+  `MCP_ASSISTED` with `zero_touch=False` and `auto_attach=False`. Session
+  association requires an explicit `thread_id`; `voyager_thread_attach` never
+  guesses a provider session ID from cwd or recency.
+- **Antigravity legacy compatibility.** `install` recognises and preserves the
+  legacy `{"voyager-continuity": {"PreInvocation": [...]}}` shape without
+  duplicate registration or forced migration; `--force` opts in to migration
+  to `voyager.SessionStart + PreInvocation`. `remove` removes only Voyager's
+  named hooks and preserves unrelated user hooks.
+- **Desktop host guide and product roadmap.** `docs/DESKTOP_HOSTS.md`
+  (`docs/DESKTOP_HOSTS.zh-CN.md`) documents commands, state vocabulary and
+  natural acceptance steps. `docs/ROADMAP.md` (`docs/ROADMAP.zh-CN.md`) is
+  reset to product delivery, desktop host integration, real usage and long-term
+  maintenance; the historical internal-phase list is archived under
+  `docs/archive/`.
+
+### Fixed
+
+- **Antigravity concurrent frontier rollback no longer clobbers another hook.**
+  Receiver state is updated in a single `BEGIN IMMEDIATE` transaction; a failed
+  `emit()` rolls back only its own frontier and dedup stamp, never a frontier
+  already committed by a concurrent hook.
+- **Antigravity hard termination no longer permanently loses context.** When
+  the stdout hook process commits a frontier but dies before emitting protocol
+  stdout, the next invocation clears the unconfirmed frontier and falls back to
+  Full Context. `prepared`, `emitted` and `consumed` remain distinct; no host
+  ACK is fabricated.
+- **WorkBuddy `remove()` write-back order.** The MCP entry is removed from the
+  in-memory config before writing it back; unrelated MCP servers and Skill
+  content are preserved.
+
+### Compatibility
+
+- Store schema is unchanged and Bridge schema remains `1`. No CLI command,
+  provider identity, session ID, Bridge op or MCP tool was removed.
+- Plugin v1.5.0 remains functionally compatible; no Plugin release is required
+  for this Core candidate (Plugin v1.6.0 was considered and not needed because
+  the plugin has no changes and the schema is unchanged).
+- Published install pins remain on the immutable `v1.9.0` tag until this
+  candidate is approved and released.
 
 ## [1.9.0] — 2026-12-23
 

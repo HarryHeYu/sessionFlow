@@ -188,7 +188,7 @@ def test_cli_integrate_uninstall_invalid_provider_exit_2(capsys):
 
 # --- non-PROVIDER_CONFIG hook config detection (fix false configured=-) ------
 
-def test_antigravity_hook_file_detected_despite_unregistered_status_row(tmp_path):
+def test_antigravity_legacy_hook_file_detected_by_status_row_and_chain(tmp_path):
     home = tmp_path / "home"
     cfg = home / ".gemini" / "config" / "hooks.json"
     cfg.parent.mkdir(parents=True)
@@ -203,14 +203,16 @@ def test_antigravity_hook_file_detected_despite_unregistered_status_row(tmp_path
     before = db.read_bytes()
 
     row = check_integration_status(providers=["antigravity"], home=home)[0]
-    # Precondition: status_row itself is blind to hooks.json for antigravity.
-    assert row["hook"]["registered"] is False
-    assert row["startup_status"] == "N"
+    # R43 legacy compatibility: status_row now recognises the legacy
+    # voyager-continuity PreInvocation shape as a registered native hook.
+    assert row["hook"]["registered"] is True
+    assert row["startup_status"] == "H"
 
     chain = compute_chain("antigravity", row, home=home, db_path=db)
     assert chain["configured"]["ok"] is True
     assert chain["line"].startswith("installed=Y -> configured=Y")
-    assert any("hooks.json" in str(x) for x in chain["configured"]["evidence"])
+    assert "hook" in chain["configured"]["evidence"]
+    assert "startup=H" in chain["configured"]["evidence"]
     assert db.read_bytes() == before
 
 

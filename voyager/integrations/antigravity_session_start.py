@@ -168,7 +168,8 @@ def normalize_event(stdin_raw: str, cwd: Optional[str] = None) -> Dict[str, Any]
     }
 
 
-def _handle_later_invocation(store: Optional[Any], payload: Dict[str, Any]
+def _handle_later_invocation(store: Optional[Any], payload: Dict[str, Any],
+                             require_stdout_emit: bool = False
                              ) -> Dict[str, Any]:
     """R41/C2: deliver ONLY undelivered new thread events on turns > 0.
 
@@ -199,6 +200,11 @@ def _handle_later_invocation(store: Optional[Any], payload: Dict[str, Any]
             # mid-conversation from an arbitrary turn index would be a surprise.
             return {"status": "skipped", "reason": "not_first_invocation"}
 
+        # R44: a hard kill between frontier commit and stdout leaves an
+        # advanced frontier with no CONTEXT_EMITTED for its chain.  Recover
+        # through the existing Full Context path instead of omitting it forever.
+        _clear_unconfirmed_frontier(st, tid, session_id)
+
         d = _rs.compute_receiver_delivery(
             st, tid, PROVIDER, native_session_id=session_id,
             max_chars=PROVIDER_L1_BUDGET)
@@ -217,7 +223,9 @@ def _handle_later_invocation(store: Optional[Any], payload: Dict[str, Any]
             _rs.mark_receiver_delivered(
                 st, tid, PROVIDER, channel="hook",
                 native_session_id=session_id, frontier=d["frontier"],
-                clear_pending=True, runtime_ack="hook_context_compiled_for_emit")
+                clear_pending=True, runtime_ack="hook_context_compiled_for_emit",
+                emission_chain_id=correlation_id,
+                expect_stdout_emit=require_stdout_emit)
             _mark_delivered_now(session_id)
             after = _snapshot_delivery_state(st, tid, session_id)
             _log_event({"ts": time.time(), "event": "context_ready_delta",
@@ -244,6 +252,7 @@ def handle_antigravity_pre_invocation(
     cwd: Optional[str] = None,
     store: Optional[Any] = None,
     stdin_raw: Optional[str] = None,
+    require_stdout_emit: bool = False,
 ) -> Dict[str, Any]:
     """PreInvocation -> persistent context: full on first turn, delta later."""
     if stdin_raw is None:
@@ -254,7 +263,8 @@ def handle_antigravity_pre_invocation(
     invocation_num = payload["invocation_num"]
     if invocation_num is not None and invocation_num != 0:
         try:
-            return _handle_later_invocation(store, payload)
+            return _handle_later_invocation(
+                store, payload, require_stdout_emit=require_stdout_emit)
         except Exception as e:
             _log_event({"ts": time.time(), "event": "later_invocation_error",
                         "error": str(e), "session_id": payload["native_session_id"]})
@@ -330,7 +340,9 @@ def handle_antigravity_pre_invocation(
                 _rs.mark_receiver_delivered(
                     store, result.thread_id, PROVIDER, channel="hook",
                     native_session_id=session_id, clear_pending=False,
-                    runtime_ack="hook_context_compiled_for_emit")
+                    runtime_ack="hook_context_compiled_for_emit",
+                    emission_chain_id=correlation_id,
+                    expect_stdout_emit=require_stdout_emit)
         except Exception:
             pass
 
@@ -437,6 +449,63 @@ def emit(result: Dict[str, Any]) -> int:
     return 0
 
 
+def _chain_emitted(chain_id: Optional[str]) -> bool:
+    """Has emit() actually written protocol stdout for this verification chain?"""
+    if not chain_id:
+        return False
+    from voyager.store import Store as _Store
+    from voyager.verification_harness import CONTEXT_EMITTED
+    st = _Store()
+    try:
+        row = st.con.execute(
+            "SELECT 1 FROM verification_events "
+            "WHERE event_type=? AND correlation_id=? LIMIT 1",
+            (CONTEXT_EMITTED, chain_id)).fetchone()
+        return bool(row)
+    except Exception:
+        return False
+    finally:
+        try:
+            st.close()
+        except Exception:
+            pass
+
+
+def _clear_unconfirmed_frontier(store: Any, thread_id: str,
+                                session_id: str) -> bool:
+    """Clear a frontier whose owning chain never emitted stdout (R44).
+
+    Uses the existing atomic receiver-state transaction; no new table, ACK
+    service or queue.  Once cleared, ``compute_receiver_delivery`` automatically
+    falls back to its Full Context path on the next invocation.
+    """
+    from voyager import receiver_state as _rs
+    try:
+        def _maybe_clear(data: Dict[str, Any]) -> bool:
+            prov = data.get(PROVIDER)
+            sessions = prov.get("sessions") if isinstance(prov, dict) else None
+            overlay = sessions.get(str(session_id)) if isinstance(sessions, dict) else None
+            if not isinstance(overlay, dict):
+                return False
+            chain = overlay.get("emission_chain_id")
+            # Only a stdout-emitting hook process (main()) owns the promise to
+            # emit; direct handler callers keep the R41 baseline contract.
+            if not overlay.get("expect_stdout_emit") or not chain or _chain_emitted(chain):
+                return False
+            overlay["delivered_frontier"] = None
+            overlay["emission_chain_id"] = None
+            _log_event({"ts": time.time(), "event": "unconfirmed_frontier_recovered",
+                        "thread_id": thread_id, "session_id": session_id,
+                        "chain_id": chain})
+            return True
+
+        return bool(_rs._mutate_all(store, thread_id, _maybe_clear))
+    except Exception as e:
+        _log_event({"ts": time.time(), "event": "unconfirmed_frontier_error",
+                    "error": str(e)})
+        return False
+
+
 def _snapshot_delivery_state(store: Any, thread_id: str,
                              session_id: Optional[str]) -> Dict[str, Any]:
     """Capture pre-delivery frontier + dedup stamp for emit-failure rollback."""
@@ -531,7 +600,7 @@ def _rollback_delivery_state(result: Dict[str, Any]) -> None:
 
 def main() -> int:
     try:
-        result = handle_antigravity_pre_invocation()
+        result = handle_antigravity_pre_invocation(require_stdout_emit=True)
     except Exception as e:
         _log_event({"ts": time.time(), "event": "handler_crash", "error": str(e)})
         return 0

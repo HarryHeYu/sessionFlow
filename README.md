@@ -77,6 +77,26 @@ See the [causal continuity protocol](docs/causal-continuity-benchmark.md) and th
 - **VS Code:** package and isolated install verified (`LIVE-R16` / `INSTALL-ONLY`); full GUI activation and one-click-switch E2E are NOT VERIFIED.
 - **All provider adapters:** indexed adapters are not equally live-verified. Check the [verification matrix](docs/verification-matrix.md) before making a provider-specific claim.
 
+## Desktop host integration — v1.10.0 candidate (unpublished)
+
+The published `v1.9.0` install above does **not** provide a verified zero-touch
+desktop journey. A locally prepared, **unpublished** `v1.10.0` candidate adds
+minimal desktop host integration for three hosts:
+
+| Host | Candidate integration | Mode |
+|---|---|---|
+| Codex Desktop | shared-directory bind guard, eight-state `voyager integrate status codex --json` diagnosis, on-demand MCP-assisted fallback | hook + on-demand MCP |
+| WorkBuddy Desktop | reversible `mcp.json` + Skill installation (`voyager integrate install workbuddy`) | `MCP_ASSISTED`, no session-start hook |
+| Antigravity | legacy `PreInvocation` compatibility, atomic frontier rollback, Full Context recovery after hard termination | native `PreInvocation` hook |
+
+All three are verified with deterministic isolated tests and synthetic provider
+histories only. **Real host consumption is
+`NOT VERIFIED — REAL PROVIDER EXECUTION PROHIBITED`**; no L4 zero-touch or L5
+automatic write-back desktop path is claimed. Commands, state vocabulary and
+natural acceptance steps are in [docs/DESKTOP_HOSTS.md](docs/DESKTOP_HOSTS.md)
+([中文](docs/DESKTOP_HOSTS.zh-CN.md)); the product-oriented plan is in
+[docs/ROADMAP.md](docs/ROADMAP.md).
+
 [中文说明](https://github.com/HarryHeYu/sessionFlow/blob/main/README.zh-CN.md)
 
 ## A day with sessionFlow
@@ -829,14 +849,14 @@ Details in [docs/architecture.md](https://github.com/HarryHeYu/sessionFlow/blob/
 
 ## What's next
 
-The Continuity Engine core is complete (see
-[docs/ROADMAP.md](https://github.com/HarryHeYu/sessionFlow/blob/main/docs/ROADMAP.md) for the full close-out). The
-post-1.0 backlog — VS Code Context Composer UI, auto-clustering
-research, Claude/DSH transcript gates, scoped scan, fs-event watcher,
-PyPI/packaging polish — lives in [docs/POST-1.0.md](https://github.com/HarryHeYu/sessionFlow/blob/main/docs/POST-1.0.md).
-
-Phased plan, CLI sketches, and the issue list:
-[docs/ROADMAP.md](https://github.com/HarryHeYu/sessionFlow/blob/main/docs/ROADMAP.md) · [中文](https://github.com/HarryHeYu/sessionFlow/blob/main/docs/ROADMAP.zh-CN.md).
+The published roadmap is organised by product delivery, desktop host
+integration, real usage and long-term maintenance:
+[docs/ROADMAP.md](https://github.com/HarryHeYu/sessionFlow/blob/main/docs/ROADMAP.md)
+· [中文](https://github.com/HarryHeYu/sessionFlow/blob/main/docs/ROADMAP.zh-CN.md).
+The historical engineering phase record is archived at
+[docs/archive/roadmap-legacy-continuity-engine.md](docs/archive/roadmap-legacy-continuity-engine.md).
+Other post-1.0 ideas live in
+[docs/POST-1.0.md](https://github.com/HarryHeYu/sessionFlow/blob/main/docs/POST-1.0.md).
 
 ## Contributing
 
