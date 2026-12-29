@@ -41,7 +41,7 @@ MUTATIONS: List[Dict[str, object]] = [
         "description": "timestamp cutoff replaces the canonical frontier",
         "replacements": [
             ("voyager/delta.py",
-             "            if _event_key(ev) > cut:\n",
+             "            if event_after_boundary(ev, boundary):\n",
              "            if float(ev.get(\"ts\") or 0) > 1000.0:  # MUTATION\n", 1),
         ],
         "tests": [
@@ -56,7 +56,7 @@ MUTATIONS: List[Dict[str, object]] = [
         "description": "delta accidentally includes pre-frontier events",
         "replacements": [
             ("voyager/delta.py",
-             "            if _event_key(ev) > cut:\n",
+             "            if event_after_boundary(ev, boundary):\n",
              "            if True:  # MUTATION\n", 1),
         ],
         "tests": [

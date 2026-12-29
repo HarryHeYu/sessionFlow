@@ -92,6 +92,9 @@ def build_result(result: Any, classification: str, cwd: str) -> dict:
     info = {
         "context_source": getattr(result, "context_source", None),
         "recommended_action": getattr(result, "recommended_action", None),
+        # Why the core confirmed there is nothing to continue: with the default
+        # project thread on, "no thread" has more than one meaning.
+        "reason": getattr(result, "auto_attach_reason", None),
     }
     if classification in ("ambiguous", "error"):
         return {"status": "error", "classification": classification,

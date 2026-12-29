@@ -45,10 +45,11 @@ LEGACY_HEADING = "## 跨 Agent 会话记忆（voyager）"
 # the text names what to look for and what to do when it is absent.
 MANAGED_BLOCK = MANAGED_BEGIN + "\n" + """## 跨 Agent 会话记忆（voyager）
 
-如果上下文里有 `[L0 Thread State]` 段（文档 `format: tiered-v1`），说明 voyager
-已在首轮之前通过 SessionStart hook 注入了当前 WorkThread 的任务上下文（目标、
-最近真实对话与工作、仓库状态）——直接继续既有任务，不要为了"恢复"上下文再
-调用 voyager。
+如果上下文里有 `[L0 Thread State]` 段（文档 `format: tiered-v1`），说明本轮
+上下文已带有 Voyager 注入的任务上下文（目标、最近真实对话与工作、仓库状态）；
+它只是模型接续提示，不是可靠的宿主交付确认，可能过期或来自别的 WorkThread。
+直接继续既有任务，不要为了"恢复"上下文重复查询；若用户明确要求检索历史，
+或该标记与当前任务明显不符，按下方"仅当需要更早历史时"处理。
 
 如果**没有**这一段（本仓库没有 active WorkThread，或当前 Codex 界面 / 本机配置
 不触发该 hook），不会有上下文稍后到达。需要继续既有工作时自己只读查询：
@@ -57,12 +58,18 @@ MANAGED_BLOCK = MANAGED_BEGIN + "\n" + """## 跨 Agent 会话记忆（voyager）
 - `voyager preview` —— `voyager continue` 将要交接的上下文
 - `voyager continue --plan` —— 只读预览：继续这件事会做什么
 
+**按需 MCP-assisted fallback（仅当上面这段缺失时）**：若工具列表中有
+`voyager_context` MCP 工具，调用一次
+`voyager_context(cwd=<当前工作目录>)` 取回编译好的 Continuation；这是
+Hook 未交付时的按需补偿，不要在已有 `[L0 Thread State]` 时重复查询；
+缺失标记不恢复无条件首轮重复查询。
+
 **仅当需要更早历史时**才检索：
 - `voyager search "关键词"` —— 全文检索（中英文均可）
 - `voyager show <id>` —— 某个会话的完整时间线
 - `voyager brief` —— 最近 48 小时全部 agent 摘要
 - 若工具列表中有 voyager MCP 工具（voyager_search / voyager_show /
-  voyager_brief），优先用它们
+  voyager_brief），按需使用
 """ + MANAGED_END
 
 
@@ -334,6 +341,148 @@ class CodexIntegration:
             "strategy": ("NATIVE_SESSIONSTART_HOOK" if all(checks.values())
                          else "STARTUP_ASSISTED"),
         }
+
+    def diagnose(self, cwd: Optional[str] = None,
+                 db_path: Optional[Any] = None) -> Dict[str, Any]:
+        """Eight-state, read-only diagnosis of Codex Desktop continuity.
+
+        Separates what configuration proves from what runtime evidence proves.
+        Consuming hook stdout is a host/model behavior and is NEVER inferred
+        from an emitted chain: it stays ``NOT VERIFIED`` without real provider
+        execution (R43/C2).
+        """
+        import os
+        from pathlib import Path
+        from .. import project_identity as pid
+        from ..store import open_read
+        from ..verification_harness import CONTEXT_EMITTED, CONTEXT_PREPARED
+
+        checks = self.verify().get("checks", {})
+        hook_installed = bool(checks.get("hook_entrypoint_exists")
+                              and checks.get("hooks_json_has_voyager"))
+        mcp_registered = False
+        cfg = self.home / ".codex/config.toml"
+        try:
+            mcp_registered = "[mcp_servers.voyager]" in cfg.read_text(encoding="utf-8")
+        except OSError:
+            pass
+
+        cwd = cwd or os.getcwd()
+        out: Dict[str, Any] = {
+            "cwd": cwd,
+            "hook_installed": hook_installed,
+            "mcp_registered": mcp_registered,
+            "agents_md_managed_block": bool(checks.get("agents_md_managed_block")),
+            "desktop_workspace_root": str(pid.codex_desktop_workspace_root(self.home) or ""),
+            "project_bound": False,
+            "project_id": None,
+            "bound_thread_id": None,
+            "continuity_authorized": False,
+            "active_thread": "none",
+            "thread_id": None,
+            "context_generated": False,
+            "context_emitted": False,
+            "host_consumption": "NOT VERIFIED — REAL PROVIDER EXECUTION PROHIBITED",
+            "first_gap": None,
+            "next_action": None,
+        }
+        if not hook_installed:
+            out["first_gap"] = "hook_not_installed"
+            out["next_action"] = "voyager integrate install codex"
+            return out
+
+        st = open_read(db_path)
+        try:
+            st.con.execute("PRAGMA query_only=ON")
+            res = pid.resolve_project(st, cwd, allow_auto_alias=False,
+                                      init_schema=False)
+            pid_val = res.get("project_id")
+            out["project_bound"] = bool(pid_val and res.get("status") == "matched")
+            out["project_id"] = pid_val
+            out["bound_thread_id"] = res.get("bound_thread_id")
+            out["continuity_authorized"] = bool(pid_val and (
+                pid.project_auto_thread_setting(st, pid_val) != "off"
+                and pid._authorized_anywhere(st)))
+
+            pinned = res.get("bound_thread_id")
+            if pinned:
+                trow = st.thread_get(pinned)
+                if trow is not None and (trow["status"] or "active") == "active":
+                    out["active_thread"] = "single"
+                    out["thread_id"] = pinned
+                else:
+                    out["active_thread"] = "none"
+            else:
+                rows = []
+                if pid_val:
+                    rows = st.q(
+                        "SELECT id, status FROM threads WHERE project_id=? "
+                        "AND status='active'", (pid_val,))
+                else:
+                    try:
+                        rows = st.q(
+                            "SELECT id, status FROM threads WHERE repo_root=? "
+                            "AND status='active'", (cwd.replace("\\", "/"),))
+                    except Exception:
+                        rows = []
+                if len(rows) > 1:
+                    out["active_thread"] = "ambiguous"
+                elif len(rows) == 1:
+                    out["active_thread"] = "single"
+                    out["thread_id"] = rows[0]["id"]
+
+            norm = cwd.replace("\\", "/").rstrip("/").lower()
+            for ev, key in ((CONTEXT_PREPARED, "context_generated"),
+                            (CONTEXT_EMITTED, "context_emitted")):
+                try:
+                    row = st.con.execute(
+                        "SELECT COUNT(*) FROM verification_events "
+                        "WHERE provider='codex' AND event_type=? "
+                        "AND lower(replace(json_extract(payload_json,'$.cwd'),"
+                        "char(92),'/'))=?",
+                        (ev, norm)).fetchone()
+                except Exception:
+                    try:
+                        row = st.con.execute(
+                            "SELECT COUNT(*) FROM verification_events "
+                            "WHERE provider='codex' AND event_type=?", (ev,)).fetchone()
+                    except Exception:
+                        row = None  # read-only diagnosis on an older index
+                out[key] = bool(row and row[0] > 0)
+        finally:
+            st.close()
+
+        if not out["project_bound"]:
+            out["first_gap"] = "project_unbound"
+            out["next_action"] = (
+                'voyager project bind --path "%s" --project <project id> '
+                '(or --thread <id>)' % cwd)
+        elif not out["continuity_authorized"]:
+            out["first_gap"] = "continuity_unauthorized"
+            out["next_action"] = "voyager project continuity enable"
+        elif out["active_thread"] == "none":
+            out["first_gap"] = "no_active_thread"
+            out["next_action"] = (
+                "voyager project continuity on --cwd <repo> or "
+                "voyager thread create")
+        elif out["active_thread"] == "ambiguous":
+            out["first_gap"] = "ambiguous_threads"
+            out["next_action"] = (
+                'voyager project bind --path "%s" --thread <id>' % cwd)
+        elif out["context_emitted"]:
+            out["first_gap"] = None
+            out["next_action"] = (
+                "Context emitted; real host consumption remains NOT VERIFIED "
+                "without provider execution")
+        elif out["context_generated"]:
+            out["first_gap"] = "context_generated_not_emitted"
+            out["next_action"] = "check hook stdout / relay protocol"
+        else:
+            out["first_gap"] = "context_not_delivered"
+            out["next_action"] = (
+                "run a new Codex session or call voyager_context via MCP "
+                "as on-demand fallback")
+        return out
 
     def capabilities(self) -> ProviderCapabilities:
         """Return capability profile."""

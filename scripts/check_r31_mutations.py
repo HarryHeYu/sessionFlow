@@ -43,8 +43,8 @@ MUTATIONS: List[Dict[str, object]] = [
         "description": "pending attach ignores native session identity",
         "replacements": [(
             "voyager/auto.py",
-            '            if expected_native and s["native_id"] != expected_native:\n',
-            '            if False and expected_native and s["native_id"] != expected_native:  # MUTATION\n',
+            '        if expected_native:\n',
+            '        if False and expected_native:  # MUTATION\n',
             1,
         )],
         "tests": [L1 + "test_l1_native_identity_mismatch_is_not_attached"],
@@ -55,7 +55,7 @@ MUTATIONS: List[Dict[str, object]] = [
         "replacements": [(
             "voyager/auto.py",
             '        cands = [c for c in cands\n'
-            '                 if len(claims.get(c["id"], [])) == 1]\n',
+            '                 if len({p["thread_id"] for p in claims.get(c["id"], [])}) == 1]\n',
             '        cands = list(cands)  # MUTATION\n',
             1,
         )],
@@ -78,7 +78,8 @@ MUTATIONS: List[Dict[str, object]] = [
         "replacements": [(
             "voyager/auto.py",
             '            if not store.thread_attach_resolve_pending(\n'
-            '                    pend["thread_id"], c["id"], pend["rid"]):\n',
+            '                    pend["thread_id"], c["id"], pend["rid"],\n'
+            '                    also_resolve=siblings):\n',
             '            if not store.thread_attach(\n'
             '                    pend["thread_id"], c["id"]):  # MUTATION\n',
             1,
@@ -104,9 +105,9 @@ MUTATIONS: List[Dict[str, object]] = [
         "description": "delta frontier skips new events in a known session",
         "replacements": [(
             "voyager/delta.py",
-            '            if _event_key(ev) > cut:\n'
+            '            if event_after_boundary(ev, boundary):\n'
             '                out.append(ev)\n',
-            '            if False and _event_key(ev) > cut:  # MUTATION\n'
+            '            if False and event_after_boundary(ev, boundary):  # MUTATION\n'
             '                out.append(ev)\n',
             1,
         )],

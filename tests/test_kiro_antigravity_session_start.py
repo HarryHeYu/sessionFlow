@@ -174,8 +174,10 @@ def test_antigravity_emits_inject_steps(repo_store, tmp_path, monkeypatch):
     payload = json.loads(out.getvalue())
     assert list(payload) == ["injectSteps"], payload.keys()
     step = payload["injectSteps"][0]
-    assert list(step) == ["ephemeralMessage"], "context rides as a system message"
-    assert step["ephemeralMessage"].startswith("format: tiered-v1")
+    # R40.1: official hooks.md specifies nested systemMessage persists across
+    # turns; ephemeralMessage was dropped after the current turn.
+    assert list(step) == ["systemMessage"], "context rides as a persistent system message"
+    assert step["systemMessage"]["systemMessage"].startswith("format: tiered-v1")
 
 
 def test_antigravity_injects_only_on_the_first_invocation(repo_store, tmp_path, monkeypatch):
@@ -206,7 +208,7 @@ def test_antigravity_caps_a_huge_context(monkeypatch, tmp_path):
     out = io.StringIO()
     monkeypatch.setattr(sys, "stdout", out)
     assert ag.emit({"status": "context_ready", "context": huge}) == 0
-    msg = json.loads(out.getvalue())["injectSteps"][0]["ephemeralMessage"]
+    msg = json.loads(out.getvalue())["injectSteps"][0]["systemMessage"]["systemMessage"]
     assert payload_len(msg) <= MAX_ADDITIONAL_CONTEXT_CHARS
 
 

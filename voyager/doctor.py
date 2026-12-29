@@ -911,6 +911,30 @@ def check_fts(db_path: Optional[Path] = None) -> Dict[str, Any]:
         return out
 
 
+def _collect_evidence_at(p: str, db_path: Optional[Path] = None):
+    """`collect_evidence(p, db_path=...)` honouring db_path, tolerant of 1-arg stubs.
+
+    Uses inspect.signature (never a try/except TypeError retry, which could
+    mask an internal failure or re-read the default index).  A legacy test stub
+    `lambda p: Evidence(...)` only supplies configuration facts and opens no DB,
+    so calling it with one argument cannot read the wrong database.
+    """
+    if db_path is None:
+        return collect_evidence(p)
+    import inspect
+    try:
+        sig = inspect.signature(collect_evidence)
+        params = sig.parameters
+        accepts = ("db_path" in params
+                   or any(par.kind == inspect.Parameter.VAR_KEYWORD
+                          for par in params.values()))
+    except Exception:
+        accepts = False
+    if accepts:
+        return collect_evidence(p, db_path=db_path)
+    return collect_evidence(p)
+
+
 def check_verification(db_path: Optional[Path] = None) -> Dict[str, Any]:
     """O4.6 / O5.7: verification diagnostics.
 
@@ -945,7 +969,7 @@ def check_verification(db_path: Optional[Path] = None) -> Dict[str, Any]:
     vh_status = query_status(db_path=db_path)
     out: Dict[str, Any] = {"providers": {}}
     for p in PROVIDERS:
-        ev = collect_evidence(p)
+        ev = _collect_evidence_at(p, db_path)
         vh_p = vh_status["providers"].get(p, {})
         declared = vh_p.get("declared_state", NOT_FOUND)
         observed = vh_p.get("observed_state")
@@ -1084,7 +1108,7 @@ def collect_issues(repo: Optional[str] = None,
     # --- providers: hook config --------------------------------------------
     providers: Dict[str, Any] = {}
     for p in PROVIDERS:
-        ev = collect_evidence(p)
+        ev = _collect_evidence_at(p, db_path)
         cfg = check_hook_config(p)
         budget_info = provider_context_budget_info(p)
         info = provider_status(p, ev)
@@ -1457,7 +1481,7 @@ def run(repo: Optional[str] = None,
     # Collect providers (needed for both the report and issue collection)
     providers: Dict[str, Any] = {}
     for p in PROVIDERS:
-        ev = collect_evidence(p)
+        ev = _collect_evidence_at(p, db_path)
         cfg = check_hook_config(p)
         budget_info = provider_context_budget_info(p)
         info = provider_status(p, ev)

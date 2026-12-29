@@ -38,12 +38,11 @@ class CursorIntegration:
         }
         
         try:
-            # Step 1: Determine target settings file (global preferred)
+            # Step 1: Always install to the user-level hooks.json. Falling back
+            # to `Path.cwd()/.cursor/hooks.json` polluted whatever directory
+            # `voyager integrate install cursor` happened to run in, and made
+            # install/verify/remove disagree on the target file.
             target_file = self.global_settings
-            if not target_file.exists():
-                # Fall back to project-level
-                if self.project_settings and self.project_settings.parent.exists():
-                    target_file = self.project_settings
             
             # Step 2: Load existing config or create new
             config = {}
@@ -103,15 +102,12 @@ class CursorIntegration:
             
             hooks["sessionStart"].append(voyager_entry)
             
-            # Step 6: Write back
+            # Step 6: Write back atomically (with one-time original backup).
             # `version` is required by Cursor's schema; a file without it is
             # not loaded at all.
             config.setdefault("version", 1)
-            target_file.parent.mkdir(parents=True, exist_ok=True)
-            target_file.write_text(
-                json.dumps(config, indent=2, ensure_ascii=False),
-                encoding="utf-8"
-            )
+            from ._json_config import write_json_atomic
+            write_json_atomic(target_file, config)
             
             result["settings_file"] = str(target_file)
             result["hooks_added"] = 1
@@ -133,42 +129,39 @@ class CursorIntegration:
                 "strategy": "INSTALLATION_FAILED",
             }
     
+    @staticmethod
+    def _is_ours(h: Any) -> bool:
+        if not isinstance(h, dict):
+            return False
+        if h.get("name") == "voyager-session-start":
+            return True
+        return "cursor_session_start.py" in str(h.get("command", ""))
+
     def remove(self) -> Dict[str, Any]:
-        """Remove Cursor hook artifacts."""
+        """Remove Cursor hook artifacts (only our own entries, by command)."""
         result = {"provider": "cursor", "status": "removed"}
-        
-        files_to_check = [self.global_settings]
-        if self.project_settings:
-            files_to_check.append(self.project_settings)
-        
+        target_file = self.global_settings
         try:
-            for target_file in files_to_check:
-                if target_file.exists():
-                    try:
-                        config = json.loads(target_file.read_text(encoding="utf-8"))
-                        if "hooks" in config and "sessionStart" in config["hooks"]:
-                            hooks = config["hooks"]["sessionStart"]
-                            if isinstance(hooks, list):
-                                original_len = len(hooks)
-                                config["hooks"]["sessionStart"] = [
-                                    h for h in hooks
-                                    if not (isinstance(h, dict) and h.get("name") == "voyager-session-start")
-                                ]
-                                if len(config["hooks"]["sessionStart"]) < original_len:
-                                    target_file.write_text(
-                                        json.dumps(config, indent=2, ensure_ascii=False),
-                                        encoding="utf-8"
-                                    )
-                    except (json.JSONDecodeError, OSError):
-                        pass
-            
+            if target_file.exists():
+                try:
+                    config = json.loads(target_file.read_text(encoding="utf-8"))
+                except (json.JSONDecodeError, OSError):
+                    config = None
+                if isinstance(config, dict):
+                    hooks = config.get("hooks")
+                    if isinstance(hooks, dict) and isinstance(hooks.get("sessionStart"), list):
+                        entries = hooks["sessionStart"]
+                        kept = [h for h in entries if not self._is_ours(h)]
+                        if len(kept) != len(entries):
+                            hooks["sessionStart"] = kept
+                            from ._json_config import write_json_atomic
+                            write_json_atomic(target_file, config)
             return result
-            
         except OSError as e:
             result["status"] = "error"
             result["message"] = str(e)
             return result
-    
+
     def verify(self) -> Dict[str, Any]:
         """Verify sessionStart hook is correctly installed."""
         checks = {
@@ -176,21 +169,19 @@ class CursorIntegration:
             "project_settings_exists": bool(self.project_settings) and self.project_settings.exists() if self.project_settings else False,
             "voyager_entry_present": False,
         }
-        
-        # Check global first, then project
-        for target_file in [self.global_settings, self.project_settings]:
-            if target_file and target_file.exists():
-                try:
-                    config = json.loads(target_file.read_text(encoding="utf-8"))
-                    if "hooks" in config and "sessionStart" in config["hooks"]:
-                        hooks = config["hooks"]["sessionStart"]
-                        if isinstance(hooks, list):
-                            if any(h.get("name") == "voyager-session-start" for h in hooks):
-                                checks["voyager_entry_present"] = True
-                                checks["settings_file_used"] = str(target_file)
-                                break
-                except (json.JSONDecodeError, OSError):
-                    pass
+
+        target_file = self.global_settings
+        if target_file and target_file.exists():
+            try:
+                config = json.loads(target_file.read_text(encoding="utf-8"))
+                if "hooks" in config and "sessionStart" in config["hooks"]:
+                    hooks = config["hooks"]["sessionStart"]
+                    if isinstance(hooks, list):
+                        if any(self._is_ours(h) for h in hooks):
+                            checks["voyager_entry_present"] = True
+                            checks["settings_file_used"] = str(target_file)
+            except (json.JSONDecodeError, OSError):
+                pass
         
         all_ok = checks["voyager_entry_present"]
         return {

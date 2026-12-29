@@ -362,6 +362,8 @@ class TestStartupContinuityCaching(CacheCase):
         result, calls = self._run_with_session("mine")
         self.assertEqual(result.attach_status, "already_attached")
         self.assertEqual(calls, [])
+        # R40-Final/D: same native session restart still needs context
+        # (compaction/restart may have dropped it); served from cache.
         self.assertEqual(result.context_source, "cached")
 
     def test_attaching_another_member_invalidates_the_cache(self):

@@ -820,13 +820,28 @@ def build_continuation_bundle(
     tid = None
     if thread is not None:
         tid = thread["id"] if hasattr(thread, "keys") else str(thread)
+    # One git probe for the whole bundle (CE2 + live snapshot section). The
+    # observed HEAD is passed to render_bundle_section so the checkpoint's
+    # historical HEAD can be compared without a second subprocess call.
+    repo_hint = None
+    if thread is not None and hasattr(thread, "keys"):
+        repo_hint = _l0_get(thread, "repo_root")
+    if not repo_hint:
+        for r in reversed(session_rows or ()):
+            repo_hint = _l0_get(r, "repo_root") or _l0_get(r, "cwd")
+            if repo_hint:
+                break
+    git_info = get_git_snapshot(repo_hint) if live_git else None
+    live_head = (git_info["commit"] or None) if git_info else None
     cp_section = ""
     if checkpoint_state is not None:
-        cp_section = render_bundle_section(checkpoint_state, "explicit").strip()
+        cp_section = render_bundle_section(checkpoint_state, "explicit",
+                                           live_head=live_head).strip()
     elif tid is not None:
         cp_id, cp_state, cp_meta = latest_checkpoint_state(store, tid)
         if cp_state is not None:
-            cp_section = render_bundle_section(cp_state, cp_id, cp_meta).strip()
+            cp_section = render_bundle_section(cp_state, cp_id, cp_meta,
+                                               live_head=live_head).strip()
 
     def header_lines() -> List[str]:
         return ["# Continuation Bundle", ""]
@@ -1038,22 +1053,19 @@ def build_continuation_bundle(
         L.append("")
 
     # ---- 4. Live git snapshot -------------------------------------------
-    if live_git:
-        repo_hint = latest_row["repo_root"] or latest_row["cwd"]
-        git_info = get_git_snapshot(repo_hint)
-        if git_info["is_git"]:
-            L.append("## Current repository state (live snapshot)")
-            L.append("")
-            L.append(f"- Git Branch: `{git_info['branch']}`")
-            if git_info["commit"]:
-                L.append(f"- HEAD Commit: `{git_info['commit']}`")
-            if git_info["dirty_count"] == 0:
-                L.append("- Working Tree: clean")
-            else:
-                L.append(f"- Working Tree: {git_info['dirty_count']} uncommitted change(s)")
-                for df in git_info["dirty_files"]:
-                    L.append(f"  `{df}`")
-            L.append("")
+    if git_info is not None and git_info["is_git"]:
+        L.append("## Current repository state (live snapshot)")
+        L.append("")
+        L.append(f"- Git Branch: `{git_info['branch']}`")
+        if git_info["commit"]:
+            L.append(f"- HEAD Commit: `{git_info['commit']}`")
+        if git_info["dirty_count"] == 0:
+            L.append("- Working Tree: clean")
+        else:
+            L.append(f"- Working Tree: {git_info['dirty_count']} uncommitted change(s)")
+            for df in git_info["dirty_files"]:
+                L.append(f"  `{df}`")
+        L.append("")
 
     # ---- 5. Files touched across sessions -------------------------------
     all_files: List[str] = []
@@ -1212,6 +1224,17 @@ def build_continuation_bundle(
         L.append(f"- **{prov}** `{nid}`: {title} ({counts}, {t_span}{repo}){note}")
     L.append("")
 
+    # R41: same bounded note as the tiered bundle -- earlier sessions of a
+    # default project thread's project are retrievable, never adopted.
+    if thread is not None:
+        try:
+            from .project_identity import project_history_note
+            note_text = project_history_note(store, thread)
+        except Exception:
+            note_text = ""
+        if note_text:
+            L.extend([note_text, ""])
+
     return "\n".join(L)
 
 
@@ -1293,6 +1316,13 @@ def build_tiered_bundle(
         "voyager merge (compiles the flat bundle with the full evidence)"
         % thread["id"],
     ])
+    # R41: for a default project thread, earlier sessions of the project are
+    # named, not joined -- a shared directory does not make them this task.
+    try:
+        from .project_identity import project_history_note
+        project_note = project_history_note(store, thread)
+    except Exception:
+        project_note = ""
 
     # O2: retained sessions keep their history but do not seed the live
     # working window; exclude_session_id (self-echo) stacks on top.
@@ -1310,13 +1340,16 @@ def build_tiered_bundle(
     )
 
     tid = thread["id"] if hasattr(thread, "keys") else str(thread)
+    live_head = get_git_snapshot(repo_hint)["commit"] or None
     cp_section = ""
     if checkpoint_state is not None:
-        cp_section = render_bundle_section(checkpoint_state, "explicit").strip()
+        cp_section = render_bundle_section(checkpoint_state, "explicit",
+                                           live_head=live_head).strip()
     else:
         cp_id, cp_state, cp_meta = latest_checkpoint_state(store, tid)
         if cp_state is not None:
-            cp_section = render_bundle_section(cp_state, cp_id, cp_meta).strip()
+            cp_section = render_bundle_section(cp_state, cp_id, cp_meta,
+                                               live_head=live_head).strip()
 
     parts = [
         "format: %s" % CONTEXT_FORMAT_TIERED,
@@ -1333,6 +1366,7 @@ def build_tiered_bundle(
         "",
         hint,
         "",
+    ] + ([project_note, ""] if project_note else []) + [
         l1,
     ])
     return "\n".join(parts)
@@ -1347,6 +1381,7 @@ def build_delta_bundle(
     state: Dict[str, Any],
     delta_events: List[Dict[str, Any]],
     goal: Optional[str] = None,
+    frontier: Optional[Dict[str, Any]] = None,
 ) -> str:
     """Compile a checkpoint-based Delta Continuation Bundle.
 
@@ -1370,13 +1405,6 @@ def build_delta_bundle(
         "**Primary user goal:** {0}".format(effective_goal or "None."),
         "",
     ]
-    cp_section = render_bundle_section(state, checkpoint_id).strip()
-    if cp_section:
-        lines.extend(cp_section.split("\n"))
-        lines.append("")
-    lines.extend(render_delta_section(delta_events, checkpoint_id).split("\n"))
-    lines.append("")
-
     repo_hint = None
     if hasattr(thread, "keys"):
         repo_hint = _l0_get(thread, "repo_root")
@@ -1385,6 +1413,18 @@ def build_delta_bundle(
             repo_hint = _l0_get(m, "repo_root") or _l0_get(m, "cwd")
             if repo_hint:
                 break
+    # R39 CE2: pass the observed current HEAD so the checkpoint's historical
+    # HEAD can be compared without duplicating live branch/dirty state.
+    live_head = get_git_snapshot(repo_hint)["commit"] or None
+    cp_section = render_bundle_section(state, checkpoint_id,
+                                       live_head=live_head).strip()
+    if cp_section:
+        lines.extend(cp_section.split("\n"))
+        lines.append("")
+    lines.extend(render_delta_section(delta_events, checkpoint_id,
+                                      frontier=frontier).split("\n"))
+    lines.append("")
+
     lines.extend(_runtime_state(repo_hint, L0_FIELD_MAX_CHARS).split("\n"))
 
     runtime = derive_runtime_state(store, tid)
@@ -1439,13 +1479,20 @@ def default_bundle_name(session_rows: List[Any]) -> str:
 
 
 def bundle_command(target: str, bundle_path: Path) -> Optional[List[str]]:
-    """Build the argv that seeds a new session in the target agent with this bundle."""
+    """Build a newline-free argv that seeds a target agent with this bundle.
+
+    R40.1: arguments must never contain ``\\n`` — npm ``.cmd`` batch shims on
+    Windows pass control to ``cmd.exe`` which truncates ``%*`` at the first
+    newline, silently dropping ``Continuation bundle: <path>`` (leaving the
+    target with an instruction to read a file whose path never arrived).
+    """
     exe = PROMPT_TARGETS.get(target)
     if not exe:
         return None
+    native_path = str(bundle_path.resolve())
     return [
         exe,
-        f"{CONTINUATION_INSTRUCTION}\n\nContinuation bundle: {bundle_path.resolve()}",
+        f"{CONTINUATION_INSTRUCTION} Continuation bundle: {native_path}",
     ]
 
 
@@ -1640,6 +1687,8 @@ def handoff_thread(
     bundles_dir: Optional[str] = None,
     context_mode: str = "full",
     requested_action: str = "auto",
+    export_only: bool = False,
+    will_launch: bool = False,
 ) -> Dict[str, Any]:
     """ONE unified orchestration for handing work to another agent.
 
@@ -1666,6 +1715,11 @@ def handoff_thread(
     --bundle`).  ``action`` ∈ {``refused``, ``invalid``, ``error``,
     ``native-resume``, ``transcript``, ``bundle``}; ``argv`` is ``None`` when
     the target has no direct launch path (the context file is still written).
+
+    ``will_launch`` is True only when the caller actually launches ``argv``
+    (the CLI's ``switch`` / ``--launch``).  The engine itself never launches,
+    so the default is False: no native session UUID is preallocated into the
+    pending row unless a real process will carry that ``--session-id``.
 
     ``bundles_dir`` redirects the *default* output directory when ``output`` is
     not given, so a whole run can be kept out of the real home.  ``output`` (an
@@ -1914,6 +1968,10 @@ def handoff_thread(
             res["error_code"] = "TRANSCRIPT_UNAVAILABLE"
             res["error"] = ("transcript transplant needs a target agent (--to)")
             return res
+        if target == "opencode":
+            return _handoff_opencode_native_import(
+                store, tid=tid, members=members, src=src, goal=goal,
+                release_lease=release_lease, res=res)
         if not writer_supported(target):
             reason = UNSUPPORTED_REASON_SHORT.get(target, "unverified")
             release_lease("transcript-unsupported")
@@ -1982,7 +2040,8 @@ def handoff_thread(
                 checkpoint_id=delta_info["checkpoint_id"],
                 state=delta_info["state"],
                 delta_events=delta_info["events"],
-                goal=goal)
+                goal=goal,
+                frontier=delta_info.get("frontier"))
             default_out = _bundle_default_output(default_bundle_name(members),
                                                  bundles_dir)
         else:
@@ -2052,39 +2111,161 @@ def handoff_thread(
     res["bundle_path"] = res["context_path"] = str(out.resolve())
     res["context_chars"] = len(packed)
 
-    # -- attach behaviour: a real handoff to a named target is the only thing
-    #    the next scan needs to adopt, so that is the only pending record.
-    if tid and target:
-        store.pending_record(
-            tid, target,
-            note="handoff continuation: " + out.name,
-            repo_root=src["repo_root"],
-            cwd=members[0]["cwd"] if members else None,
-            source_provider=src["source_provider"],
-            source_session=src["source_session"],
-            goal=goal,
-            lease_token=lease_token)
-        res["pending_recorded"] = True
+    # -- attach + target delivery strategy (R40.1) --------------------------
+    # A named target with a hook/plugin/launcher receiver gets a concrete
+    # delivery plan (and a pending row carrying any preallocated native id).
+    # Handoff export (`handoff`) or target-less compilation keeps the legacy
+    # behaviour: compile context, no switch strategy needed.
+    res["context_prepared"] = False
+    res["delivery_channel"] = "manual"
+    res["delivery_strategy"] = "manual_bundle"
+    res["receiver_ready"] = False
+    res["host_open_required"] = False
 
-    if target:
-        if res["style"] == "package":
-            from .handoff import handoff_command
-            res["argv"] = handoff_command(target, out)
-        else:
-            res["argv"] = bundle_command(target, out)
-    res["launch_supported"] = bool(res["argv"])
+    if target and not export_only:
+        from .target_delivery import apply_target_delivery
+        res["argv"] = None
+        res["launch_supported"] = False
+        apply_target_delivery(
+            store, target, res, out, packed,
+            members=members, repo_root=src["repo_root"], goal=goal,
+            preallocate_session=will_launch)
+    else:
+        if tid and target:
+            store.pending_record(
+                tid, target,
+                note="handoff continuation: " + out.name,
+                repo_root=src["repo_root"],
+                cwd=members[0]["cwd"] if members else None,
+                source_provider=src["source_provider"],
+                source_session=src["source_session"],
+                goal=goal,
+                lease_token=lease_token)
+            res["pending_recorded"] = True
+        if target:
+            if res["style"] == "package":
+                from .handoff import handoff_command
+                res["argv"] = handoff_command(target, out)
+            else:
+                res["argv"] = bundle_command(target, out)
+        res["launch_supported"] = bool(res["argv"])
+        if res["argv"]:
+            res["delivery_channel"] = "argv"
+            res["delivery_strategy"] = "launcher_prompt_argv"
+            res["receiver_ready"] = True
+            res["context_prepared"] = True
+        if tid and lease_token and not res["argv"]:
+            store.thread_lease_release(tid, lease_token, reason="no-launch-path")
+            res["lease_token"] = res["lease_holder"] = None
+            res["warnings"].append(
+                "no direct launch path for '{0}' — lease released".format(target))
 
-    # Nothing changed hands if the target has no launch path — the caller has
-    # to paste the file in by hand.  Holding the lease would refuse the *next*
-    # handoff of this thread for a whole heartbeat timeout, so give it back.
-    if tid and lease_token and not res["argv"]:
-        store.thread_lease_release(tid, lease_token, reason="no-launch-path")
+    # Newly supported switch targets (outside the legacy PROMPT_TARGETS set)
+    # must not leave a dead placeholder lease behind on an explicit
+    # `--no-launch` preview — otherwise a second consecutive switch immediately
+    # hits LEASE_HELD. Legacy claude/codex/grok lease behaviour is unchanged.
+    if (tid and res.get("lease_token") and not will_launch
+            and target not in PROMPT_TARGETS):
+        store.thread_lease_release(
+            tid, res["lease_token"], reason="no-launch-requested")
         res["lease_token"] = res["lease_holder"] = None
-        res["warnings"].append(
-            "no direct launch path for '{0}' — lease released".format(target))
 
     res["action"] = "bundle"
+    if (target and res["delivery_strategy"] in
+            ("manual_bundle", "hook_requires_install", "plugin_requires_install")
+            and res.get("argv") is None):
+        # Delivery is prepared on disk, but no automatic receiver is in place;
+        # exit_code 1 surfaces "not automatically delivered" honestly to callers.
+        res["exit_code"] = 1
     res["effective_action"] = "bundle"
+    return res
+
+
+def _handoff_opencode_native_import(
+    store: Store,
+    *,
+    tid: Optional[str],
+    members: List[Any],
+    src: Dict[str, Any],
+    goal: Optional[str],
+    release_lease: Any,
+    res: Dict[str, Any],
+) -> Dict[str, Any]:
+    """Official OpenCode `session import` native-history continuation path.
+
+    Creates a fresh native OpenCode session (`ses_...`) in the target project
+    directory, verifies by exporting it back, and binds it to the WorkThread's
+    pending record with its exact native session id (so later scans attach by
+    identity, never by fuzzy single-candidate guessing).  Model calls are never
+    made during import.
+    """
+    from .integrations import opencode_import as oci
+
+    if not tid:
+        release_lease("opencode-import-needs-thread")
+        res.update({
+            "action": "refused", "effective_action": "refused",
+            "error_code": "TRANSCRIPT_UNAVAILABLE", "exit_code": 1,
+            "error": ("OpenCode native session import needs a WorkThread — pass "
+                      "--thread, or `voyager merge` the sessions first"),
+        })
+        return res
+
+    events, member_sids = oci.collect_thread_text_events(store, tid)
+    # Deterministic per (thread, content) so a retry reuses OpenCode's native
+    # same-info.id idempotency instead of creating duplicate sessions.
+    new_sid = oci.deterministic_session_id(tid, events)
+    trow = store.thread_get(tid)
+    title = ((trow["title"] if trow and "title" in trow.keys() else None)
+             or goal or "Voyager cross-agent continuation")[:80]
+    directory = (src.get("repo_root") or
+                 (members[0]["cwd"] if members and members[0].get("cwd") else None) or
+                 os.getcwd())
+    payload = oci.build_import_payload(
+        events, session_id=new_sid, title=title, directory=directory)
+
+    r = oci.import_into_opencode(
+        payload, directory=directory,
+        work_dir=Path(store.db_path).parent)
+    if not r.get("ok"):
+        release_lease("opencode-import-failed")
+        res.update({
+            "action": "error", "effective_action": "error",
+            "error_code": "IMPORT_FAILED", "exit_code": 1,
+            "error": f"OpenCode native session import failed: {r.get('error')}",
+            "migration_loss": r.get("loss_report"),
+            "delivery_strategy": "native_session_import_failed",
+        })
+        return res
+
+    sid = r["native_session_id"]
+    # Bind lease + pending to the exact native session id we just created.
+    try:
+        _, lease = store.thread_lease_acquire(
+            tid, "opencode", native_session_id=sid,
+            pid=os.getpid(), steal=True)
+        if lease:
+            res["lease_token"] = lease["lease_token"]
+    except Exception:
+        pass
+    store.pending_record(
+        tid, "opencode", native_session_id=sid,
+        note=f"opencode official session import ({new_sid})",
+        repo_root=src.get("repo_root"), cwd=directory,
+        source_provider=src.get("source_provider"),
+        source_session=src.get("source_session"),
+        goal=goal, lease_token=res.get("lease_token"))
+    res.update({
+        "action": "transcript", "effective_action": "transcript",
+        "native_session_id": sid, "argv": r["resume_argv"],
+        "launch_supported": True, "provider_write": True,
+        "context_prepared": True, "receiver_ready": True,
+        "delivery_strategy": "native_session_import",
+        "delivery_channel": "import", "host_open_required": False,
+        "pending_recorded": True, "verified_export": True,
+        "migration_loss": r.get("loss_report") or payload.get("loss_report"),
+        "exit_code": 0,
+    })
     return res
 
 

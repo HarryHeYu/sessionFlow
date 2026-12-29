@@ -38,7 +38,9 @@ import hashlib
 import json
 import os
 import sqlite3
+import threading
 import time
+from collections import OrderedDict
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, Dict, Iterable, List, Optional, Tuple
@@ -141,6 +143,31 @@ def _db_path(explicit: Optional[Path] = None) -> Optional[Path]:
         return None
 
 
+def _connect_direct(path: Path, create: bool = False) -> Optional[sqlite3.Connection]:
+    """Open an ALREADY-RESOLVED path. Never re-runs `_db_path` resolution.
+
+    Double resolution let a second lookup override the path we just authorised.
+    """
+    try:
+        path = Path(path)
+        if not path.exists() or not path.is_file():
+            return None
+        if create:
+            con = sqlite3.connect(str(path))
+            con.row_factory = sqlite3.Row
+            ensure_schema(con)
+            return con
+        # A read path opens read-only, so "verify writes nothing" is enforced by
+        # SQLite rather than by careful coding.  When mode=ro fails there is NO
+        # writable fallback: returning None is the only honest outcome.
+        uri = path.resolve().as_uri() + "?mode=ro"
+        con = sqlite3.connect(uri, uri=True)
+        con.row_factory = sqlite3.Row
+        return con
+    except Exception:
+        return None
+
+
 def _connect(create: bool = False, db_path: Optional[Path] = None) -> Optional[sqlite3.Connection]:
     """Open the index. `create=False` means strictly read-only.
 
@@ -149,30 +176,16 @@ def _connect(create: bool = False, db_path: Optional[Path] = None) -> Optional[s
     command a writer.  When the table is absent the honest answer is "no evidence
     yet", not "here is a new table".
     """
-    path = _db_path(db_path)
-    if not path or not path.exists():
-        return None
-    try:
-        if create:
-            con = sqlite3.connect(str(path))
-            con.row_factory = sqlite3.Row
-            ensure_schema(con)
-            return con
-        # A read path opens read-only, so "verify writes nothing" is enforced by
-        # SQLite rather than by careful coding.
-        uri = "file:%s?mode=ro" % str(path).replace("\\", "/").replace("?", "%3f")
-        con = sqlite3.connect(uri, uri=True)
-        con.row_factory = sqlite3.Row
-        return con
-    except Exception:
-        # a read-only open can fail on an unusual path; fall back to a normal
-        # handle, which the read queries still never write through
+    if db_path is not None:
         try:
-            con = sqlite3.connect(str(path))
-            con.row_factory = sqlite3.Row
-            return con
+            path = Path(db_path)
         except Exception:
             return None
+    else:
+        path = _db_path()
+    if not path:
+        return None
+    return _connect_direct(Path(path), create=create)
 
 
 def has_evidence_table(con: sqlite3.Connection) -> bool:
@@ -185,6 +198,118 @@ def has_evidence_table(con: sqlite3.Connection) -> bool:
 
 
 # --- recording (append-only) ------------------------------------------------
+
+#: In-process correlation-id -> evidence store binding.
+#:
+#: A hook opens a chain through `begin_hook(store=...)` and then writes
+#: `emit()` / `note_result()` facts by correlation id from functions whose
+#: signature only carries the chain id.  Without this binding those follow-up
+#: facts re-resolved `VOYAGER_DB` / `default_db_path()` and escaped into a
+#: different (possibly the user's real) index.  File-backed targets are bound by
+#: path so they survive the caller closing `store` before `emit()`; only
+#: `:memory:` targets are bound by live connection.  Bounded FIFO.
+_CHAIN_BIND: "OrderedDict[str, Tuple[str, Any]]" = OrderedDict()
+_CHAIN_BIND_LOCK = threading.RLock()
+_CHAIN_BIND_MAX = 512
+
+
+def _remember_chain(cid: Optional[str], target: Tuple[str, Any]) -> None:
+    if not cid:
+        return
+    try:
+        with _CHAIN_BIND_LOCK:
+            _CHAIN_BIND[cid] = target
+            _CHAIN_BIND.move_to_end(cid)
+            while len(_CHAIN_BIND) > _CHAIN_BIND_MAX:
+                _CHAIN_BIND.popitem(last=False)
+    except Exception:
+        pass
+
+
+def _recall_chain(correlation_id: Optional[str]) -> Optional[Tuple[str, Any]]:
+    if not correlation_id:
+        return None
+    try:
+        with _CHAIN_BIND_LOCK:
+            return _CHAIN_BIND.get(correlation_id)
+    except Exception:
+        return None
+
+
+def _binding_target(store=None, db_path=None) -> Optional[Tuple[str, Any]]:
+    """The durable handle to bind to a new chain's correlation id."""
+    try:
+        if store is not None:
+            raw = getattr(store, "db_path", None)
+            scon = getattr(store, "con", None)
+            if raw is not None and str(raw) != ":memory:":
+                return ("path", Path(str(raw)).expanduser())
+            if scon is not None:
+                return ("con", scon)
+            return None
+        if db_path is not None:
+            return ("path", Path(str(db_path)).expanduser())
+        p = _db_path()
+        return ("path", Path(p)) if p else None
+    except Exception:
+        return None
+
+
+def _open_write(store=None, db_path=None, correlation_id: Optional[str] = None,
+                con: Optional[sqlite3.Connection] = None):
+    """Resolve the ONE authorized writer for a fact -> ``(con, own)``.
+
+    Rules:
+      * an explicit ``con`` or ``store`` always wins over ``VOYAGER_DB`` and
+        ``default_db_path()``; a broken/closed explicit target returns
+        ``(None, ...)`` and NEVER falls back to the default index;
+      * ``db_path`` (explicit or bound to this correlation id) must already
+        exist -- verification never creates an arbitrary new database file;
+      * only when no explicit target and no chain binding exist do we consult
+        ``_db_path()`` (which also preserves legacy test monkeypatching of
+        ``_db_path``).
+    """
+    try:
+        if con is not None:
+            return con, False
+        if store is not None:
+            # Direct connection affinity: an explicit Store is its own
+            # connection.  If the caller closed it, executing on it fails and
+            # record_event returns None -- we never reopen the file behind the
+            # caller's back and never fall back to the default index.
+            scon = getattr(store, "con", None)
+            if scon is not None:
+                return scon, False
+            sraw = getattr(store, "db_path", None)
+            if sraw is not None and str(sraw) != ":memory:":
+                p = Path(str(sraw)).expanduser()
+                if not p.exists() or not p.is_file():
+                    return None, True
+                return _connect_direct(p, create=True), True
+            return None, True
+        if db_path is not None:
+            p = Path(str(db_path)).expanduser()
+            if not p.exists() or not p.is_file():
+                return None, True
+            return _connect_direct(p, create=True), True
+        if correlation_id:
+            bound = _recall_chain(correlation_id)
+            if bound is not None:
+                if bound[0] == "con":
+                    return bound[1], False
+                p = Path(bound[1])
+                if not p.exists() or not p.is_file():
+                    return None, True
+                return _connect_direct(p, create=True), True
+        p = _db_path()
+        if not p:
+            return None, True
+        p = Path(p)
+        if not p.exists() or not p.is_file():
+            return None, True
+        return _connect_direct(p, create=True), True
+    except Exception:
+        return None, True
 
 def _text(value: Any) -> str:
     """A value as text for hashing. None is empty; anything else is its str."""
@@ -256,8 +381,10 @@ def record_event(provider: str, event_type: str, correlation_id: str, *,
                  source_session_id: Optional[str] = None,
                  observed_at: Optional[float] = None,
                  payload: Optional[Dict[str, Any]] = None,
-                 con: Optional[sqlite3.Connection] = None) -> Optional[str]:
-    """Append one fact. Returns its id, or None when it was a replay.
+                 con: Optional[sqlite3.Connection] = None,
+                 store: Optional[Any] = None,
+                 db_path: Optional[Path] = None) -> Optional[str]:
+    """Append one fact. Returns its id, or None when not inserted.
 
     Best effort and never raises: verification is observation, and an observer
     that breaks the thing it observes is worse than no observer.
@@ -265,11 +392,12 @@ def record_event(provider: str, event_type: str, correlation_id: str, *,
     if event_type not in EVENT_TYPES:
         return None
     ts = float(observed_at if observed_at is not None else time.time())
-    own = con is None
+    own = False
     try:
         eid = event_id(provider, event_type, correlation_id, native_session_id,
                        source_session_id, ts)
-        con = con or _connect(create=True)
+        con, own = _open_write(store=store, db_path=db_path,
+                               correlation_id=correlation_id, con=con)
         if con is None:
             return None
         ensure_schema(con)
@@ -499,7 +627,9 @@ def provider_effective_state(provider: str) -> str:
 # lifecycle into evidence.
 
 def begin_hook(provider: str, *, cwd: Optional[str] = None,
-               native_session_id: Optional[str] = None) -> Optional[str]:
+               native_session_id: Optional[str] = None,
+               store: Optional[Any] = None,
+               db_path: Optional[Path] = None) -> Optional[str]:
     """Record that a provider hook ran; returns the chain id, or None.
 
     Call this from the handler itself -- the fact that the code is executing *is*
@@ -515,16 +645,24 @@ def begin_hook(provider: str, *, cwd: Optional[str] = None,
     try:
         cid = new_correlation_id(provider, cwd=cwd,
                                  native_session_id=native_session_id)
-        record_event(provider, HOOK_TRIGGERED, cid,
-                     native_session_id=native_session_id,
-                     payload={"cwd": cwd})
+        eid = record_event(provider, HOOK_TRIGGERED, cid,
+                           native_session_id=native_session_id,
+                           payload={"cwd": cwd},
+                           store=store, db_path=db_path)
+        if not eid:
+            return None
+        target = _binding_target(store=store, db_path=db_path)
+        if target is not None:
+            _remember_chain(cid, target)
         return cid
     except Exception:
         return None
 
 
 def note_result(provider: str, correlation_id: Optional[str], result: Any,
-                *, native_session_id: Optional[str] = None) -> None:
+                *, native_session_id: Optional[str] = None,
+                store: Optional[Any] = None,
+                db_path: Optional[Path] = None) -> None:
     """Record what the continuity core produced for this chain. Never raises.
     
     Called immediately after startup_continuity() returns successfully.
@@ -544,19 +682,21 @@ def note_result(provider: str, correlation_id: Optional[str], result: Any,
         sid = native_session_id or getattr(result, "current_session", None)
         if context:
             record_event(provider, CONTEXT_PREPARED, correlation_id,
-                         native_session_id=sid, payload={"chars": len(context)})
+                         native_session_id=sid, payload={"chars": len(context)},
+                         store=store, db_path=db_path)
         if sid:
             record_event(provider, NATIVE_SESSION_ID_OBSERVED, correlation_id,
-                         native_session_id=sid)
+                         native_session_id=sid, store=store, db_path=db_path)
         status = (getattr(result, "attach_status", None) or "")
         if status == "pending_resolve":
             record_event(provider, ATTACH_PENDING, correlation_id,
-                         native_session_id=sid)
+                         native_session_id=sid, store=store, db_path=db_path)
         elif status in ("already_attached", "auto_attached"):
             record_event(provider, ATTACH_RESOLVED, correlation_id,
                          native_session_id=sid,
                          thread_id=getattr(result, "thread_id", None),
-                         payload={"attach_status": status})
+                         payload={"attach_status": status},
+                         store=store, db_path=db_path)
     except Exception:
         pass
 
@@ -564,43 +704,49 @@ def note_result(provider: str, correlation_id: Optional[str], result: Any,
 def note_attach_resolved_for_session(provider: str,
                                      native_session_id: Optional[str],
                                      *, thread_id: Optional[str] = None,
-                                     source_session_id: Optional[str] = None) -> bool:
+                                     source_session_id: Optional[str] = None,
+                                     store: Optional[Any] = None,
+                                     db_path: Optional[Path] = None) -> bool:
     """Record a resolution found from the session id alone.
 
     The resolution runs in a scan, in a different process from the hook that
     opened the chain, so the correlation id is not in hand -- it has to be
-    recovered from the session id.  Returns True when a chain was found and the
-    evidence recorded.
+    recovered from the session id.  Both the lookup and the insert run on ONE
+    connection in the authorized store (never a default-DB lookup paired with
+    a different-DB insert).  Returns True when recorded.
     """
     if not native_session_id:
         return False
-    con = _connect()
+    con, own = _open_write(store=store, db_path=db_path)
     if con is None:
         return False
     try:
         cids = chain_ids_for_session(con, provider, native_session_id)
-    finally:
-        try:
-            con.close()
-        except Exception:
-            pass
-    if not cids:
-        return False                       # no chain: nothing to resolve
-    if len(cids) > 1:
-        # ambiguous: the same native session id appears under more than one
-        # correlation chain.  Resolving would silently pick one lifecycle and
-        # fabricate evidence -- refuse instead, and let a human reconcile.
+        if not cids or len(cids) > 1:
+            # 0 chains: nothing to resolve.  >1 chains: ambiguous; refuse rather
+            # than silently picking one lifecycle and fabricating evidence.
+            return False
+        eid = record_event(provider, ATTACH_RESOLVED, cids[0],
+                           native_session_id=native_session_id,
+                           thread_id=thread_id,
+                           source_session_id=source_session_id, con=con)
+        return eid is not None
+    except Exception:
         return False
-    record_event(provider, ATTACH_RESOLVED, cids[0],
-                 native_session_id=native_session_id, thread_id=thread_id,
-                 source_session_id=source_session_id)
-    return True
+    finally:
+        if own:
+            try:
+                con.close()
+            except Exception:
+                pass
 
 
 def note_attach_resolved(provider: str, correlation_id: str, *,
                          native_session_id: Optional[str] = None,
                          thread_id: Optional[str] = None,
-                         source_session_id: Optional[str] = None) -> None:
+                         source_session_id: Optional[str] = None,
+                         store: Optional[Any] = None,
+                         db_path: Optional[Path] = None) -> None:
     """Record the *later* half of a pending lifecycle, from the resolver.
 
     Codex's real path is SessionStart -> pending -> the native session is
@@ -610,7 +756,8 @@ def note_attach_resolved(provider: str, correlation_id: str, *,
     """
     record_event(provider, ATTACH_RESOLVED, correlation_id,
                  native_session_id=native_session_id, thread_id=thread_id,
-                 source_session_id=source_session_id)
+                 source_session_id=source_session_id, store=store,
+                 db_path=db_path)
 
 
 # --- CLI (read-only) --------------------------------------------------------
@@ -629,7 +776,7 @@ def cmd_verify(provider: Optional[str] = None, verbose: bool = False,
     # Matrix mode: full provider-by-dimension matrix from capability_matrix
     if matrix:
         from .capability_matrix import matrix as cap_matrix, DIMENSIONS, PROVIDERS
-        m = cap_matrix(provider and [provider] or None)
+        m = cap_matrix(provider and [provider] or None, db_path=db_path)
         if json_output:
             print(json.dumps(m, indent=2, ensure_ascii=False, default=str))
             return 0
@@ -669,7 +816,8 @@ def cmd_verify(provider: Optional[str] = None, verbose: bool = False,
 
 
 def note_context_emitted(provider: str, correlation_id: Optional[str],
-                         nbytes: int) -> None:
+                         nbytes: int, *, store: Optional[Any] = None,
+                         db_path: Optional[Path] = None) -> None:
     """Record that emit() successfully wrote to stdout.
     
     This is called from handler emit() paths **after** json.dumps() + sys.stdout.write()
@@ -678,12 +826,15 @@ def note_context_emitted(provider: str, correlation_id: Optional[str],
     if not correlation_id:
         return
     try:
-        record_event(provider, CONTEXT_EMITTED, correlation_id, payload={"bytes": nbytes})
+        record_event(provider, CONTEXT_EMITTED, correlation_id,
+                     payload={"bytes": nbytes}, store=store, db_path=db_path)
     except Exception:
         pass
 
 
-def note_context_prepared(provider: str, correlation_id: Optional[str]) -> None:
+def note_context_prepared(provider: str, correlation_id: Optional[str],
+                          *, store: Optional[Any] = None,
+                          db_path: Optional[Path] = None) -> None:
     """Record that context was compiled in the handler before emit().
     
     Called from handle_*_session_start paths **after** startup_continuity() returns
@@ -692,6 +843,7 @@ def note_context_prepared(provider: str, correlation_id: Optional[str]) -> None:
     if not correlation_id:
         return
     try:
-        record_event(provider, CONTEXT_PREPARED, correlation_id)
+        record_event(provider, CONTEXT_PREPARED, correlation_id,
+                     store=store, db_path=db_path)
     except Exception:
         pass

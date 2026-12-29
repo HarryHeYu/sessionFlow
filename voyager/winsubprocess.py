@@ -26,3 +26,26 @@ def background_subprocess_kwargs() -> dict:
         import subprocess
         return {"creationflags": subprocess.CREATE_NO_WINDOW}
     return {}
+
+
+#: Characters whose meaning is re-parsed by ``cmd.exe`` when a .cmd/.bat
+#: shim stands in for a native executable.  Even with ``shell=False``,
+#: Windows executes batch shims through the command interpreter, which expands
+#: %VAR% / !VAR! and splits on &, |, ^, quotes and redirection.
+_UNSAFE_BATCH_CHARS = frozenset("%!&|^<>\r\n")
+
+
+def batch_shim_unsafe(argv) -> bool:
+    """True when a resolved Windows batch launcher would receive untrusted text.
+
+    The boundary is deliberately conservative: any additional argument to a
+    .cmd/.bat shim containing a cmd.exe metacharacter is refused rather than
+    attempting shell escaping.  Direct .exe launchers use CreateProcessW with
+    argv quoting and are not affected.
+    """
+    if os.name != "nt" or not argv:
+        return False
+    exe = str(argv[0] or "").lower()
+    if not (exe.endswith(".cmd") or exe.endswith(".bat")):
+        return False
+    return any(any(ch in _UNSAFE_BATCH_CHARS for ch in str(a)) for a in argv[1:])

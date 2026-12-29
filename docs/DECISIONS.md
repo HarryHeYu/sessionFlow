@@ -689,3 +689,105 @@ changes. `BRIDGE_SCHEMA_VERSION` stays `1`.
 **Consequences**: execution results gain additive plan fields while all R27
 fields keep their names and meanings. The full contract is in
 [SWITCH_PLANNER.md](SWITCH_PLANNER.md).
+
+
+## D24 — Persistent Project Identity and the default project thread
+
+**Status**: accepted (2026-12-26, R41). Experimental surface, off by default.
+
+**Context**: the real index held five WorkThreads, all sessionFlow test repos,
+while sessionFlow's own hook logs recorded 784 Antigravity and 11 ZCode
+`no_thread` and 1129 Codex `no_auto_attach`. A WorkThread only ever came from
+an explicit command (`thread create`, `merge`), so in every project the user
+simply opened an agent in there was nothing to continue from: continuity had
+never started there. A one-off `handoff` delivers once and creates no thread.
+Separately, threads were found by their recorded absolute path, so moving a
+project directory made its thread — with every event, checkpoint and receiver
+frontier intact — undiscoverable.
+
+**Decision**:
+
+1. *Project identity is its own concept.* `projects.id` is a random token; a
+   directory is tied to it through `project_aliases` anchors (working-tree
+   inode first, then a path alias whose inode still matches, then a Git root
+   commit for a cross-volume move). Nothing is written into the user's project.
+   A copy next to a live original, another clone, or a linked worktree is a
+   different project. A directory that merely looks like a moved non-Git
+   project needs the user's confirmation (`voyager project confirm`).
+2. *A default project thread may stand in for an explicit WorkThread* — only
+   when the user turned the feature on (`voyager project continuity enable`,
+   once globally, or `… on` for one project), the directory is a project, the
+   project identity is verified, and no explicit thread is in scope. It is one
+   thread per project (`origin='project'`), created by the first session that
+   starts there.
+3. *"WorkThread is resolved, never guessed" evolves to*: which **explicit**
+   WorkThread is meant is still resolved, never guessed — several in scope stay
+   `ambiguous`. Project-level default continuity may be established from a
+   verified project identity plus the user's prior authorization. Task identity
+   and context authority are not guessed: creating the default thread adopts
+   no earlier session.
+
+**Contract**:
+
+- Explicit threads always win; explicit-vs-explicit is still `ambiguous`.
+- At most one *active* default thread per project (partial unique index; the
+  thread row is its own dedup record, so concurrent first sessions cannot
+  both succeed).
+- Archiving a default thread retires it; it is never re-created behind the
+  user's back. `… continuity on` makes a fresh one, `… off` retires it and
+  blocks re-creation for that project. Disabling globally stops creation and
+  leaves existing default threads in place.
+- `… off` is a decision about the project, not about a row that happens to
+  exist. It is recorded even for a directory sessionFlow has never resolved
+  (the project identity is created to carry it; no thread is), so a later
+  global enable does not create the thread the user excluded. It never
+  confirms a relocation on the user's behalf — a directory that merely looks
+  like a moved project is refused, nothing written — and it fails for a
+  directory that cannot be anchored. A project switched off this way says so
+  when a session starts there (`project_continuity_disabled`), which is not
+  the same statement as "the feature is off".
+- Earlier sessions of the project stay where they are. They are counted in a
+  bounded `[Project History -- not part of this thread]` hint and searchable;
+  joining one is an explicit `thread attach` / `merge`.
+- `voyager project unbind --path <dir>` soft-deactivates the directory's active
+  alias rows and deletes nothing: the directory stops resolving, the project's
+  threads, sessions, events, checkpoints and evidence are untouched, and the
+  command is idempotent. A new explicit WorkThread created at that directory
+  afterwards is anchored as a new project -- creation does not undo the
+  unbind. `voyager project bind` restores the old project at the directory and
+  corrects the active alias atomically; the new thread and its project remain.
+- Sessions that start in the project while the default thread is active join
+  it through the ordinary pending/identity path, so later work flows to the
+  next agent.
+- A directory that is not a project gets no default thread even when the
+  feature is on: the home directory, a drive root, a temp tree, an OS or
+  installer directory, and a provider's own state directory. The last one
+  matters in practice — a Codex ChatGPT Project hands the hook a cwd under
+  `.codex/.chatgpt-projects/`, never the user's project folder, and on the
+  machine this decision was written for that was the largest single source of
+  `no_context`. Nothing on disk links that directory to the user's project, so
+  sessionFlow does not guess: `voyager project bind --path <dir> --project <id>`
+  is the user's statement, and only after it does a session started there
+  continue that project's thread. When a guard keeps a directory from getting
+  a thread, the startup result says which one (`auto_attach_reason`
+  `no_default_thread:<guard>`), so it never reads like an ordinary `no_thread`.
+- An empty non-Git directory carries no content fingerprint: every empty
+  folder shares one, so each would present itself as any other's relocation.
+  It gets none until it holds something, and a new empty folder is a new
+  project.
+- With the feature off, the creation function returns before it touches
+  anything: no thread, no identity write — on a connection without the
+  identity tables, not even those. (The additive schema itself is created when
+  the index is opened; the schema stamp is rewritten only when it changes, so
+  opening and reading a current index never takes the write lock.)
+
+**Compatibility**: additive only — `threads.project_id`, `threads.origin`
+(default `'explicit'`, so existing rows are explicit), `projects`,
+`project_aliases`. `BRIDGE_SCHEMA_VERSION` stays `1`; no plugin tool changed
+shape. A binary that predates this decision ignores the new columns and tables.
+
+**Consequences**: the guarantee "nothing is attached without an explicit
+thread" becomes "nothing is attached without an explicit thread or the user's
+standing authorization for that project". `voyager project status` shows which
+rule applied. Whether this becomes the default is decided after real-use
+acceptance; model consumption of delivered context remains unverified here.

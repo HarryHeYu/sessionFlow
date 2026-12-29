@@ -201,7 +201,7 @@ DECLARED: Dict[str, Dict[str, Tuple[str, str]]] = {
         "session_indexing": (LIVE_VERIFIED, _ADAPTER),
         "native_resume": (NOT_FOUND, "no resume surface found"),
         "startup_hook": (UNIT_VERIFIED, _HANDLER + "; PreInvocation, registered globally"),
-        "dynamic_context_injection": (UNIT_VERIFIED, "injectSteps.ephemeralMessage verified"),
+        "dynamic_context_injection": (UNIT_VERIFIED, "injectSteps.systemMessage (nested object, persistent across turns)"),
         "native_session_id_at_start": (UNIT_VERIFIED, "payload conversationId"),
         "native_auto_attach": (UNIT_VERIFIED, "shared core path exercised in tests"),
         "live_zero_touch_continuity": (NOT_FOUND, "LIVE_VERIFICATION_BLOCKED_BY_PROVIDER_UI"),
@@ -277,7 +277,7 @@ HOOK_CONFIG_PATHS: Dict[str, str] = {
     "claude": "~/.claude/settings.json",
     "zcode": "~/.zcode/cli/config.json",
     "cursor": "~/.cursor/hooks.json",
-    "kiro": ".kiro/hooks/<id>.json",          # project-scoped, not global
+    "kiro": "~/.kiro/agents/voyager.json",    # CLI v2 global agent profile
     "antigravity": "~/.gemini/config/hooks.json",
 }
 
@@ -411,7 +411,7 @@ def _log_dir() -> Path:
     return app_home() / "logs"
 
 
-def collect_evidence(provider: str) -> Evidence:
+def collect_evidence(provider: str, db_path: Optional[Path] = None) -> Evidence:
     """Read the machine state for one provider. Best effort, never raises.
 
     Runtime evidence (hook fired, zero-touch observed) comes **only** from the
@@ -443,7 +443,7 @@ def collect_evidence(provider: str) -> Evidence:
     # the ceiling is UNIT_VERIFIED.  That is correct.
     try:
         from .verification_harness import _connect, observed_state, has_evidence_table
-        con = _connect()
+        con = _connect(db_path=db_path) if db_path is not None else _connect()
         if con is not None:
             try:
                 if has_evidence_table(con):
@@ -555,11 +555,13 @@ def _explain(ev: Evidence, ceiling: str) -> str:
     return "not observed on this machine"
 
 
-def matrix(providers: Optional[List[str]] = None) -> Dict[str, Dict[str, Dict[str, str]]]:
+def matrix(providers: Optional[List[str]] = None,
+           db_path: Optional[Path] = None) -> Dict[str, Dict[str, Dict[str, str]]]:
     """The resolved matrix: {provider: {dimension: {state, note}}}."""
     out: Dict[str, Dict[str, Dict[str, str]]] = {}
     for p in (providers or PROVIDERS):
-        ev = collect_evidence(p)
+        ev = (collect_evidence(p, db_path=db_path)
+              if db_path is not None else collect_evidence(p))
         out[p] = {}
         for d in DIMENSIONS:
             state, note = resolve_cell(p, d, ev)
@@ -619,11 +621,12 @@ def provider_status(provider: str, ev: Optional[Evidence] = None) -> Dict[str, A
     }
 
 
-def summary() -> Dict[str, Any]:
+def summary(db_path: Optional[Path] = None) -> Dict[str, Any]:
     """What `doctor` prints and `--json` emits."""
     providers = {}
     for p in PROVIDERS:
-        ev = collect_evidence(p)
+        ev = (collect_evidence(p, db_path=db_path)
+              if db_path is not None else collect_evidence(p))
         info = provider_status(p, ev)
         info.update({
             "hook_registered": ev.hook_registered,

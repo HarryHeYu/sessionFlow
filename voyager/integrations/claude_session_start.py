@@ -29,6 +29,28 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any, Dict, Optional, Tuple
 
+def _prefer_own_voyager_tree() -> None:
+    """Ensure this script imports its OWN sibling ``voyager`` package (R41/C9)."""
+    own_root = str(Path(__file__).resolve().parent.parent.parent)
+    own_pkg = Path(own_root).resolve() / "voyager"
+    cached = sys.modules.get("voyager")
+    cached_file = getattr(cached, "__file__", None) if cached is not None else None
+    if cached_file:
+        try:
+            cached_pkg = Path(cached_file).resolve().parent
+        except Exception:
+            cached_pkg = None
+        if cached_pkg is not None and cached_pkg != own_pkg:
+            for _n in [n for n in list(sys.modules)
+                       if n == "voyager" or n.startswith("voyager.")]:
+                sys.modules.pop(_n, None)
+    while own_root in sys.path:
+        sys.path.remove(own_root)
+    sys.path.insert(0, own_root)
+
+
+_prefer_own_voyager_tree()
+
 try:
     from voyager.store import Store
     from voyager.startup import startup_continuity
@@ -159,7 +181,8 @@ def _log_env_debug():
         _note_log_failure(exc, log_file)
 
 
-def handle_claude_session_start(cwd: Optional[str] = None) -> Dict[str, Any]:
+def handle_claude_session_start(cwd: Optional[str] = None,
+                                store: Optional[Any] = None) -> Dict[str, Any]:
     """Handle Claude SessionStart event."""
     # LOG EXECUTION ENVIRONMENT IMMEDIATELY - diagnostic for Claude GUI hooks
     _log_env_debug()
@@ -199,11 +222,13 @@ def handle_claude_session_start(cwd: Optional[str] = None) -> Dict[str, Any]:
         # again; override with VOYAGER_CLAUDE_HOOK_BUDGET if ever needed.
         # Evidence: this code running is proof the provider fired its hook, and the
         # chain id ties the later resolution back to this session.
-        correlation_id = begin_hook("claude", cwd=cwd, native_session_id=session_id)
+        correlation_id = begin_hook("claude", cwd=cwd, native_session_id=session_id,
+                                    store=store)
         result = startup_continuity(
             provider="claude",
             cwd=cwd,
             native_session_id=session_id,  # Pass Claude's native session ID
+            store=store,
             auto_attach=True,  # Try to auto-attach via SessionStart
             budget=os.environ.get("VOYAGER_CLAUDE_HOOK_BUDGET", "auto"),
             context_format=CONTEXT_FORMAT_TIERED,
@@ -212,7 +237,8 @@ def handle_claude_session_start(cwd: Optional[str] = None) -> Dict[str, Any]:
             # drops the newest L1 turns -- the exact failure Codex had.
             l1_hard_max=PROVIDER_L1_BUDGET,
         )
-        note_result("claude", correlation_id, result, native_session_id=session_id)
+        note_result("claude", correlation_id, result, native_session_id=session_id,
+                    store=store)
 
         _log_debug("claude", "startup_continuity_result",
                    continuity_available=result.continuity_available,

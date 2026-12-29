@@ -171,12 +171,19 @@ def test_switch_then_scan_joins_the_target_session_to_the_same_thread(
     assert row["resolved_sid"] == "grok:groklive-0001"
 
 
-def test_switch_launch_failure_releases_lease(tmp_path, thread_db, capsys):
+def test_switch_launch_failure_releases_lease(tmp_path, thread_db, capsys,
+                                             monkeypatch):
+    import voyager.cli as cli_mod
+
     db, tid, store = thread_db
-    # a native resume command that cannot exist
-    store.con.execute("UPDATE sessions SET resume_cmd=? WHERE id='codex:m0'",
-                      ("definitely-not-a-real-binary-xyz --resume",))
-    store.con.commit()
+
+    def _fail_launch(argv):
+        raise OSError("simulated launcher failure")
+
+    # Codex resume argv is re-derived from the row's surface evidence, and the
+    # test PATH contains deterministic launcher stubs.  Inject the failure
+    # explicitly instead of depending on a missing binary or stub semantics.
+    monkeypatch.setattr(cli_mod, "_launch", _fail_launch)
     rc = main(["--db", db, "switch", "codex", "--thread", tid])
     cap = capsys.readouterr()
     assert rc == 1, (cap.out, cap.err)

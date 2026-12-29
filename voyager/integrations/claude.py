@@ -7,7 +7,7 @@ Claude Code reads hooks from `~/.claude/settings.json` (and the project-local
       "hooks": {
         "SessionStart": [
           {
-            "matcher": "startup",
+            "matcher": "startup|resume|clear|compact",
             "hooks": [
               {"type": "command", "command": "<shell command>", "timeout": 120}
             ]
@@ -34,6 +34,7 @@ and the entrypoint bootstraps its own `sys.path`, so it works from any cwd.
 from __future__ import annotations
 
 import json
+import re
 import shutil
 import sys
 import time
@@ -49,9 +50,29 @@ ENTRYPOINT_BASENAME = "claude_session_start.py"
 LEGACY_WRAPPER_BASENAME = "voyager_session_start.sh"
 LEGACY_ENTRY_NAME = "voyager-session-start"
 
-#: Session-start source to match.  `startup` fires when a new session begins,
-#: which is the case this integration targets.
-DEFAULT_MATCHER = "startup"
+#: Session-start sources to match. R41/C10: resume/clear/compact must also
+#: refresh continuation context — matching only ``startup`` leaves a resumed or
+#: post-compaction session running without its updated thread context.
+DEFAULT_MATCHER = "startup|resume|clear|compact"
+
+#: Sources an installed entry has to reach, whatever its spelling.
+REQUIRED_SOURCES = ("startup", "resume", "clear", "compact")
+
+
+def matcher_reaches_required_sources(matcher: Optional[str]) -> bool:
+    """Does a SessionStart ``matcher`` reach every source in REQUIRED_SOURCES?
+
+    Claude Code matches the matcher against the source as a regular expression
+    and treats an empty or absent one as "every source".
+    """
+    pattern = (matcher or "").strip()
+    if not pattern:
+        return True
+    try:
+        rx = re.compile(pattern)
+    except re.error:
+        return False
+    return all(rx.search(source) for source in REQUIRED_SOURCES)
 
 #: Claude Code hook timeouts are seconds.  120 s covers a cold compile on a
 #: large index (a warm one is sub-second).
@@ -284,6 +305,7 @@ class ClaudeIntegration:
             "voyager_entry_present": False,
         }
         registered_command = None
+        registered_matcher: Optional[str] = None
 
         if checks["settings_file_exists"]:
             try:
@@ -305,23 +327,40 @@ class ClaudeIntegration:
                             if isinstance(cmd, str) and ENTRYPOINT_BASENAME in cmd:
                                 checks["voyager_entry_present"] = True
                                 registered_command = cmd
+                                if isinstance(entry.get("matcher"), str):
+                                    registered_matcher = entry["matcher"]
             except (json.JSONDecodeError, OSError):
                 pass
 
         checks["command_uses_entrypoint"] = registered_command is not None
         checks["legacy_wrapper_absent"] = not self.legacy_wrapper.exists()
+        # R41/C10: present is not the same as reaching the session.  An entry
+        # left by an earlier release matched ``startup`` only, so a resumed or
+        # post-compaction session never refreshed its context while this read
+        # as healthy.
+        checks["matcher_reaches_required_sources"] = (
+            registered_command is not None
+            and matcher_reaches_required_sources(registered_matcher))
 
         all_ok = all(checks.values())
+        next_steps: List[str] = ["Fix the failed checks, then re-run verify()"]
+        if not checks["matcher_reaches_required_sources"] and registered_command:
+            next_steps = [
+                f"The registered hook matcher {registered_matcher!r} does not reach "
+                f"{'/'.join(REQUIRED_SOURCES)}; run `voyager integrate install claude` "
+                "to replace it with " + DEFAULT_MATCHER,
+            ]
         return {
             "verified": all_ok,
             "checks": checks,
             "command": registered_command,
+            "matcher": registered_matcher,
             "strategy": "NATIVE_SESSIONSTART_HOOK" if all_ok else "INSTALLED_INCOMPLETE",
             "next_steps": [
                 "Restart Claude Code",
                 "Run: claude --debug hooks --init-only",
                 "Expect: Found 1 hook matchers in settings",
-            ] if all_ok else ["Fix the failed checks, then re-run verify()"],
+            ] if all_ok else next_steps,
         }
 
     def capabilities(self) -> ProviderCapabilities:

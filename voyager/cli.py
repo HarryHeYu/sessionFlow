@@ -104,8 +104,22 @@ def _launch(argv):
     Centralised so the resolution cannot be forgotten at one of the launch
     sites -- "remember to convert it at every call site" is exactly the
     convention that was missed for path expansion.
+
+    R40-Final/C: Windows .cmd/.bat shims are re-parsed by cmd.exe even when
+    ``shell=False``.  Never hand history-derived text to one; refuse the
+    automatic launch and fall back to --no-launch + bundle/hook delivery.
     """
-    return subprocess.call(_spawn_argv(argv))
+    from .winsubprocess import batch_shim_unsafe
+    spawn = _spawn_argv(argv)
+    if batch_shim_unsafe(spawn):
+        print(
+            "refusing automatic launch: the resolved Windows .cmd/.bat shim "
+            "would parse untrusted context as shell input. Use --no-launch "
+            "with the bundle/hook fallback, or configure a direct .exe launcher.",
+            file=sys.stderr,
+        )
+        return 2
+    return subprocess.call(spawn)
 
 
 # ---------------------------------------------------------------------------
@@ -143,6 +157,31 @@ def _refresh_grok_rules(store: Store) -> None:
     try:
         from .integrations.grok_native import write_context_rules
         grok_ctx = write_context_rules(cwd=os.getcwd(), store=store,
+                                       clear=False)
+    except Exception:
+        return
+    if grok_ctx.get("status") == "written":
+        print("  ↳ grok continuation rule refreshed ({0})".format(
+            grok_ctx["path"]))
+
+
+def _refresh_grok_rules_for(store: Store, repo_root: Optional[str]) -> None:
+    """Refresh Grok's continuation rule for a known repository root.
+
+    ``_refresh_grok_rules`` resolves the repo from the process cwd, which is
+    right for ``scan`` but wrong for a command that names the repo it just
+    bound (``thread create --repo ... --attach ...`` / ``thread attach``).
+    Writing the rule here is what lets a *direct* ``grok`` launch -- the path
+    most users take, bypassing the opt-in launcher -- pick up the WorkThread
+    context the moment the thread exists. ``clear=False``: binding a thread is
+    not a launch, so "no thread for this repo" must never delete a rule another
+    surface wrote.
+    """
+    if not repo_root:
+        return
+    try:
+        from .integrations.grok_native import write_context_rules
+        grok_ctx = write_context_rules(cwd=repo_root, store=store,
                                        clear=False)
     except Exception:
         return
@@ -752,7 +791,7 @@ def cmd_integrate_status(args) -> int:
     from .skill import check_integration_status
 
     VALID_PROVIDERS = ["codex", "claude", "grok", "zcode", "cursor",
-                       "kiro", "antigravity", "dsh"]
+                       "kiro", "antigravity", "dsh", "opencode", "workbuddy"]
     
     # Validate provider arguments if any were provided
     if args.providers:
@@ -765,13 +804,23 @@ def cmd_integrate_status(args) -> int:
     providers = args.providers if args.providers else None
     results = check_integration_status(providers=providers,
                                         home=Path(args.home) if args.home else None)
+    # R40 Phase I: additive 8-stage health chain per provider. Read-only
+    # (opens the index in SQLite mode=ro only when it already exists).
+    from .health_chain import compute_chain
+    _home_arg = Path(args.home) if args.home else None
+    _db_arg = Path(getattr(args, "db", None)) if getattr(args, "db", None) else None
+    for _r in results:
+        if isinstance(_r, dict) and _r.get("provider"):
+            _r["chain"] = compute_chain(_r["provider"], _r, home=_home_arg,
+                                        db_path=_db_arg)
 
     if getattr(args, "deep", False):
         from .capability_matrix import DIMENSIONS, collect_evidence, resolve_cell
         deep = {}
         for p in (providers or ["codex", "claude", "grok", "zcode", "cursor",
-                                "kiro", "antigravity", "dsh"]):
-            ev = collect_evidence(p)
+                                "kiro", "antigravity", "dsh", "opencode", "workbuddy"]):
+            ev = (collect_evidence(p, db_path=_db_arg)
+                  if _db_arg is not None else collect_evidence(p))
             deep[p] = {d: resolve_cell(p, d, ev) for d in DIMENSIONS}
         if args.json:
             print(json.dumps({"integration": results, "capabilities": deep},
@@ -800,6 +849,9 @@ def cmd_integrate_status(args) -> int:
         auto = "Y" if r.get("auto_attach") else "N"
 
         print(f"{r['installed']:<15} {skill_y:<8} {mcp_reg:<10} {start_stat:<10} {auto:<6}")
+        hook_warning = (r.get("hook") or {}).get("warning")
+        if hook_warning:
+            print(f"  ! {r['installed']}: {hook_warning}")
 
     # Add notes section
     print("\nLegend:")
@@ -808,9 +860,53 @@ def cmd_integrate_status(args) -> int:
     print("  Start: Y=zero-touch verified live, H=native hook registered (trigger unverified),")
     print("         A=startup-assisted, N=no hook")
     print("  Auto:  Y=core supports auto-attach")
+
+    if results:
+        print("\nHealth chain (installed -> configured -> running -> synced -> "
+              "linked -> prepared -> delivered -> consumed):")
+        for r in results:
+            ch = r.get("chain") or {}
+            label = r.get("provider") or r.get("installed")
+            print(f"  {label}: {ch.get('line', 'n/a')}")
+        print("  Legend: Y=yes N=no -=none P=prepared/pending launch "
+              "U?=consumption unknown A/C?=session attached, consumption unconfirmed")
+
     print("\nNote: 'H' means the hook is registered in the provider's config and the handler is")
     print("      verified, but nothing has yet observed the provider firing it. Only 'Y' claims that.")
     return 0
+
+
+def cmd_integrate_uninstall(args) -> int:
+    """Remove Voyager integration for a provider (dry-run / backup / rollback)."""
+    from .skill import uninstall_integration
+
+    valid = ["codex", "claude", "grok", "zcode", "cursor", "kiro",
+             "antigravity", "dsh", "opencode", "workbuddy"]
+    if args.provider not in valid:
+        print(f"voyager integrate uninstall: error: argument provider: "
+              f"invalid choice: {args.provider!r} (choose from "
+              f"{', '.join(repr(x) for x in valid)})")
+        return 2
+
+    result = uninstall_integration(
+        provider=args.provider,
+        force=getattr(args, "force", False),
+        home=Path(args.home) if args.home else None,
+        dry_run=getattr(args, "dry_run", False),
+    )
+    if args.json:
+        print(json.dumps(result, indent=2, ensure_ascii=False, default=str))
+    else:
+        print(f"integrate uninstall: {args.provider}  status={result['status']}")
+        for action in result.get("actions", []):
+            print(f"  action: {action}")
+        for item in result.get("backups", []):
+            print(f"  backup: {item['original']} -> {item['backup']}")
+        for w in result.get("warnings", []):
+            print(f"  warning: {w}")
+        if result.get("rollback"):
+            print(f"  rollback: {result['rollback']}")
+    return 0 if result["status"] in ("removed", "dry-run") else 1
 
 
 def cmd_dashboard(args) -> int:
@@ -1322,6 +1418,40 @@ def cmd_continue(args) -> int:
     (explicit --thread, else the newest active thread for this repo), then
     session scope (--from / one session / the newest session).
     """
+    # R40 Phase F: resolve a natural-language phrase before touching the Store,
+    # so a phrase that is not a continuation request has zero side effects.
+    intent_text = getattr(args, "intent", None)
+    if intent_text:
+        from .intent import parse_intent
+        parsed = parse_intent(intent_text)
+        if parsed["intent"] == "none":
+            message = ("not a continuation request ({0}): {1!r}".format(
+                parsed["reason"], intent_text))
+            if args.json:
+                _emit_json_error("NOT_CONTINUATION", message,
+                                 {"intent": parsed["intent"],
+                                  "reason": parsed["reason"]})
+            else:
+                print("error: " + message, file=sys.stderr)
+            return 2
+        if parsed["intent"] == "switch":
+            if not parsed["target"]:
+                message = "switch intent did not name a target agent"
+                if args.json:
+                    _emit_json_error("BAD_ARGUMENT", message,
+                                     {"intent": parsed["intent"]})
+                else:
+                    print("error: " + message, file=sys.stderr)
+                return 2
+            args.to = parsed["target"]
+        if not args.json:
+            print("intent: {0}{1}  ({2})".format(
+                parsed["intent"],
+                " -> " + parsed["target"] if parsed.get("target") else
+                (" source=" + parsed["source_provider"]
+                 if parsed.get("source_provider") else ""),
+                intent_text))
+
     store = Store(args.db)
     # Phase 1b: the index is only as fresh as the last scan. R28 --plan is an
     # observation: it never scans to make the snapshot fresher.
@@ -1510,7 +1640,13 @@ def _handoff_launch(store: Store, res, lines: list) -> int:
             s.close()
 
     try:
-        rc = _launch(res["argv"])
+        argv = list(res["argv"])
+        real_exe = res.get("launcher_executable")
+        if real_exe and Path(real_exe).is_file():
+            # e.g. Grok: bypass the Voyager shell wrapper that would rewrite the
+            # global rules file before invoking the real binary.
+            argv[0] = str(real_exe)
+        rc = _launch(argv)
         if rc != 0:
             _release("launch-failed")
             lines.append("launch exited with code {0}; lease released".format(rc))
@@ -1554,8 +1690,9 @@ def _render_handoff(store: Store, res, args, kind: str) -> int:
                      + ("  (budget {0})".format(info["budget"])
                         if info["budget"] else ""))
 
-    from .continuity import PROMPT_TARGETS
-    launchable = ", ".join(sorted(PROMPT_TARGETS))
+    from .target_delivery import TARGET_PROFILES
+    launchable = ", ".join(sorted(
+        name for name, prof in TARGET_PROFILES.items() if prof.get("argv_style")))
     launch_now = _wants_launch(kind, args)
     tid = res.get("thread_id")
     noun, prompt, launch_noun = _handoff_nouns(res.get("style") or "")
@@ -1598,13 +1735,38 @@ def _render_handoff(store: Store, res, args, kind: str) -> int:
         return 0
 
     if not res.get("argv"):
-        lines.append("Direct {0} launch is not supported for '{1}'. "
-                     "Launchable targets: {2}. You can still paste {3} into "
-                     "that agent manually.".format(
-                         launch_noun, res["target"], launchable,
-                         res["context_path"]))
+        strategy = res.get("delivery_strategy") or "manual_bundle"
+        channel = res.get("delivery_channel") or "manual"
+        if res.get("context_prepared") and res.get("receiver_ready") and \
+                channel in ("hook", "plugin"):
+            lines.append("Delivery strategy: {0} (receiver ready)".format(strategy))
+            lines.append("Open {0} and start a new session in the target project: "
+                         "the Voyager {1} will inject this context automatically "
+                         "and attach the new session to the WorkThread "
+                         "(automatic injection; no session-id lookup needed).".format(
+                             res["target"], channel))
+            if _wants_launch(kind, args):
+                lines.append("Note: '{0}' is a host-side {1} handoff; Voyager "
+                             "does not pop open GUI windows automatically. "
+                             "Launch is left to the user.".format(
+                                 res["target"], channel))
+            print("\n".join(lines))
+            return 0
+        lines.append("Delivery strategy: {0} (automatic receiver not ready)".format(
+            strategy))
+        if strategy in ("manual_bundle", "hook_requires_install",
+                        "plugin_requires_install"):
+            lines.append("Direct {0} launch is not supported for '{1}' "
+                         "(automatic receiver not installed).".format(
+                             launch_noun, res.get("target")))
+        lines.append("Launch-capable / known targets: {0}.".format(launchable))
+        if res.get("unsupported_reason"):
+            lines.append("reason: {0}".format(res["unsupported_reason"]))
+        lines.append("Context file is ready at {0} (it can be referenced in "
+                     "{1}, or enable automatic delivery first).".format(
+                         res["context_path"], res.get("target") or "the target"))
         print("\n".join(lines))
-        return 1
+        return int(res.get("exit_code") or 1)
 
     lines.append("$ {0} \"<{1}>\"".format(res["argv"][0], prompt))
     if not launch_now:
@@ -1792,6 +1954,8 @@ def _handoff_via_engine(store: Store, args, kind: str,
         force_bundle=force_bundle,
         context_mode=("delta" if getattr(args, "delta", False) else "full"),
         requested_action=requested,
+        export_only=(kind == "handoff"),
+        will_launch=_wants_launch(kind, args),
         **source)
     if getattr(args, "json", False):
         # Machine-readable handoff: the engine already returns a dict, and the
@@ -1831,15 +1995,66 @@ def cmd_switch(args) -> int:
     WorkThread → the unified engine → render. Returns 0 on success, non-zero
     on error/abort.
     """
+    # R40 Phase F: a natural-language phrase may name the switch target
+    # ("切换到 Codex").  Parse before touching the Store so a non-continuation
+    # phrase has no side effects at all.
+    intent_text = getattr(args, "intent", None)
+    if intent_text:
+        from .intent import parse_intent
+        parsed = parse_intent(intent_text)
+        if parsed["intent"] == "none":
+            message = ("not a continuation request ({0}): {1!r}".format(
+                parsed["reason"], intent_text))
+            if getattr(args, "json", False):
+                _emit_json_error("NOT_CONTINUATION", message,
+                                 {"intent": parsed["intent"],
+                                  "reason": parsed["reason"]})
+            else:
+                print("error: " + message, file=sys.stderr)
+            return 2
+        if parsed["intent"] != "switch" or not parsed["target"]:
+            message = ("intent {0!r} does not name a switch target; "
+                       "use `voyager continue --intent ...`".format(
+                           parsed["intent"]))
+            if getattr(args, "json", False):
+                _emit_json_error("BAD_ARGUMENT", message,
+                                 {"intent": parsed["intent"]})
+            else:
+                print("error: " + message, file=sys.stderr)
+            return 2
+        if args.agent and args.agent != parsed["target"]:
+            message = ("conflicting targets: agent={0!r} intent={1!r}".format(
+                args.agent, parsed["target"]))
+            if getattr(args, "json", False):
+                _emit_json_error("BAD_ARGUMENT", message,
+                                 {"agent": args.agent,
+                                  "intent_target": parsed["target"]})
+            else:
+                print("error: " + message, file=sys.stderr)
+            return 2
+        args.agent = parsed["target"]
+        if not getattr(args, "json", False):
+            print("intent: switch -> {0}  ({1})".format(
+                args.agent, intent_text))
+    if not args.agent:
+        message = ("switch requires a target agent (claude, codex, grok, "
+                   "antigravity, cursor, zcode, kiro, opencode, dsh, workbuddy) "
+                   "or --intent")
+        if getattr(args, "json", False):
+            _emit_json_error("BAD_ARGUMENT", message)
+        else:
+            print("error: " + message, file=sys.stderr)
+        return 2
+
     store = Store(args.db)
     if not getattr(args, "plan", False):
         _ensure_fresh(args, store)
 
     target = args.agent
-    from .continuity import PROMPT_TARGETS
-    if target not in PROMPT_TARGETS:
-        message = "switch target must be one of {0} (got '{1}')".format(
-            ", ".join(sorted(PROMPT_TARGETS)), target)
+    from .target_delivery import TARGET_PROFILES, is_known_target
+    if not is_known_target(target):
+        message = "switch target must be a known provider {0} (got '{1}')".format(
+            sorted(TARGET_PROFILES), target)
         if getattr(args, "json", False):
             _emit_json_error("BAD_ARGUMENT", message, {"target": target})
         else:
@@ -2084,6 +2299,168 @@ def _print_lease(store: Store, tid: str) -> None:
             holder, _time.time() - (lease["heartbeat_at"] or 0)))
 
 
+def cmd_project(args) -> int:
+    """`voyager project`: project identity, relocation, default-thread switches.
+
+    ``status`` is read-only.  ``confirm``/``bind`` are the user's say-so that a
+    directory is a known project (the only thing that settles a cross-volume
+    non-Git move).  ``continuity`` holds the experimental default project
+    thread's authorization: off unless the user turns it on, globally once or
+    per project, and per project it can be turned back off.
+    """
+    import json as _json
+    from . import project_identity as pid
+
+    action = args.project_cmd
+    cwd = getattr(args, "cwd", None) or os.getcwd()
+    sub = getattr(args, "continuity_cmd", None)
+    read_only = action == "status" or (action == "continuity" and sub == "status")
+    store = open_read(args.db) if read_only else Store(args.db)
+    try:
+        if action == "status":
+            res = pid.resolve_project(store, cwd, allow_auto_alias=False,
+                                      init_schema=False)
+            defaults = []
+            if res.get("project_id"):
+                defaults = store.q(
+                    "SELECT id, status, title FROM threads WHERE project_id=? "
+                    "AND origin='project' ORDER BY created_at", (res["project_id"],))
+            threads = store.q(
+                "SELECT id, status, origin, title FROM threads WHERE project_id=? "
+                "ORDER BY updated_at DESC", (res.get("project_id"),)) \
+                if res.get("project_id") else []
+            bound_aliases = []
+            if res.get("project_id"):
+                bound_aliases = [dict(a) for a in store.q(
+                    "SELECT path, bound_thread_id FROM project_aliases "
+                    "WHERE active=1 AND project_id=? ORDER BY path LIMIT 50",
+                    (res["project_id"],))]
+            out = {
+                "cwd": cwd,
+                "project": {k: res.get(k) for k in ("status", "project_id",
+                                                      "match_kind", "reason",
+                                                      "requires_confirmation",
+                                                      "bound_thread_id")},
+                "bound_aliases": bound_aliases,
+                "candidates": res.get("candidate_project_ids") or [],
+                "threads": [dict(t) for t in threads],
+                "default_project_thread": [dict(d) for d in defaults],
+                "continuity": {
+                    "global": pid.global_auto_thread_enabled(store),
+                    "project": pid.project_auto_thread_setting(store, res.get("project_id")),
+                },
+                "eligible": pid.default_thread_eligibility(
+                    cwd, res.get("anchors") or {})[1],
+            }
+            if getattr(args, "json", False):
+                print(_json.dumps(out, indent=2, ensure_ascii=False, default=str))
+                return 0
+            p = out["project"]
+            print("project:   {0}".format(p["project_id"] or "(none)"))
+            if p.get("bound_thread_id"):
+                print("pinned thread: {0}".format(p["bound_thread_id"]))
+            print("matched by:{0}{1}".format(
+                " " + str(p["match_kind"]) if p["project_id"] else "",
+                "  [" + str(p["reason"]) + "]" if p["reason"] else ""))
+            if p["status"] == "needs_confirmation":
+                print("candidates: {0}".format(", ".join(out["candidates"])))
+                print("this looks like a moved project; confirm it with: "
+                      "voyager project confirm --path \"{0}\" --project <id> "
+                      "(or --thread <id>)".format(cwd))
+            for t in out["threads"]:
+                kind = "default project thread" if t["origin"] == "project" else "explicit"
+                print("thread:    {0} [{1}] ({2}) {3}".format(
+                    t["id"], t["status"], kind, (t["title"] or "")[:60]))
+            c = out["continuity"]
+            print("continuity: global {0}; project {1}; directory: {2}".format(
+                "on" if c["global"] else "off",
+                c["project"] or "follows global", out["eligible"]))
+            if pid.explain_skipped_default_thread(out["eligible"])[1] == "bind_project_directory":
+                # e.g. a Codex ChatGPT Project: its sessions run from a folder
+                # inside .codex, not from the user's project folder.
+                print("note: this is a provider's own state directory, so no default "
+                      "project thread is made here. If a project's sessions run "
+                      "from it, join it to that project once:\n"
+                      "  voyager project bind --path \"{0}\" --project <project id>".format(cwd))
+            return 0
+
+        if action == "unbind":
+            path = getattr(args, "path", None) or cwd
+            try:
+                res = pid.unbind_project_path(store, path)
+            except ValueError as e:
+                print("project unbind failed: {0}".format(e), file=sys.stderr)
+                return 1
+            print("project unbind: {0} ({1}, deactivated {2})".format(
+                path, res["status"], res["deactivated"]))
+            return 0
+
+        if action in ("confirm", "bind"):
+            path = getattr(args, "path", None) or cwd
+            if action == "bind" and not (getattr(args, "thread", None) or getattr(args, "project", None)):
+                print("project bind needs --thread or --project", file=sys.stderr)
+                return 2
+            try:
+                if action == "bind":
+                    res = pid.bind_project(
+                        store, path, project_id=getattr(args, "project", None),
+                        thread_id=getattr(args, "thread", None))
+                else:
+                    res = pid.confirm_relocation(
+                        store, path, project_id_hint=getattr(args, "project", None),
+                        thread_id=getattr(args, "thread", None))
+            except ValueError as e:
+                print("project {0} failed: {1}".format(action, e), file=sys.stderr)
+                return 1
+            extra = (" (pinned thread {0})".format(res["bound_thread_id"])
+                     if res.get("bound_thread_id") else "")
+            print("project {0}: {1} is now a location of {2}{3}".format(
+                action, path, res["project_id"], extra))
+            return 0
+
+        if action == "continuity":
+            if sub == "enable":
+                res = pid.set_global_auto_thread(store, True)
+                print("default project threads: ON (global)")
+                print("a project with no explicit WorkThread gets one default "
+                      "thread when an agent first starts in it; explicit "
+                      "threads always take precedence")
+            elif sub == "disable":
+                pid.set_global_auto_thread(store, False)
+                print("default project threads: OFF (global); existing default "
+                      "threads stay (archive them with `voyager thread archive`)")
+            elif sub == "on":
+                res = pid.set_project_auto_thread(store, cwd, True)
+                if res["status"] != "enabled":
+                    print("could not enable: {0}".format(res.get("reason")), file=sys.stderr)
+                    return 1
+                print("project continuity ON for {0}; default thread {1}".format(
+                    cwd, res["thread_id"]))
+            elif sub == "off":
+                res = pid.set_project_auto_thread(store, cwd, False)
+                if res["status"] != "disabled":
+                    print("could not disable: {0}".format(res.get("reason")),
+                          file=sys.stderr)
+                    return 1
+                print("project continuity OFF for {0} (project {1}){2}".format(
+                    cwd, res["project_id"],
+                    "; archived default thread " + res["retired_thread"]
+                    if res.get("retired_thread") else ""))
+            else:  # status
+                res = pid.resolve_project(store, cwd, allow_auto_alias=False,
+                                          init_schema=False)
+                setting = pid.project_auto_thread_setting(store, res.get("project_id"))
+                print("global: {0}".format("on" if pid.global_auto_thread_enabled(store) else "off"))
+                print("project: {0}".format(setting or "follows global"))
+                return 0
+            return 0
+
+        print("unknown project action: {0}".format(action), file=sys.stderr)
+        return 2
+    finally:
+        store.close()
+
+
 def cmd_thread(args) -> int:
     action = args.thread_cmd
     # Read-only thread surfaces must honour the same guarantee as every other
@@ -2101,8 +2478,9 @@ def cmd_thread(args) -> int:
             print("no {0} threads".format(status))
             return 0
         for t in rows:
-            print("{0}  [{1}]  members:{2}  repo: {3}".format(
-                t["id"], t["status"], t["members"], t["repo_root"] or "?"))
+            origin = "  (default project thread)" if t["origin"] == "project" else ""
+            print("{0}  [{1}]  members:{2}  repo: {3}{4}".format(
+                t["id"], t["status"], t["members"], t["repo_root"] or "?", origin))
             print("    " + (t["title"] or "")[:100])
         return 0
     if action == "timeline":
@@ -2235,6 +2613,7 @@ def cmd_thread(args) -> int:
         tid = store.thread_create(repo_root=getattr(args, "repo", None),
                                   title=getattr(args, "title", None),
                                   goal=getattr(args, "goal", None))
+        attached = 0
         for ref in (getattr(args, "attach", None) or []):
             for part in ref.split(","):
                 part = part.strip()
@@ -2246,6 +2625,10 @@ def cmd_thread(args) -> int:
                           file=sys.stderr)
                     continue
                 store.thread_attach(tid, row["id"])
+                attached += 1
+        if attached:
+            t = store.thread_get(tid)
+            _refresh_grok_rules_for(store, t["repo_root"] if t else None)
         print("Thread {0} created".format(tid))
         return 0
     if action == "attach":
@@ -2271,6 +2654,8 @@ def cmd_thread(args) -> int:
                     store.thread_pending_clear(args.thread, row["provider"])
                 else:
                     skipped += 1
+        if attached:
+            _refresh_grok_rules_for(store, t["repo_root"])
         print("attached {0} session(s)".format(attached)
               + (", {0} skipped/duplicate".format(skipped) if skipped else ""))
         return 0
@@ -2785,7 +3170,12 @@ def build_parser() -> argparse.ArgumentParser:
 
     sp = sub.add_parser("switch", parents=[common],
                         help="switch the active WorkThread to another agent (Phase 6)")
-    sp.add_argument("agent", help="target agent (claude|codex|grok)")
+    sp.add_argument("agent", nargs="?",
+                    help="target agent (claude|codex|grok)")
+    sp.add_argument("--intent", metavar="TEXT",
+                    help="natural-language switch request, e.g. "
+                         "'切换到 Codex' (parsed deterministically; a phrase "
+                         "that is not a continuation request is refused)")
     sp.add_argument("--thread", help="explicit WorkThread id/prefix")
     sp.add_argument("--repo", help="resolve the thread by repo")
     sp.add_argument("--goal", help="primary goal for the continuation bundle")
@@ -2814,6 +3204,43 @@ def build_parser() -> argparse.ArgumentParser:
                     help="directory for the default bundle instead of "
                          "~/.voyager/bundles/ (an explicit --output wins)")
     sp.set_defaults(func=cmd_switch)
+
+    prj_sp = sub.add_parser(
+        "project", help="Project Identity: status / confirm / bind / continuity")
+    prj_sub = prj_sp.add_subparsers(dest="project_cmd")
+    prj_p = prj_sub.add_parser(
+        "status", parents=[common],
+        help="which project this directory is, and its threads")
+    prj_p.add_argument("--cwd", help="directory to inspect (default: current directory)")
+    prj_p.add_argument("--json", action="store_true")
+    for prj_name, prj_help in (
+            ("confirm", "confirm that a directory continues a known project "
+                        "(the only thing that settles a cross-volume non-Git move)"),
+            ("bind", "bind a directory to a WorkThread or a project"),
+            ("unbind", "unbind a directory from its project/thread (keeps history)")):
+        prj_p = prj_sub.add_parser(prj_name, parents=[common], help=prj_help)
+        prj_p.add_argument("--path", help="directory (default: current directory)")
+        prj_p.add_argument("--thread", help="WorkThread the directory belongs to")
+        prj_p.add_argument("--project", help="project id")
+    prj_p = prj_sub.add_parser(
+        "continuity",
+        help="default project thread (experimental, off by default): a project "
+             "with no explicit WorkThread gets one when an agent first starts "
+             "in it; explicit threads always take precedence", parents=[common])
+    prj_csub = prj_p.add_subparsers(dest="continuity_cmd")
+    prj_csub.add_parser("enable", parents=[common],
+                        help="turn on globally (one-time authorization)")
+    prj_csub.add_parser("disable", parents=[common],
+                        help="turn off globally (existing default threads stay)")
+    prj_c = prj_csub.add_parser("status", parents=[common],
+                               help="show the global and the project setting")
+    prj_c.add_argument("--cwd", help="project directory (default: current directory)")
+    for prj_name, prj_help in (
+            ("on", "turn on for this project and make sure its default thread exists"),
+            ("off", "turn off for this project and archive its default thread")):
+        prj_c = prj_csub.add_parser(prj_name, parents=[common], help=prj_help)
+        prj_c.add_argument("--cwd", help="project directory (default: current directory)")
+    prj_sp.set_defaults(func=cmd_project)
 
     sp = sub.add_parser("thread", help="WorkThread: list/show/create/attach/close/unlock")
     tsub = sp.add_subparsers(dest="thread_cmd", required=True)
@@ -2963,6 +3390,11 @@ def build_parser() -> argparse.ArgumentParser:
     sp = sub.add_parser("continue", parents=[common],
                         help="pick work back up in one command (native resume, or auto-handoff)")
     sp.add_argument("session", nargs="?", help="session id/prefix (default: newest session)")
+    sp.add_argument("--intent", metavar="TEXT",
+                    help="natural-language continuation request, e.g. "
+                         "'继续上一个 Agent 的工作' / '切换到 Codex' / "
+                         "'接续 Grok 中未完成的任务' (deterministic; a normal "
+                         "new task is refused with NOT_CONTINUATION)")
     sp.add_argument("--from", dest="from_sessions",
                     help="comma-separated session ids to synthesize and continue from")
     sp.add_argument("--goal", help="explicit primary goal for the continuation bundle")
@@ -3004,7 +3436,9 @@ def build_parser() -> argparse.ArgumentParser:
 
     # voyager integrate install <provider>
     iisp = isp.add_parser("install", help="install full integration for provider")
-    iisp.add_argument("provider", choices=["codex", "claude", "grok", "dsh"],
+    iisp.add_argument("provider", choices=["codex", "claude", "grok", "dsh",
+                                           "antigravity", "zcode", "cursor", "kiro",
+                                           "opencode", "workbuddy"],
                       help="target provider to integrate")
     iisp.add_argument("--force", action="store_true",
                       help="overwrite modified files and re-generate bootstraps")
@@ -3016,12 +3450,25 @@ def build_parser() -> argparse.ArgumentParser:
     # voyager integrate status
     istp = isp.add_parser("status", help="check integration status for providers")
     istp.add_argument("providers", nargs="*", default=None,
-                      help="providers to check; omit for all")
+                      help="providers to check (codex/claude/grok/zcode/cursor/"
+                           "kiro/antigravity/dsh/opencode/workbuddy); omit for the 4 "
+                           "integrate-install providers")
     istp.add_argument("--home", help="override HOME for paths (testing)")
     istp.add_argument("--json", action="store_true")
     istp.add_argument("--deep", action="store_true",
                       help="also report each capability dimension with its evidence")
     istp.set_defaults(func=cmd_integrate_status)
+
+    iusp = isp.add_parser("uninstall",
+                          help="remove Voyager integration for a provider (backed up)")
+    iusp.add_argument("provider")
+    iusp.add_argument("--home", help="override HOME for paths (testing)")
+    iusp.add_argument("--force", action="store_true",
+                      help="also remove a user-modified Voyager skill file")
+    iusp.add_argument("--dry-run", action="store_true",
+                      help="show what would be removed without touching files")
+    iusp.add_argument("--json", action="store_true")
+    iusp.set_defaults(func=cmd_integrate_uninstall)
 
     # voyager dashboard [--out PATH] [--json]
     sp = sub.add_parser("dashboard",
@@ -3076,7 +3523,9 @@ def build_parser() -> argparse.ArgumentParser:
 
     # voyager integrate remove <provider>
     irmp = isp.add_parser("remove", help="remove integration for provider")
-    irmp.add_argument("provider", choices=["codex", "claude", "grok", "dsh"],
+    irmp.add_argument("provider", choices=["codex", "claude", "grok", "dsh",
+                                           "antigravity", "zcode", "cursor", "kiro",
+                                           "opencode", "workbuddy"],
                       help="provider to remove integration for")
     irmp.add_argument("--home", help="override HOME for paths (testing)")
     irmp.add_argument("--json", action="store_true",

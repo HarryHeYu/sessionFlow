@@ -295,9 +295,12 @@ def startup_guidance(provider: str) -> str:
             "Voyager command at session start to \"recover\" context --\n"
             "continue the work.\n"
             "If it is absent (no active WorkThread for this repository, or\n"
-            "the hook is not registered on this machine), nothing will arrive\n"
-            "later. Read the index yourself: `voyager status`,\n"
-            "`voyager preview`, `voyager search \"<topic>\"`, `voyager show <id>`,\n"
+            "the hook is not registered / the workspace is not bound), nothing\n"
+            "will arrive later. On-demand MCP-assisted fallback (only now):\n"
+            "if `voyager_context` is among your MCP tools, call it once with\n"
+            "the current cwd to fetch the compiled Continuation; otherwise\n"
+            "read the index yourself: `voyager status`, `voyager preview`,\n"
+            "`voyager search \"<topic>\"`, `voyager show <id>`,\n"
             "`voyager brief`, or `voyager continue --plan` (read-only).\n"
             "Over the `voyager api` bridge the read-only ops are `current_work`,\n"
             "`continue_context`, `search`, `recent` and `session`.\n"
@@ -461,6 +464,112 @@ launch path, so the bundle is pasted into DSH by hand.
         return "error", str(e)
 
 
+def _install_receiver_extension(provider: str, home: Path,
+                                force: bool = False) -> Dict[str, Any]:
+    """Receiver-only integration install for hook/plugin providers outside the
+    legacy 4-provider Skill/MCP install matrix (antigravity/zcode/cursor/opencode).
+
+    Only touches the specific hook/plugin config after explicit user invocation
+    (`integrate install <provider>`), never installs a Skill to a guessed path.
+    """
+    result: Dict[str, Any] = {
+        "provider": provider, "status": "pending", "auto_attach": True,
+        "skill": {"status": "not-applicable (receiver-only install)"},
+        "mcp": {"status": "unsupported"},
+        "verified": "pending_real_provider_test",
+    }
+    home = Path(home)
+    if provider == "antigravity":
+        from .integrations.antigravity import AntigravityIntegration
+        r = AntigravityIntegration(home=home).install()
+        result["hook"] = r
+    elif provider == "zcode":
+        from .integrations.zcode import ZCodeIntegration
+        r = ZCodeIntegration(home=home).install()
+        result["hook"] = r
+    elif provider == "cursor":
+        from .integrations.cursor import CursorIntegration
+        r = CursorIntegration(home=home).install()
+        result["hook"] = r
+    elif provider == "kiro":
+        from .integrations.kiro import KiroIntegration
+        kr = KiroIntegration(home=home).install_receivers()
+        result["hook"] = kr if kr.get("status") == "installed" else {
+            "status": kr.get("status", "error"),
+            "command": kr.get("command"),
+            "message": kr.get("message"),
+        }
+        result["agent_profile"] = kr.get("agent_file")
+    elif provider == "opencode":
+        from .integrations.opencode_plugin import install_opencode_plugin
+        r = install_opencode_plugin(config_dir=home / ".config" / "opencode")
+        result["plugin"] = r
+        # Surface registration state through `hook` too so integrate status and
+        # uninstall have one place to read receiver registration.
+        r_ok = r.get("status") == "installed"
+        result["hook"] = {
+            "status": "installed" if r_ok else r.get("status", "error"),
+            "command": "OpenCode local plugin context hook (session.hook('context'))",
+            "plugin_file": r.get("plugin_file"),
+            "message": r.get("message"),
+        }
+    else:
+        return {"provider": provider, "status": "error",
+                "warnings": [f"Unsupported receiver provider: {provider}"]}
+
+    rc_ok = result.get("hook", {}).get("status") == "installed"
+    result["status"] = "installed" if rc_ok else "error"
+    result["startup_status"] = "H" if rc_ok else "N"
+    if not rc_ok and result["hook"].get("message"):
+        result["warnings"] = [str(result["hook"]["message"])]
+    return result
+
+
+def _install_workbuddy_integration(home: Path, force: bool = False) -> Dict[str, Any]:
+    """MCP-assisted install into WorkBuddy Desktop's public config contract.
+
+    WorkBuddy has no user-level session-start hook, so this never claims
+    ``startup_status="H"`` or ``"Y"``.  It writes only ``mcp.json`` and a
+    reversible Skill managed block.
+    """
+    from .integrations.workbuddy import HOST_CONSUMPTION, WorkBuddyIntegration
+
+    wb = WorkBuddyIntegration(home=home)
+    r = wb.install(force=force)
+    if r.get("status") == "error":
+        return {
+            "provider": "workbuddy", "status": "error",
+            "hook": r, "warnings": [str(r.get("message"))],
+            "startup_status": "N", "auto_attach": False,
+            "host_consumption": HOST_CONSUMPTION,
+        }
+    diag = None
+    try:
+        diag = wb.diagnose()
+    except Exception:
+        pass
+    return {
+        "provider": "workbuddy",
+        "status": "success",
+        "skill": {"status": "installed", "path": r["skill_file"]},
+        "mcp": {
+            "status": "registered",
+            "path": r["mcp_config"],
+            "message": "Voyager MCP registered (stdio, MCP-assisted)",
+        },
+        "hook": r,
+        "bootstrap": {"status": "not-applicable"},
+        "startup_status": "A",  # assisted only; never H/Y without a native hook
+        "auto_attach": False,
+        "verified": "pending_real_provider_test",
+        "mode": "MCP_ASSISTED",
+        "zero_touch": False,
+        "host_consumption": HOST_CONSUMPTION,
+        "desktop_diagnosis": diag,
+        "warnings": list(r.get("warnings") or []),
+    }
+
+
 def install_integration(provider: str, force: bool = False,
                         home: Optional[Path] = None) -> Dict[str, Any]:
     """Install complete integration for a provider.
@@ -471,6 +580,10 @@ def install_integration(provider: str, force: bool = False,
        verified:string}
     """
     home = home or Path.home()
+    if provider == "workbuddy":
+        return _install_workbuddy_integration(home=home, force=force)
+    if provider in ("antigravity", "zcode", "cursor", "kiro", "opencode"):
+        return _install_receiver_extension(provider, home=home, force=force)
     result: Dict[str, Any] = {"provider": provider, "status": "pending"}
     
     if provider not in PROVIDER_CONFIG:
@@ -635,128 +748,292 @@ def install_integration(provider: str, force: bool = False,
     return result
 
 
-def uninstall_integration(provider: str, home: Optional[Path] = None) -> Dict[str, Any]:
-    """Remove integration for a provider - undo everything Voyager installed."""
-    home = home or Path.home()
-    result: Dict[str, Any] = {"provider": provider, "status": "removed"}
-    
-    if provider not in PROVIDER_CONFIG:
-        result.update({"status": "error", "warnings": [f"Unknown provider: {provider}"]})
+KNOWN_UNINSTALL_PROVIDERS = (
+    "codex", "claude", "grok", "zcode", "cursor", "kiro", "antigravity", "dsh",
+    "opencode", "workbuddy",
+)
+
+
+def uninstall_integration(provider: str, home: Optional[Path] = None,
+                           force: bool = False,
+                           dry_run: bool = False) -> Dict[str, Any]:
+    """Remove integration for a provider without destroying user data.
+
+    Safety contract (R40 Phase I):
+    - Only Voyager's own unmodified skill file is removed by default. A
+      user-modified SKILL.md is KEPT (``status: kept_modified``) unless
+      ``force=True``.
+    - Every file we edit or unlink is first backed up into
+      ``<home>/.voyager-uninstall-backups/<provider>-<timestamp>/`` and reported under
+      ``backups`` so a mistaken uninstall can be rolled back by hand.
+    - ``dry_run=True`` reports every action and touches nothing on disk.
+    - Native hooks are removed for claude, codex AND grok (grok used to be
+      silently skipped).
+    """
+    home = Path(home) if home else Path.home()
+    result: Dict[str, Any] = {"provider": provider, "status": "removed",
+                              "dry_run": dry_run, "backups": [],
+                              "actions": [], "warnings": []}
+
+    if provider not in KNOWN_UNINSTALL_PROVIDERS:
+        result.update({"status": "error",
+                       "warnings": [f"Unknown provider: {provider}"]})
         return result
-    
-    # Step 1: Remove Skill file
+
+    cfg = PROVIDER_CONFIG.get(provider, {})
+    has_mcp = bool(cfg.get("mcp_enabled"))
+
+    stamp = time.strftime("%Y%m%d-%H%M%S")
+    backup_root = home / ".voyager-uninstall-backups" / f"{provider}-{stamp}"
+
+    def _backup(path: Path) -> None:
+        try:
+            rel = str(path.relative_to(home))
+        except ValueError:
+            rel = path.name
+        dest = backup_root / rel
+        dest.parent.mkdir(parents=True, exist_ok=True)
+        shutil.copy2(path, dest)
+        result["backups"].append({"original": str(path), "backup": str(dest)})
+
+    # WorkBuddy's public config root is <config_dir>/mcp.json and
+    # <config_dir>/skills/<name>/SKILL.md, not <home>/.workbuddy/skills/...
+    if provider == "workbuddy":
+        from .integrations.workbuddy import WorkBuddyIntegration
+        wb = WorkBuddyIntegration(home=home)
+        if dry_run:
+            result["status"] = "dry-run"
+            result["mcp"] = {"status": "would-remove", "path": str(wb.mcp_config)}
+            result["skill"] = {"status": "would-remove", "path": str(wb.skill_file)}
+            result["actions"].append(f"remove Voyager MCP entry from {wb.mcp_config}")
+            result["actions"].append(f"remove Voyager managed block from {wb.skill_file}")
+        else:
+            if wb.mcp_config.is_file():
+                _backup(wb.mcp_config)
+            if wb.skill_file.is_file():
+                _backup(wb.skill_file)
+            rr = wb.remove()
+            result["status"] = rr["status"] if rr.get("status") != "error" else "error"
+            result["mcp"] = {"status": "removed" if rr.get("removed") else "not-found",
+                             "path": str(wb.mcp_config)}
+            result["skill"] = {"status": "removed" if rr.get("removed") else "not-found",
+                               "path": str(wb.skill_file)}
+            result["hook"] = rr
+            result["actions"].append(f"remove Voyager MCP entry from {wb.mcp_config}")
+            result["actions"].append(f"remove Voyager managed block from {wb.skill_file}")
+            if rr.get("status") == "error":
+                result["warnings"].append(str(rr.get("message")))
+        if result["backups"]:
+            result["rollback"] = ("Restore each entry in `backups` from its "
+                                  "`backup` path to `original` to undo file changes.")
+        return result
+
+    # Step 1: Skill file — never delete a file the user has edited unless forced.
     skill_root = home / SKILL_AGENT_ROOTS.get(provider, Path(f".{provider}/skills"))
     target = skill_root / SKILL_REL
-    
-    try:
-        if target.exists():
-            target.unlink()
-            result["skill"] = {"status": "removed", "path": str(target)}
+    if target.exists():
+        try:
+            is_voyager_owned = (
+                target.read_text(encoding="utf-8")
+                == skill_source().read_text(encoding="utf-8"))
+        except OSError:
+            is_voyager_owned = False
+        result["actions"].append(f"remove skill {target}"
+                                 if (is_voyager_owned or force)
+                                 else f"keep user-modified skill {target}")
+        if dry_run:
+            result["skill"] = {"status": "would-remove" if (is_voyager_owned or force)
+                               else "would-keep-modified", "path": str(target)}
+        elif is_voyager_owned or force:
+            try:
+                _backup(target)
+                target.unlink()
+                result["skill"] = {"status": "removed", "path": str(target)}
+            except OSError as e:
+                result["skill"] = {"status": "error", "path": str(target),
+                                   "error": str(e)}
+                result["status"] = "error"
+                return result
         else:
-            result["skill"] = {"status": "not-found", "path": str(target)}
-    except OSError as e:
-        result["skill"] = {"status": "error", "path": str(target), "error": str(e)}
-        result["status"] = "error"
-        return result
-    
-    # Step 2: Remove MCP registration where supported
-    has_mcp = PROVIDER_CONFIG[provider]["mcp_enabled"]
-    if has_mcp:
-        mcp_result = {"status": "not-supported"}
-        
-        if provider == "codex":
-            config_file = home / ".codex/config.toml"
-            if config_file.exists():
-                try:
-                    content = config_file.read_text(encoding="utf-8")
-                    if "[mcp_servers.voyager]" in content:
-                        # Remove Voyager entry from TOML (preserve other entries)
-                        lines = content.split("\n")
-                        new_lines = []
-                        skip_until_next_table = False
-                        
-                        for line in lines:
-                            if "[mcp_servers.voyager]" in line:
-                                skip_until_next_table = True
-                                continue
-                            if skip_until_next_table:
-                                # Skip until we hit next table marker or EOF
-                                if line.strip().startswith("["):
-                                    skip_until_next_table = False
-                                    new_lines.append(line)
-                                continue
-                            new_lines.append(line)
-                        
-                        new_content = "\n".join(new_lines)
-                        config_file.write_text(new_content, encoding="utf-8")
+            result["skill"] = {"status": "kept_modified", "path": str(target)}
+            result["warnings"].append(
+                "SKILL.md differs from Voyager's file; kept (pass --force to remove anyway)")
+            result["status"] = "partial"
+    else:
+        result["skill"] = {"status": "not-found", "path": str(target)}
+
+    # Step 2: MCP registration where supported — back up before editing.
+    if has_mcp and provider == "codex":
+        config_file = home / ".codex/config.toml"
+        mcp_result = {"status": "not-found", "path": str(config_file)}
+        if config_file.exists():
+            try:
+                content = config_file.read_text(encoding="utf-8")
+                if "[mcp_servers.voyager]" in content:
+                    lines = content.split("\n")
+                    new_lines = []
+                    skip_until_next_table = False
+                    for line in lines:
+                        if "[mcp_servers.voyager]" in line:
+                            skip_until_next_table = True
+                            continue
+                        if skip_until_next_table:
+                            if line.strip().startswith("["):
+                                skip_until_next_table = False
+                                new_lines.append(line)
+                            continue
+                        new_lines.append(line)
+                    result["actions"].append(f"remove voyager MCP from {config_file}")
+                    if dry_run:
+                        mcp_result = {"status": "would-remove", "path": str(config_file)}
+                    else:
+                        _backup(config_file)
+                        config_file.write_text("\n".join(new_lines), encoding="utf-8")
                         mcp_result = {"status": "removed", "path": str(config_file)}
-                    else:
-                        mcp_result = {"status": "not-found", "path": str(config_file)}
-                except OSError as e:
-                    mcp_result = {"status": "error", "path": str(config_file), "error": str(e)}
-            else:
-                mcp_result = {"status": "not-found", "path": str(config_file)}
-            
-            result["mcp"] = mcp_result
-        
-        elif provider == "claude":
-            mcp_file = home / ".claude/mcp.json"
-            if mcp_file.exists():
-                try:
-                    with open(mcp_file, 'r') as f:
-                        config = json.load(f)
-                    
-                    if "MCP_SERVERS" in config and isinstance(config["MCP_SERVERS"], list):
-                        # Remove only Voyager entry (preserve others)
-                        original_count = len(config["MCP_SERVERS"])
-                        config["MCP_SERVERS"] = [
-                            s for s in config["MCP_SERVERS"]
-                            if not (isinstance(s, str) and "voyager" in s.lower())
-                        ]
-                        
-                        # Only write if we actually removed something
-                        if len(config["MCP_SERVERS"]) < original_count:
-                            with open(mcp_file, 'w', encoding='utf-8') as f:
-                                json.dump(config, f, indent=2)
-                            result["mcp"] = {"status": "removed", "path": str(mcp_file)}
+            except OSError as e:
+                mcp_result = {"status": "error", "path": str(config_file), "error": str(e)}
+                result["status"] = "error"
+        result["mcp"] = mcp_result
+
+    elif has_mcp and provider == "claude":
+        mcp_file = home / ".claude/mcp.json"
+        mcp_result = {"status": "not-found", "path": str(mcp_file)}
+        if mcp_file.exists():
+            try:
+                with open(mcp_file, 'r', encoding="utf-8") as f:
+                    config = json.load(f)
+                servers = config.get("MCP_SERVERS")
+                if isinstance(servers, list):
+                    kept = [s for s in servers
+                            if not (isinstance(s, str) and "voyager" in s.lower())]
+                    if len(kept) < len(servers):
+                        result["actions"].append(f"remove voyager MCP from {mcp_file}")
+                        if dry_run:
+                            mcp_result = {"status": "would-remove", "path": str(mcp_file)}
                         else:
-                            result["mcp"] = {"status": "not-found", "path": str(mcp_file)}
-                    else:
-                        result["mcp"] = {"status": "not-found", "path": str(mcp_file)}
-                except (json.JSONDecodeError, IOError) as e:
-                    result["mcp"] = {"status": "error", "path": str(mcp_file), "error": str(e)}
-            else:
-                result["mcp"] = {"status": "not-found", "path": str(mcp_file)}
-    
-    # Step 2b: Remove the native lifecycle hook (Claude Code, Codex).
-    if provider == "claude":
-        from .integrations.claude import ClaudeIntegration
+                            config["MCP_SERVERS"] = kept
+                            _backup(mcp_file)
+                            mcp_file.write_text(json.dumps(config, indent=2),
+                                                encoding="utf-8")
+                            mcp_result = {"status": "removed", "path": str(mcp_file)}
+            except (json.JSONDecodeError, IOError) as e:
+                mcp_result = {"status": "error", "path": str(mcp_file), "error": str(e)}
+                result["status"] = "error"
+        result["mcp"] = mcp_result
 
-        result["hook"] = ClaudeIntegration(home=home).remove()
-    elif provider == "codex":
-        # Also strips the managed AGENTS.md block (hooks.json + managed block
-        # are one Voyager-owned unit on Codex).
-        from .integrations.codex import CodexIntegration
+    # Step 2b: Native lifecycle hooks.  Grok used to be omitted here, so
+    # uninstall left its hook behind.
+    hook_removers = {
+        "claude": (".integrations.claude", "ClaudeIntegration"),
+        "codex": (".integrations.codex", "CodexIntegration"),
+        "grok": (".integrations.grok", "GrokIntegration"),
+    }
+    if provider == "opencode":
+        from .integrations.opencode_plugin import (
+            remove_opencode_plugin, verify_opencode_plugin, plugin_file_path)
+        pfile = plugin_file_path(home / ".config" / "opencode")
+        if dry_run:
+            result["hook"] = {"status": "would-remove", "plugin_file": str(pfile)}
+        else:
+            if pfile.is_file():
+                _backup(pfile)
+            rem = remove_opencode_plugin(config_dir=home / ".config" / "opencode")
+            result["hook"] = {"status": rem.get("status"), "removed": rem.get("removed"),
+                              "plugin_file": str(pfile)}
+            result["actions"].append(f"remove OpenCode plugin {pfile}")
+    elif provider == "kiro":
+        from .integrations.kiro import KiroIntegration
+        agent_file = KiroIntegration(home=home).cli_agent_file
+        if dry_run:
+            result["hook"] = {"status": "would-remove", "agent_file": str(agent_file)}
+        else:
+            if agent_file.is_file():
+                _backup(agent_file)
+            kr = KiroIntegration(home=home).remove_receivers()
+            result["hook"] = {"status": kr.get("status"),
+                              "agent_file": str(agent_file),
+                              "backup": kr.get("backup")}
+            result["actions"].append(f"remove {provider} CLI agent profile")
+    elif provider in ("antigravity", "zcode", "cursor"):
+        mod_map = {
+            "antigravity": (".integrations.antigravity", "AntigravityIntegration",
+                            home / ".gemini" / "config" / "hooks.json"),
+            "zcode": (".integrations.zcode", "ZCodeIntegration",
+                      home / ".zcode" / "cli" / "config.json"),
+            "cursor": (".integrations.cursor", "CursorIntegration",
+                       home / ".cursor" / "hooks.json"),
+        }
+        mod_name, cls_name, cfg_file = mod_map[provider]
+        if dry_run:
+            result["hook"] = {"status": "would-remove"}
+        else:
+            import importlib
+            if cfg_file.is_file():
+                _backup(cfg_file)
+            inst = getattr(importlib.import_module(mod_name, __package__), cls_name)(home=home)
+            hr = inst.remove()
+            result["hook"] = hr if isinstance(hr, dict) else {"status": "removed"}
+            if result["hook"].get("status") == "removed":
+                result["hook"].setdefault("removed", 1)
+            result["actions"].append(f"remove {provider} native hook")
+    elif provider in hook_removers:
+        mod_name, cls_name = hook_removers[provider]
+        if dry_run:
+            result["hook"] = {"status": "would-remove"}
+        else:
+            # Pre-backup the hook configs/rules that remove() edits or unlinks.
+            # GrokIntegration.remove() unlinks voyager.json and clears the
+            # generated rules file without backing them up itself; Claude/Codex
+            # keep their own internal .bak too, but reporting originals here
+            # makes `result["backups"]` sufficient for one-place rollback.
+            if provider == "claude":
+                pre_hook_files = [home / ".claude" / "settings.json"]
+            elif provider == "codex":
+                pre_hook_files = [home / ".codex" / "hooks.json",
+                                  home / ".codex" / "AGENTS.md"]
+            else:  # grok
+                from .integrations.grok_native import RULES_FILENAME, rules_dir
+                pre_hook_files = [
+                    home / ".grok" / "hooks" / "voyager.json",
+                    home / ".grok" / "hooks" / "voyager-session-start.cmd",
+                    rules_dir(home) / RULES_FILENAME,
+                ]
+            for hf in pre_hook_files:
+                if hf.is_file():
+                    _backup(hf)
+            import importlib
+            mod = importlib.import_module(mod_name, __package__)
+            inst = getattr(mod, cls_name)(home=home)
+            result["hook"] = inst.remove()
 
-        result["hook"] = CodexIntegration(home=home).remove()
-
-    # Step 3: Remove bootstrap files
+    # Step 3: Bootstrap files — backed up before unlink.
     boot_marker = target.parent / f"voyager_{provider}_bootstrap.*"
     if boot_marker.parent.exists():
         boot_files = list(boot_marker.parent.glob("voyager_*_bootstrap.*"))
         removed_bootstraps = []
         for bf in boot_files:
+            result["actions"].append(f"remove bootstrap {bf}")
+            if dry_run:
+                removed_bootstraps.append(str(bf))
+                continue
             try:
+                _backup(bf)
                 bf.unlink()
                 removed_bootstraps.append(str(bf))
             except OSError:
                 pass
-        
         if removed_bootstraps:
-            result["bootstrap"] = {"status": "removed", "paths": removed_bootstraps}
+            result["bootstrap"] = {
+                "status": "would-remove" if dry_run else "removed",
+                "paths": removed_bootstraps}
         else:
             result["bootstrap"] = {"status": "not-found"}
-    
+
+    if dry_run and result["status"] == "removed":
+        result["status"] = "dry-run"
+    if result["backups"]:
+        result["rollback"] = ("Restore each entry in `backups` from its "
+                              "`backup` path to `original` to undo file changes.")
     return result
 
 
@@ -768,9 +1045,13 @@ def check_integration_status(providers: Optional[List[str]] = None,
     results = []
     
     for provider in targets:
+        # `cmd_integrate_status` accepts eight providers but `integrate
+        # install` only exists for the four in PROVIDER_CONFIG.  Asking about
+        # the other four must answer "nothing registered", not KeyError.
+        cfg = PROVIDER_CONFIG.get(provider, {})
         status = {
             "provider": provider,
-            "installed": PROVIDER_CONFIG[provider]["name"],
+            "installed": cfg.get("name", provider),
             "skill": {"available": False, "installed": False, "path": None},
             "mcp": {"available": False, "registered": False, "message": ""},
             "bootstrap": {"available": False, "status": None},
@@ -789,7 +1070,7 @@ def check_integration_status(providers: Optional[List[str]] = None,
             status["skill"]["path"] = str(target)
         
         # Check MCP registration
-        has_mcp = PROVIDER_CONFIG[provider]["mcp_enabled"]
+        has_mcp = bool(cfg.get("mcp_enabled"))
         if has_mcp:
             status["mcp"]["available"] = True
             mcp_support, mcp_msg = _check_mcp_support(provider, home)
@@ -852,6 +1133,14 @@ def check_integration_status(providers: Optional[List[str]] = None,
                 and checks.get("voyager_entry_present")
                 and checks.get("command_uses_entrypoint"))
             status["hook"]["command"] = hook_verify.get("command")
+            # R41/C10: an entry whose matcher misses resume/clear/compact reaches
+            # the session only at startup.  The hook IS registered, so the letter
+            # stands; the warning says what is wrong and how to repair it.
+            if (status["hook"]["registered"]
+                    and checks.get("matcher_reaches_required_sources") is False):
+                status["hook"]["matcher"] = hook_verify.get("matcher")
+                status["hook"]["warning"] = "; ".join(
+                    hook_verify.get("next_steps") or [])
         elif provider == "grok":
             from .integrations.grok import GrokIntegration
 
@@ -865,12 +1154,70 @@ def check_integration_status(providers: Optional[List[str]] = None,
         elif provider == "codex":
             from .integrations.codex import CodexIntegration
 
-            checks = CodexIntegration(home=home).verify().get("checks", {})
+            ci = CodexIntegration(home=home)
+            checks = ci.verify().get("checks", {})
             status["hook"]["registered"] = bool(
                 checks.get("hook_entrypoint_exists")
                 and checks.get("hooks_json_has_voyager"))
-            status["hook"]["command"] = str(
-                CodexIntegration(home=home).hook_command())
+            status["hook"]["command"] = str(ci.hook_command())
+            # R43/C2: "hook installed" is not "Desktop continuity works".
+            # Expose the eight-state diagnosis without changing the legacy
+            # startup_status letter consumed by existing callers.
+            try:
+                status["desktop_diagnosis"] = ci.diagnose()
+            except Exception as exc:
+                status["desktop_diagnosis"] = {
+                    "error": str(exc),
+                    "host_consumption": (
+                        "NOT VERIFIED — REAL PROVIDER EXECUTION PROHIBITED"),
+                }
+        elif provider in ("antigravity", "zcode", "cursor"):
+            import importlib
+            mod_map = {
+                "antigravity": (".integrations.antigravity", "AntigravityIntegration"),
+                "zcode": (".integrations.zcode", "ZCodeIntegration"),
+                "cursor": (".integrations.cursor", "CursorIntegration"),
+            }
+            mod_name, cls_name = mod_map[provider]
+            inst = getattr(
+                importlib.import_module(mod_name, __package__), cls_name)(home=home)
+            status["hook"]["registered"] = bool(inst.verify().get("verified"))
+            status["hook"]["command"] = inst.hook_command() if hasattr(inst, "hook_command") else None
+        elif provider == "kiro":
+            from .integrations.kiro import KiroIntegration
+            vr = KiroIntegration(home=home).verify_receivers()
+            status["hook"]["registered"] = bool(vr.get("verified"))
+            status["hook"]["command"] = vr.get("command")
+            status["agent_profile"] = vr.get("agent_file")
+        elif provider == "opencode":
+            from .integrations.opencode_plugin import verify_opencode_plugin
+            vr = verify_opencode_plugin(config_dir=home / ".config" / "opencode")
+            status["hook"]["registered"] = bool(vr.get("verified"))
+            status["hook"]["command"] = "OpenCode plugin context hook" if vr.get("verified") else None
+            status["plugin"] = vr
+        elif provider == "workbuddy":
+            from .integrations.workbuddy import HOST_CONSUMPTION, WorkBuddyIntegration
+            wb = WorkBuddyIntegration(home=home)
+            vr = wb.verify()
+            status["skill"]["available"] = True
+            status["skill"]["installed"] = bool(vr["checks"]["skill_managed_block"])
+            status["skill"]["path"] = str(wb.skill_file)
+            status["mcp"]["available"] = True
+            status["mcp"]["registered"] = bool(vr["checks"]["voyager_mcp_registered"])
+            status["mcp"]["message"] = (
+                "Voyager MCP registered (stdio, MCP-assisted)"
+                if status["mcp"]["registered"] else "Voyager MCP not registered")
+            status["hook"]["registered"] = False  # no public session-start hook
+            status["hook"]["command"] = None
+            status["workbuddy"] = vr
+            # R43/C4: report the MCP-assisted chain honestly, never H/Y.
+            try:
+                status["desktop_diagnosis"] = wb.diagnose()
+            except Exception as exc:
+                status["desktop_diagnosis"] = {
+                    "error": str(exc),
+                    "host_consumption": HOST_CONSUMPTION,
+                }
 
         # Determine startup_status based on platform capabilities
         if status["hook"]["registered"]:
@@ -884,7 +1231,12 @@ def check_integration_status(providers: Optional[List[str]] = None,
         
         # Auto-attach capability (core always supports this)
         status["auto_attach"] = True
-        
+        if provider == "workbuddy":
+            # MCP-assisted only: the model must call voyager_context; no
+            # zero-touch auto-attach exists in WorkBuddy Desktop.
+            status["auto_attach"] = False
+            status["startup_status"] = "A" if status["mcp"]["registered"] else "N"
+
         results.append(status)
     
     return results

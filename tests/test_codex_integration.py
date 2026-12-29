@@ -423,13 +423,13 @@ def test_relay_concurrent_runs_do_not_collide(
         assert d["hookSpecificOutput"]["hookEventName"] == "SessionStart"
         assert d["hookSpecificOutput"]["additionalContext"].startswith(
             "format: tiered-v1")
-    # pending rows are keyed (thread_id, provider): concurrent same-provider
-    # starts collapse to one open row -- the transport, not the attach book-
-    # keeping, is what this test pins.
+    # Pending slots are keyed by native session (R41/C4): two concurrent
+    # same-provider starts get one open slot each, so neither session can drop
+    # out of the WorkThread when it is indexed. What this test pins is still
+    # the transport, not the attach book-keeping.
     rows = store.pending_open(thread_id=tid)
-    assert len(rows) <= 1
-    assert all(r["provider"] == "codex" and r["native_session_id"]
-               in ("relay-sess-a", "relay-sess-b") for r in rows)
+    assert sorted(r["native_session_id"] for r in rows) == ["relay-sess-a", "relay-sess-b"]
+    assert all(r["provider"] == "codex" and r["status"] == "open" for r in rows)
 
 
 # The character classes the relay has to carry untouched.  `…` is the one that

@@ -55,8 +55,13 @@ MUTATIONS: List[Dict[str, object]] = [
         "description": "Continuation Bundle ignores the latest checkpoint",
         "replacements": [
             ("voyager/continuity.py",
-             'cp_section = render_bundle_section(cp_state, cp_id, cp_meta).strip()',
-             'cp_section = ""  # MUTATION', 2),
+             '        cp_section = render_bundle_section(checkpoint_state, "explicit",\n'
+             '                                           live_head=live_head).strip()',
+             '        cp_section = ""  # MUTATION', 2),
+            ("voyager/continuity.py",
+             '            cp_section = render_bundle_section(cp_state, cp_id, cp_meta,\n'
+             '                                               live_head=live_head).strip()',
+             '            cp_section = ""  # MUTATION', 2),
         ],
         "test": "tests/test_workthread_state.py::"
                 "test_t6_bundle_starts_with_current_task_state",

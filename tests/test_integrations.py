@@ -209,7 +209,8 @@ class TestClaudeIntegration:
         
         assert result["status"] == "installed"
         assert result["strategy"] == "NATIVE_SESSIONSTART_HOOK"
-        assert result["matcher"] == "startup"
+        # R41/C10: resume/clear/compact must refresh context too.
+        assert result["matcher"] == "startup|resume|clear|compact"
         # The obsolete bash wrapper must NOT be created any more.
         assert not (tmp_path / ".claude/voyager_session_start.sh").exists()
     
@@ -239,7 +240,8 @@ class TestClaudeIntegration:
         
         assert len(hooks) == 2
         assert any(h.get("name") == "existing-hook" for h in hooks)
-        voyager = [h for h in hooks if h.get("matcher") == "startup"]
+        voyager = [h for h in hooks
+                   if h.get("matcher") == "startup|resume|clear|compact"]
         assert len(voyager) == 1
         inner = voyager[0]["hooks"]
         assert inner[0]["type"] == "command"
@@ -321,7 +323,7 @@ class TestClaudeIntegration:
         assert len(matchers) == 1
 
         matcher = matchers[0]
-        assert matcher["matcher"] == "startup"
+        assert matcher["matcher"] == "startup|resume|clear|compact"
         assert set(matcher) == {"matcher", "hooks"}
 
         inner = matcher["hooks"]
@@ -362,7 +364,7 @@ class TestClaudeIntegration:
 
         matchers = json.loads(settings_file.read_text())["hooks"]["SessionStart"]
         assert len(matchers) == 1
-        assert matchers[0]["matcher"] == "startup"
+        assert matchers[0]["matcher"] == "startup|resume|clear|compact"
         assert "claude_session_start.py" in matchers[0]["hooks"][0]["command"]
 
     def test_install_preserves_unrelated_settings_and_backs_up(self, tmp_path):
@@ -761,7 +763,7 @@ class TestIdempotency:
         config = json.loads((tmp_path / ".claude/settings.json").read_text())
         hooks = config["hooks"]["SessionStart"]
         assert len(hooks) == 1  # Only the voyager matcher (no duplicates)
-        assert hooks[0]["matcher"] == "startup"
+        assert hooks[0]["matcher"] == "startup|resume|clear|compact"
         assert "claude_session_start.py" in hooks[0]["hooks"][0]["command"]
     
     def test_claude_remove_twice_safe(self, tmp_path):

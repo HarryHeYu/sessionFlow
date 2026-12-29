@@ -32,6 +32,28 @@ import time
 from pathlib import Path
 from typing import Any, Dict, Optional
 
+def _prefer_own_voyager_tree() -> None:
+    """Ensure this script imports its OWN sibling ``voyager`` package (R41/C9)."""
+    own_root = str(Path(__file__).resolve().parent.parent.parent)
+    own_pkg = Path(own_root).resolve() / "voyager"
+    cached = sys.modules.get("voyager")
+    cached_file = getattr(cached, "__file__", None) if cached is not None else None
+    if cached_file:
+        try:
+            cached_pkg = Path(cached_file).resolve().parent
+        except Exception:
+            cached_pkg = None
+        if cached_pkg is not None and cached_pkg != own_pkg:
+            for _n in [n for n in list(sys.modules)
+                       if n == "voyager" or n.startswith("voyager.")]:
+                sys.modules.pop(_n, None)
+    while own_root in sys.path:
+        sys.path.remove(own_root)
+    sys.path.insert(0, own_root)
+
+
+_prefer_own_voyager_tree()
+
 try:
     from voyager.continuity import CONTEXT_FORMAT_TIERED
     from voyager.integrations.hook_payload import (
@@ -141,7 +163,8 @@ def handle_kiro_session_start(
     # Evidence: this code running is proof the provider fired its hook,
     # and the chain id ties the later resolution back to this session.
     result = None
-    correlation_id = begin_hook(PROVIDER, cwd=payload["cwd"], native_session_id=session_id)
+    correlation_id = begin_hook(PROVIDER, cwd=payload["cwd"],
+                                native_session_id=session_id, store=store)
     try:
         # Anything the core prints would splice into our protocol stdout, so the
         # call is buffered; the envelope is written afterwards, on purpose.
@@ -164,7 +187,8 @@ def handle_kiro_session_start(
     # after the call returns: it used to live inside the except branch, so a
     # successful run recorded nothing and a failed one raised
     # UnboundLocalError on `result`.
-    note_result(PROVIDER, correlation_id, result, native_session_id=session_id)
+    note_result(PROVIDER, correlation_id, result, native_session_id=session_id,
+                store=store)
 
     if not result.continuity_available or not result.context:
         attach_status = getattr(result, "attach_status", None) or ""

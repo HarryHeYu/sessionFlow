@@ -63,7 +63,14 @@ class StartupContinuityResult:
         still inside its TTL. Note: stale does NOT mean unusable.
     - context_source: str - How context was obtained: "fresh_compile" |
         "cached" | "none" (no thread, ambiguous, or nothing compiled)
-    - recommended_action: str - One of: none/continue/use_context/pick_thread
+    - recommended_action: str - One of: none/continue/use_context/pick_thread,
+        plus (default project thread, R41): confirm_relocation (this looks
+        like a moved project; only the user can confirm it),
+        enable_project_continuity (the project's default thread was archived,
+        or the project was switched off),
+        bind_project_directory (a provider's own state directory; only the
+        user can say which project's sessions run from it),
+        ineligible_directory (home, drive root, temp: not a project)
     - compiled_at: float | None - Timestamp of context compilation (None when
         no context was produced; always present, so attribute access is safe)
     """
@@ -96,11 +103,13 @@ def record_startup_pending(
     SessionStart handler and Grok's SessionStart hook cannot drift into two
     similar-but-different flavours of "record the intent, let the scan finish".
 
-    The row is keyed ``(thread_id, provider)``, so re-recording for the same
-    pair replaces the previous row rather than piling up. ``native_session_id``
-    is what makes the later resolution an identity match instead of the
-    "exactly one candidate" heuristic, so a surface that knows its session id
-    must pass it.
+    The slot is keyed ``(thread_id, provider, native_session_id)``, so each
+    native session of a provider keeps its own pending intent and a second
+    window of the same provider cannot overwrite the first. A handoff that was
+    still waiting without a session id is narrowed to this one instead of
+    being duplicated. ``native_session_id`` is what makes the later resolution
+    an identity match instead of the "exactly one candidate" heuristic, so a
+    surface that knows its session id must pass it.
 
     ``source_provider``/``source_session`` are deliberately left unset: they
     describe the session a *switch* handed off from, and a native start has no
@@ -164,13 +173,23 @@ def startup_continuity(
     - context_stale: bool - True when the returned context came from a cache
         that was known-stale; False when served from a cache inside its TTL
     - context_source: str - "fresh_compile" | "cached" | "none"
-    - recommended_action: str - One of: none/continue/use_context/pick_thread
+    - recommended_action: str - One of: none/continue/use_context/pick_thread,
+        plus (default project thread, R41): confirm_relocation (this looks
+        like a moved project; only the user can confirm it),
+        enable_project_continuity (the project's default thread was archived,
+        or the project was switched off),
+        bind_project_directory (a provider's own state directory; only the
+        user can say which project's sessions run from it),
+        ineligible_directory (home, drive root, temp: not a project)
     
     **Optional fields (when applicable):**
     - ambiguity_error: str - When multiple threads exist
     - missing_native_session: bool - When native_session_id not provided
     - pending_attach: List[Dict] - Existing pending records
-    - auto_attach_reason: str | None - Why auto-attach succeeded/failed
+    - auto_attach_reason: str | None - Why auto-attach succeeded/failed. With no
+        thread to attach to it is "no_active_workthread_for_repo", or
+        "no_default_thread:<guard>" when the default project thread is on and
+        a guard kept this directory from getting one
     - compiled_at: float - Timestamp of context compilation
     
     **Error codes (returned as attach_status):**
@@ -209,9 +228,99 @@ def startup_continuity(
     try:
         # Step 1: Get git repo root
         git_root = git_info(cwd).get("repo_root") or cwd.replace("\\", "/")
-        
-        # Step 2: Find active WorkThreads matching this repo
-        threads = _find_matching_threads(store, git_root)
+
+        # Step 1b (R41/P5): resolve persistent project identity independent of
+        # directory location. An unconfirmed cross-volume candidate never
+        # auto-binds or injects old context.
+        proj_res: Dict[str, Any] = {}
+        try:
+            from . import project_identity as _pid
+            proj_res = _pid.resolve_project(store, cwd, allow_auto_alias=True)
+        except Exception:
+            proj_res = {}
+        if proj_res.get("status") == "needs_confirmation" and proj_res.get("requires_confirmation"):
+            return StartupContinuityResult({
+                "continuity_available": False,
+                "thread_id": None,
+                "repo_root": git_root,
+                "goal": None,
+                "previous_provider": None,
+                "previous_session": None,
+                "current_provider": provider,
+                "current_session": native_session_id,
+                "lease_state": {"held": False, "expired": False, "why": "free",
+                               "holder": None, "pid": None},
+                "attach_status": "no_auto_attach",
+                "context": None,
+                "context_stale": False,
+                "context_source": "none",
+                "recommended_action": "confirm_relocation",
+                "auto_attach_reason": "project_relocation_needs_confirmation",
+                "project_candidates": proj_res.get("candidate_project_ids") or [],
+                "compiled_at": None,
+            })
+        matched_pid = (proj_res.get("project_id")
+                       if proj_res.get("status") == "matched" else None)
+        bound_tid = (proj_res.get("bound_thread_id")
+                     if proj_res.get("status") == "matched" else None)
+
+        # Step 2: Find active WorkThreads matching this repo/project
+        if bound_tid:
+            # Explicit `project bind --thread T` pins THIS thread on this
+            # directory.  It never falls back to a sibling task on the same
+            # repo/project if T is archived or missing: delivering a different
+            # task's context would be wrong-task delivery.
+            trow = store.thread_get(bound_tid)
+            if trow is not None and (trow["status"] or "active") == "active":
+                threads = [trow]
+                if matched_pid is None:
+                    matched_pid = dict(trow).get("project_id")
+            else:
+                return StartupContinuityResult({
+                    "continuity_available": False, "thread_id": None,
+                    "repo_root": git_root, "goal": None,
+                    "previous_provider": None, "previous_session": None,
+                    "current_provider": provider,
+                    "current_session": native_session_id,
+                    "lease_state": {"held": False, "expired": False, "why": "free",
+                                    "holder": None, "pid": None},
+                    "attach_status": "no_auto_attach", "context": None,
+                    "context_stale": False, "context_source": "none",
+                    "recommended_action": "pick_thread",
+                    "auto_attach_reason": "bound_thread_not_active",
+                    "compiled_at": None,
+                })
+        else:
+            threads = _find_matching_threads(store, git_root, project_id=matched_pid)
+
+        # Step 2b (R41): no thread at all.  With the user's authorization the
+        # project gets its default thread here; otherwise nothing is created.
+        zero_action = "none"
+        zero_reason: Optional[str] = None
+        if not threads:
+            made: Dict[str, Any] = {}
+            try:
+                from . import project_identity as _pid
+                made = _pid.ensure_default_project_thread(
+                    store, cwd, repo_root=git_root,
+                    resolved=proj_res or None) or {}
+            except Exception:
+                made = {}
+            if made.get("thread_id"):
+                matched_pid = made.get("project_id")
+                threads = _find_matching_threads(store, git_root,
+                                                 project_id=matched_pid)
+            elif made.get("reason"):
+                # The feature is on and this directory still got nothing:
+                # say which of the guards fired, or the result reads exactly
+                # like "no thread here", which is what the bug looked like.
+                try:
+                    from . import project_identity as _pid
+                    zero_reason, act = _pid.explain_skipped_default_thread(
+                        made.get("reason"))
+                except Exception:
+                    zero_reason, act = None, None
+                zero_action = act or "none"
         
         # Step 3: Handle zero/multiple threads case
         if len(threads) == 0:
@@ -230,8 +339,8 @@ def startup_continuity(
                 "context": None,
                 "context_stale": False,
                 "context_source": "none",
-                "recommended_action": "none",
-                "auto_attach_reason": "no_active_workthread_for_repo",
+                "recommended_action": zero_action,
+                "auto_attach_reason": zero_reason or "no_active_workthread_for_repo",
                 "compiled_at": None,
             })
         
@@ -265,6 +374,20 @@ def startup_continuity(
         # Single thread found - proceed with detailed analysis
         thread = threads[0]
         tid = thread["id"]
+
+        # R41/P5: a thread from before project identity has no anchor and could
+        # never be found again after a move. Claim it now, at the location this
+        # match already accepted.
+        if not dict(thread).get("project_id"):
+            try:
+                from . import project_identity as _pid
+                if _pid.claim_legacy_thread(
+                        store, tid, dict(thread).get("repo_root"), git_root):
+                    claimed = store.thread_get(tid)
+                    if claimed is not None:
+                        thread = claimed
+            except Exception:
+                pass
         
         # Step 4: Get lease state
         lease = store.thread_lease_get(tid)
@@ -312,8 +435,10 @@ def startup_continuity(
                 try:
                     current_id = f"{provider}:{native_session_id}"
                     store.thread_attach(tid, current_id)
-                    # Resolve any pending record for this thread/provider combo
-                    store.pending_mark_open_resolved(tid, provider)
+                    # Resolve the pending record matching this exact session
+                    # (never sweep a different preallocated native id's row).
+                    store.pending_mark_open_resolved(
+                        tid, provider, native_session_id=native_session_id)
                     attach_status = "auto_attached"
                     auto_attach_reason = "safe_conditions_met_and_executed"
                 except Exception as e:
@@ -347,6 +472,9 @@ def startup_continuity(
                     # `source_provider`/`source_session` are deliberately left
                     # unset: they describe the session a switch handed off *from*,
                     # and there is no such session here.
+                    # R41/C4: every native session gets its OWN pending slot in
+                    # thread_pending_sessions; another native id pending on the
+                    # same (thread, provider) must never block or overwrite ours.
                     record_startup_pending(
                         store,
                         thread_id=tid,
@@ -382,6 +510,102 @@ def startup_continuity(
         # reported `context_source` was always "fresh_compile" even when
         # nothing had changed.
         members = store.thread_members(tid)
+
+        def _build_final(ctx, source, stale, compiled, note=None, mode=None):
+            return StartupContinuityResult({
+                "continuity_available": True,
+                "thread_id": tid,
+                "repo_root": git_root,
+                "goal": dict(thread).get("goal") or dict(thread).get("title"),
+                "previous_provider": _latest_holder_provider(store, tid),
+                "previous_session": _latest_holder_session(store, tid),
+                "current_provider": provider,
+                "current_session": native_session_id,
+                "lease_state": {"held": lst["held"], "expired": lst["expired"],
+                               "why": lst["why"],
+                               "holder": dict(lease).get("holder") if lease else None,
+                               "pid": dict(lease).get("pid") if lease else None},
+                "attach_status": attach_status,
+                "context": ctx,
+                "context_stale": stale,
+                "context_source": source,
+                "context_format": context_format,
+                "context_mode": mode,
+                "delivery_note": note,
+                "recommended_action": ("use_context" if ctx else
+                                      "continue_from_memory" if members else "none"),
+                "auto_attach_reason": auto_attach_reason,
+                "compiled_at": compiled if ctx else None,
+            })
+
+        # R40.1 Phase G/H: receiver-frontier delivery after an explicit switch.
+        # Ordinary native starts (no pending switch delivery) keep the legacy
+        # full/re-injection behaviour below.
+        from . import receiver_state as _rs
+        # R40.2/C1: frontier is scoped to THIS native session.  A different
+        # native session of the same provider never inherits another session's
+        # delivered_frontier (safe repeat beats silent omission).
+        try:
+            rec_state = _rs.get_receiver_record(
+                store, tid, provider, native_session_id=native_session_id)
+            if (native_session_id and rec_state.get("inline_delivered")
+                    and not rec_state.get("inline_consumed")
+                    and rec_state.get("inline_target_session_id") == native_session_id):
+                # R40-Final/D: one-shot launch-argv dedup ONLY for the initial hook
+                # callback of this exact native session.  A later SessionStart
+                # (compact / resume / restart) has no proof that context is still
+                # live and must fall through to context delivery below.
+                _rs.consume_inline_delivery(
+                    store, tid, provider, native_session_id=native_session_id)
+                _rs.clear_pending_delivery(
+                    store, tid, provider, native_session_id=native_session_id)
+                return _build_final(
+                    None, "already_delivered_argv", False, None,
+                    note="context_already_delivered_inline_in_launch_argv")
+            if rec_state.get("pending_delivery"):
+                # R41/C7: budget-bound the delivery BEFORE marking its frontier.
+                # frontier must only cover events actually present in the
+                # context string that will reach protocol stdout.
+                emit_cap = min(l1_hard_max, 8800) if l1_hard_max else 8800
+                deliv = _rs.compute_receiver_delivery(
+                    store, tid, provider, native_session_id=native_session_id,
+                    max_chars=emit_cap)
+                if deliv["mode"] in ("full", "delta") and deliv["context"]:
+                    _rs.clear_pending_delivery(
+                        store, tid, provider, native_session_id=native_session_id)
+                if deliv["mode"] in ("full", "delta") and deliv["context"]:
+                    _rs.mark_receiver_delivered(
+                        store, tid, provider, channel="hook",
+                        native_session_id=native_session_id,
+                        frontier=deliv["frontier"], clear_pending=False,
+                        runtime_ack="hook_context_compiled_for_emit")
+                    return _build_final(
+                        deliv["context"],
+                        "receiver_delta" if deliv["mode"] == "delta" else "fresh_compile",
+                        False, time.time(), mode=deliv["mode"])
+        except Exception:
+            # R40-Final/F: receiver bookkeeping (SQLITE_BUSY / disk / lock) must
+            # NEVER abort a SessionStart hook or withhold deliverable context.
+            pass
+            # R40-Final/D: an explicit pending delivery that finds no new
+            # events must NOT return empty context (prior runtime context may
+            # have been compacted or lost).  Fall through to full/cached context.
+
+        # R40-Final/D: never skip context on a non-pending restart of the same
+        # native session solely from its delivered_frontier.  Delivered-in-the-
+        # past != present in current runtime context; the cache/compile path
+        # below conservatively re-serves context.
+
+
+        # R41/C1: a TTL cache hit must NOT skip incremental source indexing when
+        # sync is enabled (VOYAGER_NO_SYNC="0" or unset; tests pin "1" to skip).
+        if compile_context and os.environ.get("VOYAGER_NO_SYNC", "") != "1":
+            try:
+                from . import scanner as _scanner
+                _scanner.run_scan(store, force=False, quiet=True)
+            except Exception:
+                pass
+
         cached = (_load_context_cache(store, tid, provider, budget,
                                       context_format=context_format,
                                       l1_hard_max=l1_hard_max,
@@ -393,31 +617,35 @@ def startup_continuity(
         context_stale = False
         context_source = ("none" if not compile_context
                           else "cached" if context else "fresh_compile")
-        
-        # Stale if:
-        # - Never compiled OR compiled > 5 minutes ago
-        # - Latest member session updated after compile
-        # - The thread itself was touched (attach / merge) after compile
-        # - Git HEAD changed
-        # - Holder/provider changed
+
+        # Refresh member/thread rows after any sync above.
+        members = store.thread_members(tid)
+        refreshed_after_sync = store.thread_get(tid)
+        if refreshed_after_sync is not None:
+            thread = refreshed_after_sync
+
         latest_member_updated = max(
             (dict(m).get("updated_at") or 0) for m in members
         ) if members else 0
-
-        # `thread_attach` bumps threads.updated_at via thread_touch but leaves
-        # the member sessions' own updated_at alone. Without this term, a
-        # session that was already indexed and attaches *after* a compile
-        # leaves every other signal untouched, and the stale bundle is served
-        # without the new member — silently, and looking like a cache hit.
         thread_updated = dict(thread).get("updated_at") or 0
-        
+
         git_head_changed = _git_head_changed_since(
             store, tid, git_root, last_compiled_at
         ) if compile_context else False
-        
-        holder_changed = (lst["held"] and 
+
+        holder_changed = (lst["held"] and
                          dict(lease).get("holder") != _latest_holder_provider(store, tid))
-        
+
+        compiled_at = last_compiled_at
+        from .delta import build_frontier as _build_frontier
+        _frontier_before_compile = _build_frontier(store, tid)
+        _cur_sf_compact = {
+            sid: (b or {}).get("max_seq", -1)
+            for sid, b in (_frontier_before_compile.get("sessions") or {}).items()
+        }
+        cached_sf = cached.get("source_frontier")
+        frontier_changed = cached_sf is not None and cached_sf != _cur_sf_compact
+
         # Determine if compilation needed
         needs_compile = (
             last_compiled_at <= 0 or                # never compiled
@@ -426,11 +654,10 @@ def startup_continuity(
             thread_updated > last_compiled_at or
             (cached_member_count is not None and
              cached_member_count != len(members)) or
+            frontier_changed or
             git_head_changed or
             holder_changed
         )
-        
-        compiled_at = last_compiled_at
         
         # Compile context if needed. A caller that only wants the pending attach
         # (Grok's SessionStart hook) opts out: the event is passive, so the
@@ -440,6 +667,7 @@ def startup_continuity(
             context_source = "fresh_compile"
             context_stale = True  # the cache was stale (or absent) before this call
             fresh_context = None
+            fresh_untrimmed = None
             try:
                 from .auto import get_continuation_context
                 compile_kwargs: Dict[str, Any] = {
@@ -462,6 +690,12 @@ def startup_continuity(
                 ctx_result = get_continuation_context(**compile_kwargs)
                 if ctx_result.get("continuity_available"):
                     fresh_context = ctx_result.get("context")
+                    # R40-Final/D (#7 budget trim): a budget-trimmed bundle did
+                    # NOT deliver every event in the snapshot; never advance
+                    # delivered_frontier past sections dropped/trimmed away.
+                    fresh_untrimmed = not (
+                        ctx_result.get("budget_dropped")
+                        or ctx_result.get("budget_trimmed"))
             except Exception as e:
                 # Context compile failed - don't crash, just omit context
                 fresh_context = None
@@ -474,7 +708,9 @@ def startup_continuity(
                                     member_count=len(members),
                                     context_format=context_format,
                                     l1_hard_max=l1_hard_max,
-                                    session_key=native_session_id)
+                                    session_key=native_session_id,
+                                    untrimmed=fresh_untrimmed,
+                                    source_frontier=_cur_sf_compact)
             elif context:
                 # Compilation failed but we still hold a usable bundle. Serving
                 # a known-stale bundle beats injecting nothing, as long as the
@@ -482,29 +718,26 @@ def startup_continuity(
                 context_source = "cached"
                 compiled_at = last_compiled_at
         
-        return StartupContinuityResult({
-            "continuity_available": True,
-            "thread_id": tid,
-            "repo_root": git_root,
-            "goal": dict(thread).get("goal") or dict(thread).get("title"),
-            "previous_provider": _latest_holder_provider(store, tid),
-            "previous_session": _latest_holder_session(store, tid),
-            "current_provider": provider,
-            "current_session": native_session_id,
-            "lease_state": {"held": lst["held"], "expired": lst["expired"],
-                           "why": lst["why"], 
-                           "holder": lease.get("holder") if lease else None,
-                           "pid": lease.get("pid") if lease else None},
-            "attach_status": attach_status,
-            "context": context,
-            "context_stale": context_stale,
-            "context_source": context_source,  # "fresh_compile" | "cached"
-            "context_format": context_format,
-            "recommended_action": ("use_context" if context else
-                                  "continue_from_memory" if members else "none"),
-            "auto_attach_reason": auto_attach_reason,
-            "compiled_at": compiled_at if context else None,
-        })
+        _untrimmed_ok = (fresh_untrimmed is not False) if context_source == "fresh_compile" \
+            else (cached.get("untrimmed") is not False)
+        if context and (not context_stale or context_source == "fresh_compile") and _untrimmed_ok:
+            # A returned context is emitted by the SessionStart hook to this
+            # provider's runtime channel regardless of whether the session is
+            # already indexed; session attachment and context delivery are
+            # separate facts.  Bound the frontier by the pre-compile snapshot
+            # so events appended mid-compile are never skipped.  Runtime ack is
+            # "hook_context_compiled_for_emit"; model consumption stays unknown.
+            try:
+                _rs.mark_receiver_delivered(
+                    store, tid, provider, channel="hook",
+                    native_session_id=native_session_id,
+                    frontier=_frontier_before_compile, clear_pending=False,
+                    runtime_ack="hook_context_compiled_for_emit")
+            except Exception:
+                # Bookkeeping write failure must not withhold context.
+                pass
+
+        return _build_final(context, context_source, context_stale, compiled_at)
         
     finally:
         if own_store:
@@ -598,6 +831,10 @@ def _load_context_cache(store: Store, tid: str, provider: str, budget: str,
     member_count = payload.get("member_count")
     if isinstance(member_count, int) and not isinstance(member_count, bool) and member_count >= 0:
         result["member_count"] = member_count
+    if payload.get("untrimmed") is False:
+        result["untrimmed"] = False
+    if isinstance(payload.get("source_frontier"), dict):
+        result["source_frontier"] = payload["source_frontier"]
     return result
 
 
@@ -606,7 +843,9 @@ def _save_context_cache(store: Store, tid: str, provider: str, budget: str,
                         context_format: str = CONTEXT_FORMAT_FLAT,
                         member_count: Optional[int] = None,
                         l1_hard_max: Optional[int] = None,
-                        session_key: Optional[str] = None) -> bool:
+                        session_key: Optional[str] = None,
+                        untrimmed: Optional[bool] = None,
+                        source_frontier: Optional[Dict[str, Any]] = None) -> bool:
     """Persist a compiled bundle. Returns False if it could not be stored.
 
     Never raises. `ensure_ascii=True` is deliberate: session text can contain a
@@ -621,6 +860,10 @@ def _save_context_cache(store: Store, tid: str, provider: str, budget: str,
                    "context": context}
         if isinstance(member_count, int) and not isinstance(member_count, bool):
             payload["member_count"] = member_count
+        if untrimmed is False:
+            payload["untrimmed"] = False
+        if isinstance(source_frontier, dict):
+            payload["source_frontier"] = source_frontier
         return bool(store.meta_set(
             _context_cache_key(tid, provider, budget, context_format,
                                l1_hard_max, session_key),
@@ -630,15 +873,44 @@ def _save_context_cache(store: Store, tid: str, provider: str, budget: str,
         return False
 
 
-def _find_matching_threads(store: Store, repo_root: str) -> List[Dict[str, Any]]:
-    """Find active WorkThreads matching the given repo path."""
+def _find_matching_threads(store: Store, repo_root: str,
+                           project_id: Optional[str] = None) -> List[Dict[str, Any]]:
+    """Find active WorkThreads matching a project identity or exact repo path."""
     threads = store.thread_list("active")
+    matching = []
+    seen_ids = set()
+    for t in threads:
+        d = dict(t)
+        tid = d.get("id")
+        if not tid or tid in seen_ids:
+            continue
+        hit = False
+        if project_id and d.get("project_id") and d["project_id"] == project_id:
+            hit = True
+        elif d.get("repo_root") and same_repo(t["repo_root"], repo_root):
+            # String-path match must not let a reused old directory hand its old
+            # project's thread to a new occupier (D15).
+            if d.get("project_id"):
+                try:
+                    from .project_identity import project_path_still_matches
+                    if not project_path_still_matches(store, d["project_id"], t["repo_root"]):
+                        continue
+                except Exception:
+                    pass
+            hit = True
+        if hit:
+            matching.append(t)
+            seen_ids.add(tid)
 
-    matching = [t for t in threads
-                if dict(t).get("repo_root") and same_repo(t["repo_root"], repo_root)]
-    
+    # R41/I2: a default project thread is the fallback for a project that has
+    # no explicit thread; it never competes with one, so an explicit thread
+    # beside it is not an ambiguity.  Explicit-vs-explicit still is.
+    from .project_identity import partition_threads_by_origin
+    explicit, default = partition_threads_by_origin(matching)
+    chosen = explicit or default
+
     # Sort by updated_at descending (newest first)
-    return sorted(matching, key=lambda x: x["updated_at"] or 0, reverse=True)
+    return sorted(chosen, key=lambda x: x["updated_at"] or 0, reverse=True)
 
 
 def _latest_holder_provider(store: Store, tid: str) -> Optional[str]:

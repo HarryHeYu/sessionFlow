@@ -22,16 +22,25 @@ returns text, and never leases, records a pending attach or launches. The
 `continuity.handoff_thread()`, which the CLI and MCP share. A UI that wants
 to hand work over must call that engine through the CLI/MCP surface rather
 than growing a second pipeline here.
+
+Exception (R41.1 Phase E): ``dsh_session_start`` and ``dsh_sync`` are the two
+explicit DSH-runtime lifecycle ops.  They are called by the mounted
+``dsh-sessionflow`` plugin from native Cordis events, and only perform Core's
+own index/delivery bookkeeping (pending attach, incremental DSH scan, delivery
+cache, Grok rule refresh) — never a model call, network request, or write to
+DSH's native artifacts.
 """
 
 from __future__ import annotations
 
 import json
+import os
 import sys
 from pathlib import Path
 from typing import Any, Dict, List, Optional
 
 from .budget import apply_budget, parse_budget, resolve_auto_budget
+from .integrations import dsh_runtime
 from .continuity import (build_continuation_bundle, build_delta_bundle,
                          concrete_resume)
 from .evidence import verify
@@ -247,7 +256,8 @@ def bundle_preview(db: Optional[Path] = None,
             checkpoint_id=delta_info["checkpoint_id"],
             state=delta_info["state"],
             delta_events=delta_info["events"],
-            goal=goal)
+            goal=goal,
+            frontier=delta_info.get("frontier"))
         delta_meta["effective_context_mode"] = "delta"
     else:
         bundle = build_continuation_bundle(store, rows, goal=goal, thread=tid)
@@ -378,8 +388,33 @@ def _resolve_thread(store: Store, repo: Optional[str] = None,
     import graph as thin as it was.
     """
     from .auto import resolve_work_thread
+    # R41: a real directory also brings its verified project into scope, so
+    # a moved project resolves here as it does for the session-start hook.
+    # Read-only: no schema work, no alias written.
+    project_id = None
+    if repo and not thread_id and os.path.isdir(repo):
+        try:
+            from . import project_identity as _pid
+            res = _pid.resolve_project(store, repo, allow_auto_alias=False,
+                                       init_schema=False)
+            project_id = res.get("project_id") if res.get("status") == "matched" else None
+        except Exception:
+            project_id = None
     return resolve_work_thread(store, repo=repo, thread_id=thread_id,
-                               repo_strict=repo_strict)
+                               repo_strict=repo_strict, project_id=project_id)
+
+
+def _maybe_default_project_thread(store: Store, repo: Optional[str]) -> None:
+    """Never raises; see :func:`voyager.project_identity.ensure_default_project_thread`."""
+    if not repo or not os.path.isdir(repo):
+        return
+    try:
+        from . import project_identity as _pid
+        from .adapters.base import git_info
+        _pid.ensure_default_project_thread(
+            store, repo, repo_root=git_info(repo).get("repo_root") or repo)
+    except Exception:
+        pass
 
 
 def _newest_thread_for_repo(store: Store, repo: Optional[str]):
@@ -643,6 +678,11 @@ def continue_context(db: Optional[Path] = None,
     try:
         refs = list(session_refs or [])
         if not refs:
+            # R41: a caller that named a directory may establish the project's
+            # default thread exactly as the session-start hook does -- and only
+            # under the same prior authorization.  An unscoped or read-only
+            # call never creates anything.
+            _maybe_default_project_thread(store, repo)
             resolved = _resolve_thread(store, repo=repo, thread_id=thread_id,
                                        repo_strict=True)
             if resolved["not_found"]:
@@ -759,7 +799,8 @@ def integration_info() -> Dict[str, Any]:
         "continue_context.delta",
         "current_work.delta",
         "search.thread_id",
-    })
+    } | ({"dsh_runtime.session_start", "dsh_runtime.sync"}
+         if "dsh_session_start" in _OPS and "dsh_sync" in _OPS else set()))
     return {
         "name": "sessionFlow",
         "package": "voyager",
@@ -786,6 +827,8 @@ _OPS = {
     "continue_context": continue_context,
     "evidence_verify": evidence_verify,
     "integration_info": integration_info,
+    "dsh_session_start": dsh_runtime.dsh_session_start,
+    "dsh_sync": dsh_runtime.dsh_sync,
 }
 
 

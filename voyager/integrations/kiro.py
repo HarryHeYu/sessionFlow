@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import json
 import shutil
+import sys
 from pathlib import Path
 from typing import Any, Dict, List, Optional
 
@@ -36,7 +37,104 @@ class KiroIntegration:
         # CLI launcher wrapper
         self.cli_launcher = (app_home() / "bin/kiro-cli" if home is None
                              else self.home / ".voyager/bin/kiro-cli")
-    
+
+    # -- Kiro CLI v2 global agent profile receiver (R40.1) -------------------
+    # Verified against `kiro-cli agent validate --path` on kiro-cli 2.12.1:
+    # v2 hooks live in ~/.kiro/agents/<name>.json under `hooks.agentSpawn`
+    # as [{"command": "..."}].  There is NO `sessionStart` hook event in v2.
+    @property
+    def cli_agent_file(self) -> Path:
+        return self.home / ".kiro" / "agents" / "voyager.json"
+
+    @property
+    def cli_agent_command(self) -> str:
+        handler = Path(__file__).with_name("kiro_session_start.py").resolve()
+        return f'"{sys.executable}" "{handler}"'
+
+    @staticmethod
+    def _is_our_agent_profile(data: Any) -> bool:
+        if not isinstance(data, dict):
+            return False
+        hooks = data.get("hooks")
+        spawn = hooks.get("agentSpawn") if isinstance(hooks, dict) else None
+        if not isinstance(spawn, list):
+            return False
+        return any(
+            isinstance(h, dict)
+            and "kiro_session_start.py" in str(h.get("command", ""))
+            for h in spawn)
+
+    def install_receivers(self) -> Dict[str, Any]:
+        """Install the global Kiro CLI v2 agent profile with agentSpawn hook."""
+        path = self.cli_agent_file
+        cmd = self.cli_agent_command
+        if path.is_file():
+            try:
+                data = json.loads(path.read_text(encoding="utf-8"))
+            except (OSError, ValueError) as e:
+                return {"status": "error", "agent_file": str(path),
+                        "message": f"malformed Kiro agent profile: {e}"}
+            if (isinstance(data, dict) and data.get("name") != "voyager"
+                    and not self._is_our_agent_profile(data)):
+                return {"status": "error", "agent_file": str(path),
+                        "message": "refusing to overwrite foreign Kiro agent profile"}
+        profile = {
+            "name": "voyager",
+            "description": "Voyager cross-agent continuation receiver (agentSpawn hook)",
+            "prompt": ("Honor the Voyager continuation context injected by the "
+                       "agentSpawn hook and continue the task without redoing "
+                       "completed work."),
+            "tools": ["read", "write", "shell"],
+            "hooks": {"agentSpawn": [{"command": cmd}]},
+            "includeMcpJson": True,
+        }
+        from ._json_config import write_json_atomic
+        backup = write_json_atomic(path, profile)
+        return {"status": "installed", "agent_file": str(path),
+                "command": cmd, "backup": str(backup) if backup else None,
+                "hook": {"status": "installed", "event": "agentSpawn",
+                         "command": cmd}}
+
+    def remove_receivers(self) -> Dict[str, Any]:
+        """Remove only our own global agent profile (with backup)."""
+        path = self.cli_agent_file
+        if not path.is_file():
+            return {"status": "not-found", "agent_file": str(path)}
+        try:
+            data = json.loads(path.read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            return {"status": "error", "agent_file": str(path),
+                    "message": "malformed Kiro agent profile; kept untouched"}
+        if not self._is_our_agent_profile(data):
+            return {"status": "kept_foreign", "agent_file": str(path)}
+        bak = path.with_name(path.name + ".voyager.bak")
+        try:
+            if not bak.exists():
+                shutil.copy2(path, bak)
+            path.unlink()
+        except OSError as e:
+            return {"status": "error", "agent_file": str(path), "message": str(e)}
+        return {"status": "removed", "agent_file": str(path),
+                "backup": str(bak) if bak.exists() else None}
+
+    def verify_receivers(self) -> Dict[str, Any]:
+        path = self.cli_agent_file
+        if not path.is_file():
+            return {"verified": False, "agent_file": str(path), "command": None}
+        try:
+            data = json.loads(path.read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            return {"verified": False, "agent_file": str(path), "command": None}
+        hooks = data.get("hooks") if isinstance(data, dict) else None
+        spawn = hooks.get("agentSpawn") if isinstance(hooks, dict) else None
+        cmd = next(
+            (str(h.get("command")) for h in spawn
+             if isinstance(h, dict) and "kiro_session_start.py" in str(h.get("command", ""))),
+            None) if isinstance(spawn, list) else None
+        handler_ok = bool(cmd and Path(__file__).with_name("kiro_session_start.py").is_file())
+        return {"verified": bool(cmd and handler_ok),
+                "agent_file": str(path), "command": cmd}
+
     def _create_ide_hook_script(self) -> Path:
         """Create Kiro IDE SessionStart hook wrapper."""
         script_content = '''#!/bin/bash

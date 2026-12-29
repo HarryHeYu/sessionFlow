@@ -74,22 +74,33 @@ MUTATIONS: List[Dict[str, object]] = [
     {
         "name": "M4",
         "description": "evidence writer can crash the real hook again",
-        "replacements": [(
-            "voyager/verification_harness.py",
-            "        record_event(provider, HOOK_TRIGGERED, cid,\n"
-            "                     native_session_id=native_session_id,\n"
-            "                     payload={\"cwd\": cwd})\n"
-            "        return cid\n"
-            "    except Exception:\n"
-            "        return None\n",
-            "        record_event(provider, HOOK_TRIGGERED, cid,\n"
-            "                     native_session_id=native_session_id,\n"
-            "                     payload={\"cwd\": cwd})\n"
-            "        return cid\n"
-            "    except Exception:\n"
-            "        raise  # MUTATION\n",
-            1,
-        )],
+        "replacements": [
+            (
+                "voyager/verification_harness.py",
+                "        if target is not None:\n"
+                "            _remember_chain(cid, target)\n"
+                "        return cid\n"
+                "    except Exception:\n"
+                "        return None\n",
+                "        if target is not None:\n"
+                "            _remember_chain(cid, target)\n"
+                "        return cid\n"
+                "    except Exception:\n"
+                "        raise  # MUTATION\n",
+                1,
+            ),
+            (
+                "voyager/integrations/antigravity_session_start.py",
+                "    try:\n"
+                "        correlation_id = begin_hook(PROVIDER, cwd=payload[\"cwd\"],\n"
+                "                                    native_session_id=session_id, store=store)\n"
+                "    except Exception:\n"
+                "        correlation_id = None\n",
+                "    correlation_id = begin_hook(PROVIDER, cwd=payload[\"cwd\"],\n"
+                "                                native_session_id=session_id, store=store)  # MUTATION\n",
+                1,
+            ),
+        ],
         "tests": [
             "tests/test_r301_continuity_truth.py::"
             "test_h4_the_evidence_store_failing_does_not_block_the_hook",

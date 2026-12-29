@@ -294,7 +294,7 @@ eight hex characters, not a signature, and the source check compares `mtime` and
 ## 8. Continue inside DeepSeek Harness (1 min, optional)
 
 ```sh
-dsh plugin --profile web add github:HarryHeYu/dsh-sessionflow
+dsh plugin --profile web add github:HarryHeYu/dsh-sessionflow#v1.5.0
 ```
 
 pnpm blocks build scripts for git-hosted packages until you allow them. The first
@@ -419,8 +419,42 @@ calling the install healthy. Run `scan` (or `demo`) first.
 
 Version relationship: the core and the plugin are **versioned independently** —
 this page installs the published core **v1.9.0**, and the corresponding published
-plugin is **v1.4.1**. They
+plugin is **v1.5.0**. They
 are not required to share a number; what binds them is **bridge schema 1**, which
 the plugin declares and the core reports (`voyager integration-info --json`). A
 newer core that kept the schema would need no plugin release, and the plugin
 refuses an older core by name rather than misbehaving.
+
+---
+
+## Upgrade and rollback limits (v1.10.0)
+
+- v1.10.0 applies an **additive** Store migration on first open (`projects`,
+  `project_aliases`, `thread_pending_sessions`, `threads.project_id`,
+  `threads.origin` and indexes). Existing rows are preserved.
+- **Do not run old and new Writers against the same database.** Stop old CLI,
+  hook, MCP, watcher and plugin Writers before upgrading; a v1.9.0 Writer does
+  not understand the new columns and can write semantically divergent rows.
+- **In-place downgrade after using project-level continuity is not guaranteed
+  to preserve business semantics.** v1.9.0 opens the database but ignores
+  `project_id` / `origin`; a default project thread becomes an ordinary active
+  thread, changing ambiguity counts and `continue --plan` results.
+- **Prefer restoring a consistent pre-upgrade backup.** Restoring a backup
+  returns to the snapshot point and loses state created during the upgrade
+  window (new projects/aliases, default project threads, pending attaches, new
+  sessions and events).
+- **Large-index migration performance is not verified.** Rehearse on a copy of a
+  large index before upgrading the real one.
+
+---
+
+## 12. Desktop hosts (v1.10.0 candidate — unpublished)
+
+The published `v1.9.0` install above does not include the desktop host
+integration prepared in the local `v1.10.0` candidate. When that candidate is
+released, [DESKTOP_HOSTS.md](DESKTOP_HOSTS.md)
+([中文](DESKTOP_HOSTS.zh-CN.md)) covers Codex Desktop, WorkBuddy Desktop and
+Antigravity: install/status/remove commands, state interpretation, bind safety
+and natural acceptance steps. Its desktop behaviour is verified in isolated
+deterministic tests only; real host consumption is
+`NOT VERIFIED — REAL PROVIDER EXECUTION PROHIBITED`.

@@ -54,7 +54,40 @@ known, what is supported, and what a maintainer should check.
 | v1.2.0 | v1.1.0 | 1 | still supported; index readable by v1.3.1 with no migration |
 | v1.1.0 | v1.1.0 | 1 | upgrade path verified: no row and no schema object changes |
 
-Current plugin contract: `dsh-sessionflow` v1.4.1 exposes **seven** `sessionflow_*` tools; bridge schema is still 1. Indexing/continuation and native resume are separate capabilities; no native resume is claimed as LIVE_VERIFIED.
+Current plugin contract: `dsh-sessionflow` v1.5.0 exposes **seven** `sessionflow_*` tools; bridge schema is still 1. Indexing/continuation and native resume are separate capabilities; no native resume is claimed as LIVE_VERIFIED.
+
+**Prepared candidate (unpublished):** Core `v1.10.0` / Plugin `v1.5.0` /
+Bridge schema `1`. It is prepared locally for review and has **not** been
+tagged or published. Store schema has an **additive** migration (`projects`,
+`project_aliases`, `thread_pending_sessions`, `threads.project_id`,
+`threads.origin` and indexes); Plugin v1.5.0 remains functionally compatible.
+The candidate adds desktop host integration for Codex Desktop, WorkBuddy
+Desktop and Antigravity with real host consumption still `NOT VERIFIED`.
+Published install pins stay on the immutable `v1.9.0` tag until the candidate is
+approved and its final pin patch is applied. See [DESKTOP_HOSTS.md](DESKTOP_HOSTS.md)
+and [ROADMAP.md](ROADMAP.md).
+
+### Upgrade and rollback limits (v1.10.0)
+
+- Opening a v1.9.0 index with v1.10.0 applies the additive migration in place;
+  existing rows are preserved and no row is rewritten or deleted.
+- **Do not run old and new Writers against the same database.** A v1.9.0 Writer
+  does not understand the new tables and columns; its writes are structurally
+  compatible but semantically divergent (threads written by the old Writer
+  carry `project_id=NULL` and are counted differently by project-level
+  continuity). Stop old CLI, hook, MCP, watcher and plugin Writers first.
+- **In-place downgrade after using project-level continuity is not guaranteed
+  to preserve business semantics.** v1.9.0 can open the database, but it ignores
+  `project_id` / `origin` and treats a default project thread as an ordinary
+  active thread, changing ambiguity counts and `continue --plan` results. The
+  R41.2 rollback rehearsal covered a small synthetic index only and is not a
+  general guarantee for arbitrary newer-version state.
+- **Prefer restoring a consistent pre-upgrade backup.** A backup restore
+  returns to the snapshot point and loses state created during the upgrade
+  window (new projects/aliases, default project threads, pending attaches, new
+  sessions and events).
+- **Large-index migration performance is not verified.** No real-world 10+ GB
+  index upgrade was performed; rehearse on a copy first.
 
 Bundle compatibility: v1.2.0 bundles are readable by v1.3.1. They carry no
 fingerprint, so `evidence verify` answers `UNVERIFIABLE` and offers the digest to
@@ -100,7 +133,7 @@ git archive <previous-tag> | tar -x -C "$SCRATCH/prev"
 `PYTHONPATH`: with it in place, bulk `unlink()` raises and tests fail for a reason
 that has nothing to do with the code.
 
-Core 1.9.0 is **tagged and published** as `v1.9.0`; the published install commands below pin that immutable tag. The steps that follow describe how a *future* release is prepared from a candidate branch — they are the maintained procedure, not a statement that 1.8.1 is unpublished.
+Core 1.9.0 is **tagged and published** as `v1.9.0`; the published install commands below pin that immutable tag. The steps that follow describe how a *future* release is prepared from a candidate branch — they are the maintained procedure, not a statement that 1.9.0 is unpublished.
 
 Release mechanics — the `release` workflow is **automatic**:
 
@@ -214,23 +247,26 @@ index rather than pretending the install is healthy.
 
 ## Roadmap
 
-Five directions, in the order they would pay off. Nothing here is in progress.
+The public roadmap is organised by product delivery, desktop host integration,
+real usage and long-term maintenance: [ROADMAP.md](ROADMAP.md)
+([中文](ROADMAP.zh-CN.md)). The historical internal-phase list is archived at
+[archive/roadmap-legacy-continuity-engine.md](archive/roadmap-legacy-continuity-engine.md).
 
-1. **Easier Python distribution.** A `sessionflow` package on PyPI would replace
-   the `@ git+…@v1.6.3` pin with `pip install sessionflow`. The name is free;
-   the work is release automation and a migration note, not code.
-2. **Dashboard whole-history search.** Today the page filters its snapshot. Real
+Open maintenance topics beyond the prepared v1.10.0 candidate:
+
+1. **Dashboard whole-history search.** Today the page filters its snapshot. Real
    search needs either a generated search index or a small read-only localhost
    service — a design decision, not a patch.
-3. **Optional dsh-memory interoperability.** The boundary is already written
+2. **Optional dsh-memory interoperability.** The boundary is already written
    down (evidence reference / extracted claim / retention consent / reviewer
    identity / verification verdict, kept separate). What is missing is an
    adapter, and a reason to build one.
-4. **Native resume in a real environment.** The code path exists; verifying it
+3. **Native resume in a real environment.** The code path exists; verifying it
    needs a paid provider session. Until then it stays `NOT_VERIFIED`.
-5. **Cross-agent continuation improvements driven by actual use.** The repo
-   deliberately does not guess at this one — the last few rounds showed that
-   every real defect came from using the thing, not from reading it.
+4. **Real desktop host consumption.** The v1.10.0 candidate adds Codex Desktop,
+   WorkBuddy Desktop and Antigravity configuration and delivery hardening, but
+   real host/model consumption remains `NOT VERIFIED` until users complete the
+   natural acceptance steps in [DESKTOP_HOSTS.md](DESKTOP_HOSTS.md).
 
 ## What this release deliberately does not do
 

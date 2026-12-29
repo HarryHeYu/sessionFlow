@@ -3,7 +3,88 @@
 All notable changes to Voyager are documented here. Format loosely follows
 [Keep a Changelog](https://keepachangelog.com/); versions are dated.
 
-## [Unreleased]
+## [1.10.0] — 2026-12-29
+
+Core `v1.10.0` is a cumulative minor release: desktop host integration
+(Codex Desktop, WorkBuddy Desktop, Antigravity), persistent project identity
+with an opt-in default project thread, receiver-scoped cross-agent delivery,
+and delivery correctness fixes. Store schema has an **additive** migration and
+Bridge schema remains `1`. Desktop behaviour is verified with deterministic
+isolated tests and synthetic provider histories only; real host consumption is
+`NOT VERIFIED — REAL PROVIDER EXECUTION PROHIBITED`.
+
+### Added
+
+- **Desktop host integration.**
+  - Codex Desktop: shared-directory bind guard after path normalisation,
+    eight-state read-only `desktop_diagnosis` in `voyager integrate status codex
+    --json`, on-demand MCP-assisted fallback in the managed `AGENTS.md` block;
+    `[L0 Thread State]` documented as a model continuation hint, not a delivery
+    ACK.
+  - WorkBuddy Desktop: `voyager integrate install|status|remove workbuddy`
+    writes a reversible `mcpServers.voyager` entry in WorkBuddy's `mcp.json`
+    and installs the `voyager-continuity` Skill; `MCP_ASSISTED`,
+    `zero_touch=False`, `auto_attach=False`, explicit non-guessing attach.
+  - Antigravity: legacy `{"voyager-continuity": {"PreInvocation": [...]}}`
+    recognised and preserved by default; `--force` opts in to migration to
+    `voyager.SessionStart + PreInvocation`; unrelated named hooks preserved.
+- **Persistent project identity and opt-in default project thread.** Additive
+  `projects`, `project_aliases`, `threads.project_id` and `threads.origin`
+  schema; inode / path-alias / Git-root-commit anchors; `voyager project
+  status|bind|unbind|confirm` and `voyager project continuity enable|on|off`;
+  explicit threads always win; default project thread is off by default and
+  refused for home, drive root, temp and provider state directories.
+- **Cross-agent target delivery and receivers.** `voyager intent`, health chain,
+  safe uninstall with config backups, atomic Grok rules refresh; target delivery
+  for Antigravity, ZCode, Cursor, Kiro, OpenCode (V2 plugin and official
+  `session import` with readback/rollback) and DSH (systemPrompt cache and
+  one-shot `--patch`); per-receiver, per-native-session delivery frontiers and
+  exact pending identity in `receiver_state`.
+- **Temporal and workspace-aware continuation signals.** Temporal identity and
+  workspace freshness in continuation compilation; explicit delta source label.
+- **Desktop host guide and product roadmap.** `docs/DESKTOP_HOSTS.md`
+  (`docs/DESKTOP_HOSTS.zh-CN.md`) documents commands, state vocabulary and
+  natural acceptance steps. `docs/ROADMAP.md` (`docs/ROADMAP.zh-CN.md`) is reset
+  to product delivery, desktop host integration, real usage and long-term
+  maintenance; the historical internal-phase list is archived under
+  `docs/archive/`.
+
+### Fixed
+
+- **Antigravity concurrent frontier rollback no longer clobbers another hook.**
+  Receiver state is updated in a single `BEGIN IMMEDIATE` transaction; a failed
+  `emit()` rolls back only its own frontier and dedup stamp.
+- **Antigravity hard termination no longer permanently loses context.** When the
+  stdout hook process commits a frontier and dies before emitting protocol
+  stdout, the next invocation clears the unconfirmed frontier and falls back to
+  Full Context. `prepared`, `emitted` and `consumed` remain distinct; no host
+  ACK is fabricated.
+- **WorkBuddy `remove()` write-back order.** The MCP entry is removed before the
+  config is written back; unrelated MCP servers and Skill content are preserved.
+- **Project and storage safety.** Non-directory project paths rejected; WAL
+  contention classification prefers SQLite raw/extended error codes with text
+  fallback; opening a current index no longer takes the write lock; `continuity
+  off` stays effective for a project even before it has a thread.
+- **Windows and adapter reliability.** Windows `.cmd` launch arguments are
+  flattened to one line; OpenCode import is idempotent with readback and
+  rollback; DSH delivery cache trust boundaries and receiver frontier lifecycle
+  defects closed.
+
+### Compatibility
+
+- Bridge schema remains `1`; Store schema has an additive migration
+  (`projects`, `project_aliases`, `thread_pending_sessions`,
+  `threads.project_id`, `threads.origin` and indexes). No CLI command, provider
+  identity, session ID, Bridge op or MCP tool was removed.
+- Plugin v1.5.0 remains functionally compatible and is the companion for this
+  release; no Plugin release is included. The unpublished DSH `systemPrompt` /
+  lifecycle-runtime companion plugin changes are not part of Plugin v1.5.0.
+- **Upgrade/rollback limits:** do not run old and new Writers against the same
+  database; in-place downgrade after using project-level continuity is not
+  guaranteed to preserve business semantics; prefer restoring a consistent
+  pre-upgrade backup (which loses state created during the upgrade window);
+  large-index migration performance is not verified. See
+  `docs/releases/v1.10.0.md`.
 
 ## [1.9.0] — 2026-12-23
 
