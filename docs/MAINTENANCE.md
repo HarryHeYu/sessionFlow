@@ -31,7 +31,7 @@ known, what is supported, and what a maintainer should check.
 | Python | 3.10 – 3.13 (CI covers all four on both OS families) |
 | OS | Windows, Linux, macOS. Core CI has **PARTIAL** macOS coverage: package/install smoke on py3.13 is green; the full pytest matrix is not present on macOS. |
 | Agents indexed | Codex, Claude Code, DSH, Grok CLI, ZCode, Kiro, Cursor, Antigravity, OpenCode, WorkBuddy |
-| Distribution | GitHub tag install (`@v1.9.0`). **Not on PyPI** — the name `voyager` there is an unrelated library. |
+| Distribution | GitHub tag install (`@v1.10.0`). **Not on PyPI** — the name `voyager` there is an unrelated library. |
 
 ## Compatibility Matrix
 
@@ -216,8 +216,8 @@ kind of operation and `continue` is a write.
 
 ```sh
 # --- stage 1: synthetic only, nothing real is opened ---
-pipx install "sessionflow[all] @ git+https://github.com/HarryHeYu/sessionFlow.git@v1.9.0"
-voyager --version        # must print 1.9.0
+pipx install "sessionflow[all] @ git+https://github.com/HarryHeYu/sessionFlow.git@v1.10.0"
+voyager --version        # must print 1.10.0
 voyager demo             # seeds ~/.voyager/demo.db, separate from the real index
 voyager --db ~/.voyager/demo.db search "authentication"
 voyager --db ~/.voyager/demo.db show codex:demo-auth-01

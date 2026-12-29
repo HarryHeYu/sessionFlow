@@ -1,9 +1,8 @@
-# Desktop host integration guide (v1.10.0 candidate)
+# Desktop host integration guide (v1.10.0)
 
-> **Status: candidate, unpublished.** The published release is Core `v1.9.0`,
-> installable with `@v1.9.0`. The commands and behaviours below belong to the
-> locally prepared `v1.10.0` candidate. They have been verified with
-> deterministic isolated tests, synthetic provider histories and Mock Hosts.
+> **Status: published in Core `v1.10.0`**, installable with `@v1.10.0`. The
+> commands and behaviours below belong to that release. They have been verified
+> with deterministic isolated tests, synthetic provider histories and Mock Hosts.
 > **No real desktop host or model was launched.**
 >
 > Real host consumption is

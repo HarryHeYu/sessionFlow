@@ -21,7 +21,7 @@ pipx install "sessionflow[all] @ git+https://github.com/HarryHeYu/sessionFlow.gi
 ```
 
 `[all]` pulls in the DSH (`zstandard`) and MCP (`mcp`) extras. Drop it for a bare
-install. The `@v1.9.0` pins a release tag so a reinstall reproduces the same
+install. The `@v1.10.0` pins a release tag so a reinstall reproduces the same
 build; drop it to follow `main`. No `pipx`? Use pip — `python -m pip` on
 Windows, where `pip` is often not on `PATH`:
 
