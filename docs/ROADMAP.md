@@ -10,7 +10,7 @@ tag. See [Maintenance Guide](MAINTENANCE.md) for the compatibility matrix and
 [Canonical verification matrix](verification-matrix.md) for the exact evidence
 boundary of every claim.
 
-**Prepared release candidate (unpublished):** Core `v1.10.0` / Plugin `v1.6.0`
+**Prepared release candidate (unpublished):** Core `v1.10.0` / Plugin `v1.5.0`
 / Bridge schema `1`. The candidate is prepared locally for review; it is **not**
 tagged, released or deployed to any real desktop host. Desktop integration
 behaviour has been verified with deterministic isolated tests and synthetic
@@ -53,7 +53,9 @@ supported v1.9.0 promise.
 The v1.10.0 candidate does not add a new underlying architecture, a new
 provider, or a new Bridge schema. It makes the **existing** Core engine reachable
 from the three desktop hosts people actually open, and hardens delivery where
-an interrupted hook could otherwise lose context.
+an interrupted hook could otherwise lose context. Store schema gains an
+**additive** migration (project identity tables and `threads.project_id` /
+`origin`); Plugin v1.5.0 remains the compatible companion.
 
 | Host | What the candidate changes | Access mode | Real host consumption |
 |---|---|---|---|
@@ -92,8 +94,9 @@ natural acceptance steps.
 
 1. **Keep the published tag reproducible.** `v1.9.0` remains the pinned install
    target until the candidate is reviewed, tagged and published.
-2. **Prepare v1.10.0 / v1.6.0 as a coordinated minor release.** Store schema is
-   unchanged and Bridge schema stays `1`; Plugin v1.5.0 remains functionally
+2. **Release v1.10.0 with Plugin v1.5.0 unchanged.** Bridge schema stays `1`;
+   Store schema gains an additive migration (project identity tables and
+   `threads.project_id` / `origin`). Plugin v1.5.0 remains functionally
    compatible with Core v1.10.0. Version bump is for desktop-facing capability
    and release clarity, not a protocol break.
 3. **Single release gate.** Full regression, wheel/sdist build, isolated install,

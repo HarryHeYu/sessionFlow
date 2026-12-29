@@ -3,41 +3,49 @@
 All notable changes to Voyager are documented here. Format loosely follows
 [Keep a Changelog](https://keepachangelog.com/); versions are dated.
 
-## [1.10.0] — 2026-12-28
+## [1.10.0] — 2026-12-29
 
-> **Release candidate — unpublished.** Core `v1.10.0` is prepared locally for
-> review. Install pins and tagged release notes still point at the published
-> `v1.9.0`. Desktop host behaviour is verified with deterministic isolated tests
-> and synthetic provider histories only; real host consumption is
-> `NOT VERIFIED — REAL PROVIDER EXECUTION PROHIBITED`.
+Core `v1.10.0` is a cumulative minor release: desktop host integration
+(Codex Desktop, WorkBuddy Desktop, Antigravity), persistent project identity
+with an opt-in default project thread, receiver-scoped cross-agent delivery,
+and delivery correctness fixes. Store schema has an **additive** migration and
+Bridge schema remains `1`. Desktop behaviour is verified with deterministic
+isolated tests and synthetic provider histories only; real host consumption is
+`NOT VERIFIED — REAL PROVIDER EXECUTION PROHIBITED`.
 
 ### Added
 
-- **Codex Desktop integration hardening.** `validate_bindable_path()` rejects
-  binding a project to shared provider directories (`.codex`,
-  `.codex/.chatgpt-projects`, the `[desktop].projectlessWorkspaceRoot` root,
-  `.workbuddy-ai`, filesystem roots and shared ancestors) after path
-  normalisation, including case variants and Windows junctions. `voyager
-  integrate status codex --json` now includes a read-only eight-state
-  `desktop_diagnosis` with `first_gap` / `next_action`. The managed `AGENTS.md`
-  block adds an on-demand MCP-assisted fallback when `[L0 Thread State]` is
-  absent and `voyager_context` is available; `[L0 Thread State]` is documented
-  as a model continuation hint, not a delivery ACK.
-- **WorkBuddy Desktop integration.** `voyager integrate install|status|remove
-  workbuddy` writes a reversible `mcpServers.voyager` entry into WorkBuddy's
-  `mcp.json` and installs the `voyager-continuity` Skill. Mode is
-  `MCP_ASSISTED` with `zero_touch=False` and `auto_attach=False`. Session
-  association requires an explicit `thread_id`; `voyager_thread_attach` never
-  guesses a provider session ID from cwd or recency.
-- **Antigravity legacy compatibility.** `install` recognises and preserves the
-  legacy `{"voyager-continuity": {"PreInvocation": [...]}}` shape without
-  duplicate registration or forced migration; `--force` opts in to migration
-  to `voyager.SessionStart + PreInvocation`. `remove` removes only Voyager's
-  named hooks and preserves unrelated user hooks.
+- **Desktop host integration.**
+  - Codex Desktop: shared-directory bind guard after path normalisation,
+    eight-state read-only `desktop_diagnosis` in `voyager integrate status codex
+    --json`, on-demand MCP-assisted fallback in the managed `AGENTS.md` block;
+    `[L0 Thread State]` documented as a model continuation hint, not a delivery
+    ACK.
+  - WorkBuddy Desktop: `voyager integrate install|status|remove workbuddy`
+    writes a reversible `mcpServers.voyager` entry in WorkBuddy's `mcp.json`
+    and installs the `voyager-continuity` Skill; `MCP_ASSISTED`,
+    `zero_touch=False`, `auto_attach=False`, explicit non-guessing attach.
+  - Antigravity: legacy `{"voyager-continuity": {"PreInvocation": [...]}}`
+    recognised and preserved by default; `--force` opts in to migration to
+    `voyager.SessionStart + PreInvocation`; unrelated named hooks preserved.
+- **Persistent project identity and opt-in default project thread.** Additive
+  `projects`, `project_aliases`, `threads.project_id` and `threads.origin`
+  schema; inode / path-alias / Git-root-commit anchors; `voyager project
+  status|bind|unbind|confirm` and `voyager project continuity enable|on|off`;
+  explicit threads always win; default project thread is off by default and
+  refused for home, drive root, temp and provider state directories.
+- **Cross-agent target delivery and receivers.** `voyager intent`, health chain,
+  safe uninstall with config backups, atomic Grok rules refresh; target delivery
+  for Antigravity, ZCode, Cursor, Kiro, OpenCode (V2 plugin and official
+  `session import` with readback/rollback) and DSH (systemPrompt cache and
+  one-shot `--patch`); per-receiver, per-native-session delivery frontiers and
+  exact pending identity in `receiver_state`.
+- **Temporal and workspace-aware continuation signals.** Temporal identity and
+  workspace freshness in continuation compilation; explicit delta source label.
 - **Desktop host guide and product roadmap.** `docs/DESKTOP_HOSTS.md`
   (`docs/DESKTOP_HOSTS.zh-CN.md`) documents commands, state vocabulary and
-  natural acceptance steps. `docs/ROADMAP.md` (`docs/ROADMAP.zh-CN.md`) is
-  reset to product delivery, desktop host integration, real usage and long-term
+  natural acceptance steps. `docs/ROADMAP.md` (`docs/ROADMAP.zh-CN.md`) is reset
+  to product delivery, desktop host integration, real usage and long-term
   maintenance; the historical internal-phase list is archived under
   `docs/archive/`.
 
@@ -45,26 +53,38 @@ All notable changes to Voyager are documented here. Format loosely follows
 
 - **Antigravity concurrent frontier rollback no longer clobbers another hook.**
   Receiver state is updated in a single `BEGIN IMMEDIATE` transaction; a failed
-  `emit()` rolls back only its own frontier and dedup stamp, never a frontier
-  already committed by a concurrent hook.
-- **Antigravity hard termination no longer permanently loses context.** When
-  the stdout hook process commits a frontier but dies before emitting protocol
+  `emit()` rolls back only its own frontier and dedup stamp.
+- **Antigravity hard termination no longer permanently loses context.** When the
+  stdout hook process commits a frontier and dies before emitting protocol
   stdout, the next invocation clears the unconfirmed frontier and falls back to
   Full Context. `prepared`, `emitted` and `consumed` remain distinct; no host
   ACK is fabricated.
-- **WorkBuddy `remove()` write-back order.** The MCP entry is removed from the
-  in-memory config before writing it back; unrelated MCP servers and Skill
-  content are preserved.
+- **WorkBuddy `remove()` write-back order.** The MCP entry is removed before the
+  config is written back; unrelated MCP servers and Skill content are preserved.
+- **Project and storage safety.** Non-directory project paths rejected; WAL
+  contention classification prefers SQLite raw/extended error codes with text
+  fallback; opening a current index no longer takes the write lock; `continuity
+  off` stays effective for a project even before it has a thread.
+- **Windows and adapter reliability.** Windows `.cmd` launch arguments are
+  flattened to one line; OpenCode import is idempotent with readback and
+  rollback; DSH delivery cache trust boundaries and receiver frontier lifecycle
+  defects closed.
 
 ### Compatibility
 
-- Store schema is unchanged and Bridge schema remains `1`. No CLI command,
-  provider identity, session ID, Bridge op or MCP tool was removed.
-- Plugin v1.5.0 remains functionally compatible; no Plugin release is required
-  for this Core candidate (Plugin v1.6.0 was considered and not needed because
-  the plugin has no changes and the schema is unchanged).
-- Published install pins remain on the immutable `v1.9.0` tag until this
-  candidate is approved and released.
+- Bridge schema remains `1`; Store schema has an additive migration
+  (`projects`, `project_aliases`, `thread_pending_sessions`,
+  `threads.project_id`, `threads.origin` and indexes). No CLI command, provider
+  identity, session ID, Bridge op or MCP tool was removed.
+- Plugin v1.5.0 remains functionally compatible and is the companion for this
+  release; no Plugin release is included. The unpublished DSH `systemPrompt` /
+  lifecycle-runtime companion plugin changes are not part of Plugin v1.5.0.
+- **Upgrade/rollback limits:** do not run old and new Writers against the same
+  database; in-place downgrade after using project-level continuity is not
+  guaranteed to preserve business semantics; prefer restoring a consistent
+  pre-upgrade backup (which loses state created during the upgrade window);
+  large-index migration performance is not verified. See
+  `docs/releases/v1.10.0.md`.
 
 ## [1.9.0] — 2026-12-23
 

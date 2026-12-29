@@ -427,6 +427,27 @@ refuses an older core by name rather than misbehaving.
 
 ---
 
+## Upgrade and rollback limits (v1.10.0)
+
+- v1.10.0 applies an **additive** Store migration on first open (`projects`,
+  `project_aliases`, `thread_pending_sessions`, `threads.project_id`,
+  `threads.origin` and indexes). Existing rows are preserved.
+- **Do not run old and new Writers against the same database.** Stop old CLI,
+  hook, MCP, watcher and plugin Writers before upgrading; a v1.9.0 Writer does
+  not understand the new columns and can write semantically divergent rows.
+- **In-place downgrade after using project-level continuity is not guaranteed
+  to preserve business semantics.** v1.9.0 opens the database but ignores
+  `project_id` / `origin`; a default project thread becomes an ordinary active
+  thread, changing ambiguity counts and `continue --plan` results.
+- **Prefer restoring a consistent pre-upgrade backup.** Restoring a backup
+  returns to the snapshot point and loses state created during the upgrade
+  window (new projects/aliases, default project threads, pending attaches, new
+  sessions and events).
+- **Large-index migration performance is not verified.** Rehearse on a copy of a
+  large index before upgrading the real one.
+
+---
+
 ## 12. Desktop hosts (v1.10.0 candidate — unpublished)
 
 The published `v1.9.0` install above does not include the desktop host

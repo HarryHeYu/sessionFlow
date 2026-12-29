@@ -56,14 +56,38 @@ known, what is supported, and what a maintainer should check.
 
 Current plugin contract: `dsh-sessionflow` v1.5.0 exposes **seven** `sessionflow_*` tools; bridge schema is still 1. Indexing/continuation and native resume are separate capabilities; no native resume is claimed as LIVE_VERIFIED.
 
-**Prepared candidate (unpublished):** Core `v1.10.0` / Plugin `v1.6.0` / Bridge
-schema `1`. It is prepared locally for review and has **not** been tagged or
-published. Store schema is unchanged and Plugin v1.5.0 remains functionally
-compatible; the candidate adds desktop host integration for Codex Desktop,
-WorkBuddy Desktop and Antigravity with real host consumption still
-`NOT VERIFIED`. Published install pins stay on the immutable `v1.9.0` tag until
-the candidate is approved and its final pin patch is applied. See
-[DESKTOP_HOSTS.md](DESKTOP_HOSTS.md) and [ROADMAP.md](ROADMAP.md).
+**Prepared candidate (unpublished):** Core `v1.10.0` / Plugin `v1.5.0` /
+Bridge schema `1`. It is prepared locally for review and has **not** been
+tagged or published. Store schema has an **additive** migration (`projects`,
+`project_aliases`, `thread_pending_sessions`, `threads.project_id`,
+`threads.origin` and indexes); Plugin v1.5.0 remains functionally compatible.
+The candidate adds desktop host integration for Codex Desktop, WorkBuddy
+Desktop and Antigravity with real host consumption still `NOT VERIFIED`.
+Published install pins stay on the immutable `v1.9.0` tag until the candidate is
+approved and its final pin patch is applied. See [DESKTOP_HOSTS.md](DESKTOP_HOSTS.md)
+and [ROADMAP.md](ROADMAP.md).
+
+### Upgrade and rollback limits (v1.10.0)
+
+- Opening a v1.9.0 index with v1.10.0 applies the additive migration in place;
+  existing rows are preserved and no row is rewritten or deleted.
+- **Do not run old and new Writers against the same database.** A v1.9.0 Writer
+  does not understand the new tables and columns; its writes are structurally
+  compatible but semantically divergent (threads written by the old Writer
+  carry `project_id=NULL` and are counted differently by project-level
+  continuity). Stop old CLI, hook, MCP, watcher and plugin Writers first.
+- **In-place downgrade after using project-level continuity is not guaranteed
+  to preserve business semantics.** v1.9.0 can open the database, but it ignores
+  `project_id` / `origin` and treats a default project thread as an ordinary
+  active thread, changing ambiguity counts and `continue --plan` results. The
+  R41.2 rollback rehearsal covered a small synthetic index only and is not a
+  general guarantee for arbitrary newer-version state.
+- **Prefer restoring a consistent pre-upgrade backup.** A backup restore
+  returns to the snapshot point and loses state created during the upgrade
+  window (new projects/aliases, default project threads, pending attaches, new
+  sessions and events).
+- **Large-index migration performance is not verified.** No real-world 10+ GB
+  index upgrade was performed; rehearse on a copy first.
 
 Bundle compatibility: v1.2.0 bundles are readable by v1.3.1. They carry no
 fingerprint, so `evidence verify` answers `UNVERIFIABLE` and offers the digest to

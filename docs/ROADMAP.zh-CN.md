@@ -8,7 +8,7 @@ Bridge schema `1`。仓库内安装命令固定指向不可变的 `v1.9.0` tag�
 [维护指南](MAINTENANCE.md)，每项声明的证据边界见
 [权威验证矩阵](verification-matrix.md)。
 
-**已准备的发布候选（尚未发布）：** Core `v1.10.0` / Plugin `v1.6.0` /
+**已准备的发布候选（尚未发布）：** Core `v1.10.0` / Plugin `v1.5.0` /
 Bridge schema `1`。该候选仅在本地准备供审核，尚未打 tag、发布或部署到任何真实
 桌面宿主。桌面接入行为只在隔离环境通过确定性测试与合成 provider 历史验证。真实
 宿主消费统一为 `NOT VERIFIED — REAL PROVIDER EXECUTION PROHIBITED`。
@@ -43,6 +43,8 @@ Bridge schema `1`。该候选仅在本地准备供审核，尚未打 tag、发�
 
 v1.10.0 候选**不新增底层架构、不新增 Provider、不改变 Bridge schema**。它让现有 Core
 能力真正进入用户日常打开的三个桌面宿主，并修复中断交付可能永久丢失上下文的问题。
+Store schema 有**只增不减**的迁移（项目身份表与 `threads.project_id` / `origin`）；
+Plugin v1.5.0 仍是兼容搭配。
 
 | 宿主 | 候选改动 | 接入方式 | 真实宿主消费 |
 |---|---|---|---|
@@ -73,9 +75,9 @@ Full Context。桌面宿主是否在真实模型轮次中消费并使用了该�
 ### A. 产品交付
 
 1. **保持已发布 tag 可复现。** 在候选审核、打 tag 并发布之前，`v1.9.0` 仍是固定安装目标。
-2. **协调发布 v1.10.0 / v1.6.0 小版本。** Store schema 不变，Bridge schema 保持 `1`；
-   Plugin v1.5.0 与 Core v1.10.0 功能兼容。版本递增面向桌面能力与使用清晰度，
-   不是协议破坏。
+2. **发布 v1.10.0，Plugin 保持 v1.5.0。** Bridge schema 保持 `1`；Store schema
+   有只增不减的迁移（项目身份表与 `threads.project_id` / `origin`）。Plugin v1.5.0
+   与 Core v1.10.0 功能兼容。版本递增面向桌面能力与使用清晰度，不是协议破坏。
 3. **统一发布门禁。** 打 tag 前完成全量回归、wheel/sdist 构建、隔离安装、升级回滚
    演练与发布一致性检查。tag 不可变；未经明确授权不做任何远端操作。
 4. **公开文案一致。** README、Quickstart、Changelog、能力矩阵、验证矩阵、维护指南

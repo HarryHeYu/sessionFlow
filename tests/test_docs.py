@@ -586,7 +586,7 @@ class TestCoreV1100ReleaseCandidate(unittest.TestCase):
         text = notes.read_text(encoding="utf-8")
         for phrase in (
             "# Release v1.10.0",
-            "no Store schema change and Bridge schema remains `1`",
+            "additive\nStore schema migration and Bridge schema remains `1`",
             "Plugin v1.5.0",
             "Not verified:",
             "Nothing is redacted",
