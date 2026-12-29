@@ -4,18 +4,14 @@
 > agent actually needs. This roadmap is organised by **what users can install,
 > use and maintain** — not by internal engineering rounds.
 
-**Published release (installable today):** Core `v1.9.0` / Plugin `v1.5.0` /
-Bridge schema `1`. Install pins in this repository name the immutable `v1.9.0`
+**Published release (installable today):** Core `v1.10.0` / Plugin `v1.5.0` /
+Bridge schema `1`. Install pins in this repository name the immutable `v1.10.0`
 tag. See [Maintenance Guide](MAINTENANCE.md) for the compatibility matrix and
 [Canonical verification matrix](verification-matrix.md) for the exact evidence
-boundary of every claim.
-
-**Prepared release candidate (unpublished):** Core `v1.10.0` / Plugin `v1.5.0`
-/ Bridge schema `1`. The candidate is prepared locally for review; it is **not**
-tagged, released or deployed to any real desktop host. Desktop integration
-behaviour has been verified with deterministic isolated tests and synthetic
-provider histories only. Real host consumption is
-`NOT VERIFIED — REAL PROVIDER EXECUTION PROHIBITED`.
+boundary of every claim. Desktop integration behaviour has been verified with
+deterministic isolated tests and synthetic provider histories only; real host
+consumption is `NOT VERIFIED — REAL PROVIDER EXECUTION PROHIBITED`. The v1.9.0
+tag remains the previous published release.
 
 The historical engineering phase record is preserved as an archive:
 [legacy continuity-engine roadmap](archive/roadmap-legacy-continuity-engine.md)

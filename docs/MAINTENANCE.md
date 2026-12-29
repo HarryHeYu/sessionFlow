@@ -37,7 +37,8 @@ known, what is supported, and what a maintainer should check.
 
 | Core | Plugin | Bridge schema | Notes |
 |---|---|---|---|
-| v1.9.0 | v1.5.0 | 1 | **current released pairing** (tag `v1.9.0`); plugin v1.5.0 has seven tools; minor release with thread-scoped search, optional delta continuation on the read operations, param-level capability tokens and strict context authority (an ambiguous request returns no default continuation), storage operations and two adapter fixes; no Store schema change; Bridge schema unchanged; Plugin v1.4.1 remains functionally compatible |
+| v1.10.0 | v1.5.0 | 1 | **current released pairing** (tag `v1.10.0`); plugin v1.5.0 has seven tools; minor release with desktop host integration (Codex Desktop, WorkBuddy Desktop MCP-assisted, Antigravity), persistent project identity with opt-in default project thread, receiver-scoped delivery and cross-platform identity hardening; additive Store schema migration; Bridge schema unchanged; Plugin v1.5.0 remains functionally compatible |
+| v1.9.0 | v1.5.0 | 1 | previous released pairing (tag `v1.9.0`); plugin v1.5.0 has seven tools; minor release with thread-scoped search, optional delta continuation on the read operations, param-level capability tokens and strict context authority (an ambiguous request returns no default continuation), storage operations and two adapter fixes; no Store schema change; Bridge schema unchanged; Plugin v1.4.1 remains functionally compatible |
 | v1.8.1 | v1.4.1 | 1 | previous released pairing (tag `v1.8.1`); plugin v1.4.1 has seven tools; minor release with Explainable / Capability-aware Continuation Planning, read-only `--plan` and explicit `--strategy`; no Store schema change; Bridge schema unchanged; Plugin v1.4.0 remains functionally compatible |
 | v1.7.0 | v1.4.1 | 1 | previous released pairing (tag `v1.7.0`); plugin v1.4.1 has seven tools; minor release with WorkThread checkpoints, structured current state and checkpoint-based Delta Continuation; additive Store migration (`state_json`, `through_ts`, `frontier_json`); Bridge schema unchanged; Plugin v1.4.0 remains functionally compatible |
 | v1.6.4 | v1.4.1 | 1 | previous released pairing (tag `v1.6.4`); plugin v1.4.1 has seven tools; backward-compatible patch with additive Codex surface metadata and surface-scoped native resume; no Store/Bridge schema change; Plugin v1.4.0 remains functionally compatible |
@@ -56,15 +57,13 @@ known, what is supported, and what a maintainer should check.
 
 Current plugin contract: `dsh-sessionflow` v1.5.0 exposes **seven** `sessionflow_*` tools; bridge schema is still 1. Indexing/continuation and native resume are separate capabilities; no native resume is claimed as LIVE_VERIFIED.
 
-**Prepared candidate (unpublished):** Core `v1.10.0` / Plugin `v1.5.0` /
-Bridge schema `1`. It is prepared locally for review and has **not** been
-tagged or published. Store schema has an **additive** migration (`projects`,
-`project_aliases`, `thread_pending_sessions`, `threads.project_id`,
-`threads.origin` and indexes); Plugin v1.5.0 remains functionally compatible.
-The candidate adds desktop host integration for Codex Desktop, WorkBuddy
-Desktop and Antigravity with real host consumption still `NOT VERIFIED`.
-Published install pins stay on the immutable `v1.9.0` tag until the candidate is
-approved and its final pin patch is applied. See [DESKTOP_HOSTS.md](DESKTOP_HOSTS.md)
+**Published release:** Core `v1.10.0` / Plugin `v1.5.0` /
+Bridge schema `1`. Install pins name the immutable `v1.10.0` tag. Store schema
+has an **additive** migration (`projects`, `project_aliases`,
+`thread_pending_sessions`, `threads.project_id`, `threads.origin` and
+indexes); Plugin v1.5.0 remains functionally compatible. Desktop host
+integration for Codex Desktop, WorkBuddy Desktop and Antigravity has real host
+consumption still `NOT VERIFIED`. See [DESKTOP_HOSTS.md](DESKTOP_HOSTS.md)
 and [ROADMAP.md](ROADMAP.md).
 
 ### Upgrade and rollback limits (v1.10.0)
@@ -252,7 +251,7 @@ real usage and long-term maintenance: [ROADMAP.md](ROADMAP.md)
 ([中文](ROADMAP.zh-CN.md)). The historical internal-phase list is archived at
 [archive/roadmap-legacy-continuity-engine.md](archive/roadmap-legacy-continuity-engine.md).
 
-Open maintenance topics beyond the prepared v1.10.0 candidate:
+Open maintenance topics beyond the published v1.10.0 release:
 
 1. **Dashboard whole-history search.** Today the page filters its snapshot. Real
    search needs either a generated search index or a small read-only localhost
@@ -263,7 +262,7 @@ Open maintenance topics beyond the prepared v1.10.0 candidate:
    adapter, and a reason to build one.
 3. **Native resume in a real environment.** The code path exists; verifying it
    needs a paid provider session. Until then it stays `NOT_VERIFIED`.
-4. **Real desktop host consumption.** The v1.10.0 candidate adds Codex Desktop,
+4. **Real desktop host consumption.** The v1.10.0 release adds Codex Desktop,
    WorkBuddy Desktop and Antigravity configuration and delivery hardening, but
    real host/model consumption remains `NOT VERIFIED` until users complete the
    natural acceptance steps in [DESKTOP_HOSTS.md](DESKTOP_HOSTS.md).

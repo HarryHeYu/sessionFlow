@@ -62,13 +62,13 @@ See the [causal continuity protocol](docs/causal-continuity-benchmark.md) and th
 
 | Start here | |
 |---|---|
-| **Install** | `pipx install "sessionflow[all] @ git+https://github.com/HarryHeYu/sessionFlow.git@v1.9.0"` — [details](#install) |
-| **Current release** | [v1.9.0](https://github.com/HarryHeYu/sessionFlow/releases/tag/v1.9.0) · Python ≥ 3.10 · Windows / macOS / Linux |
+| **Install** | `pipx install "sessionflow[all] @ git+https://github.com/HarryHeYu/sessionFlow.git@v1.10.0"` — [details](#install) |
+| **Current release** | [v1.10.0](https://github.com/HarryHeYu/sessionFlow/releases/tag/v1.10.0) · Python ≥ 3.10 · Windows / macOS / Linux |
 | **Verification truth** | [Canonical verification matrix](docs/verification-matrix.md) separates UNIT, INTEGRATION, historical live, R16/R17-only, BLOCKED and NOT VERIFIED claims. |
 | **Maintaining it** | [Known issues, compatibility matrix, release checklist](docs/MAINTENANCE.md) |
 | **Try / feedback** | [5-minute path](docs/TRY-SESSIONFLOW.md) · [issue forms](https://github.com/HarryHeYu/sessionFlow/issues/new/choose) |
 
-> **Current release:** Core 1.9.0 is published as tag `v1.9.0` with wheel and sdist assets. The pins above install that immutable tag. Work still in development lives on `main` or a candidate branch and is never represented here as the published release.
+> **Current release:** Core 1.10.0 is published as tag `v1.10.0` with wheel and sdist assets. The pins above install that immutable tag. Work still in development lives on `main` or a candidate branch and is never represented here as the published release.
 
 ## Verification boundary
 
@@ -77,13 +77,13 @@ See the [causal continuity protocol](docs/causal-continuity-benchmark.md) and th
 - **VS Code:** package and isolated install verified (`LIVE-R16` / `INSTALL-ONLY`); full GUI activation and one-click-switch E2E are NOT VERIFIED.
 - **All provider adapters:** indexed adapters are not equally live-verified. Check the [verification matrix](docs/verification-matrix.md) before making a provider-specific claim.
 
-## Desktop host integration — v1.10.0 candidate (unpublished)
+## Desktop host integration — v1.10.0
 
-The published `v1.9.0` install above does **not** provide a verified zero-touch
-desktop journey. A locally prepared, **unpublished** `v1.10.0` candidate adds
-minimal desktop host integration for three hosts:
+The published `v1.10.0` install above does **not** provide a verified
+zero-touch desktop journey. It adds minimal desktop host integration for three
+hosts:
 
-| Host | Candidate integration | Mode |
+| Host | Integration | Mode |
 |---|---|---|
 | Codex Desktop | shared-directory bind guard, eight-state `voyager integrate status codex --json` diagnosis, on-demand MCP-assisted fallback | hook + on-demand MCP |
 | WorkBuddy Desktop | reversible `mcp.json` + Skill installation (`voyager integrate install workbuddy`) | `MCP_ASSISTED`, no session-start hook |
@@ -161,10 +161,10 @@ Voyager makes that history *one* thing you can query.
 
 ```sh
 # isolated CLI install — no virtualenv juggling (recommended)
-pipx install "sessionflow[all] @ git+https://github.com/HarryHeYu/sessionFlow.git@v1.9.0"
+pipx install "sessionflow[all] @ git+https://github.com/HarryHeYu/sessionFlow.git@v1.10.0"
 
 # or with pip (user-level); `python -m pip` on Windows, where `pip` may not be on PATH
-python -m pip install "sessionflow[all] @ git+https://github.com/HarryHeYu/sessionFlow.git@v1.9.0"
+python -m pip install "sessionflow[all] @ git+https://github.com/HarryHeYu/sessionFlow.git@v1.10.0"
 ```
 
 **Voyager is not yet published on PyPI.** The `voyager` name there belongs to an
@@ -174,13 +174,13 @@ PyPI distribution name is `sessionflow`; see the
 [distribution contract](docs/distribution.md). The maintained install command
 changes only after the production package has been verified.
 
-The `@v1.9.0` pins the currently published release tag, which is what makes a
+The `@v1.10.0` pins the currently published release tag, which is what makes a
 reinstall reproducible and is what the released DSH plugin recommends. Drop the
-`@v1.9.0` to follow `main` (which may carry unpublished changes) instead. Check the
+`@v1.10.0` to follow `main` (which may carry unpublished changes) instead. Check the
 installed version with:
 
 ```sh
-voyager --version        # must print 1.9.0
+voyager --version        # must print 1.10.0
 ```
 
 > **Upgrading from v1.2.0 (or v1.1.0) needs no migration.** Your index is read as-is: no
@@ -188,25 +188,23 @@ voyager --version        # must print 1.9.0
 > own speed. Rolling back is safe because nothing was migrated — v1.1.0 reads
 > the same database and ignores the extra index.
 
-> **Core 1.9.0 is the current published release.** It adds thread-scoped
-> search (`--thread`), optional delta continuation on the read operations and
-> param-level capability tokens, and it does not pick a thread for you: when
-> a repository has more than one active WorkThread, `current_work` returns the
-> candidates instead of a default continuation. It also adds data-directory
-> and read-only storage diagnostics, watcher reliability and opt-in Codex diff
-> writes, plus two adapter fixes (a DSH session file cut inside a frame, an
-> OpenCode turn that failed). The change list is under `[1.9.0]` in
-> `CHANGELOG.md` and `docs/releases/v1.9.0.md`; the recommended DSH plugin
-> release is v1.5.0 (v1.4.1 remains functionally compatible). Upgrading from
-> v1.9.0 needs no migration and no schema change.
+> **Core 1.10.0 is the current published release.** It adds desktop host
+> integration for Codex Desktop, WorkBuddy Desktop and Antigravity, persistent
+> project identity with an opt-in default project thread, receiver-scoped
+> cross-agent delivery, and delivery correctness fixes. Store schema has an
+> **additive** migration and Bridge schema remains `1`; Plugin v1.5.0 remains
+> functionally compatible. The change list is under `[1.10.0]` in
+> `CHANGELOG.md` and `docs/releases/v1.10.0.md`. See [Upgrade and rollback
+> limits](docs/QUICKSTART.md#upgrade-and-rollback-limits-v1100) before upgrading
+> from v1.9.0; do not mix old and new Writers on one database.
 
 `[all]` = DSH support (`zstandard`) + MCP server (`mcp`). The two are
 optional and only needed for those features:
 
 ```sh
-pip install "sessionflow @ git+https://github.com/HarryHeYu/sessionFlow.git@v1.9.0"          # core
-pip install "sessionflow[dsh] @ git+https://github.com/HarryHeYu/sessionFlow.git@v1.9.0"     # + DSH
-pip install "sessionflow[mcp] @ git+https://github.com/HarryHeYu/sessionFlow.git@v1.9.0"     # + MCP server
+pip install "sessionflow @ git+https://github.com/HarryHeYu/sessionFlow.git@v1.10.0"          # core
+pip install "sessionflow[dsh] @ git+https://github.com/HarryHeYu/sessionFlow.git@v1.10.0"     # + DSH
+pip install "sessionflow[mcp] @ git+https://github.com/HarryHeYu/sessionFlow.git@v1.10.0"     # + MCP server
 ```
 
 Working on Voyager itself:
@@ -778,7 +776,7 @@ DeepSeek Harness integration: <https://github.com/HarryHeYu/dsh-sessionflow>
 plugin that exposes search, current work, continuation, merge and evidence
 verification as seven `sessionflow_*` tools, so a DSH agent can pick up work
 from Codex, Claude Code, Grok and the rest without leaving the harness. Its
-current release is **plugin v1.5.0**, tested against **core v1.9.0** over
+current release is **plugin v1.5.0**, tested against **core v1.10.0** over
 **bridge schema 1** — the two repos are versioned independently, and the schema
 is what actually binds them.
 

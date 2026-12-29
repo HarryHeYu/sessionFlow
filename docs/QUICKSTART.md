@@ -2,7 +2,7 @@
 
 **Ten minutes, from nothing to continuing another agent's work — and nothing
 reads your own history until step 4.** Every command below is exercised against
-v1.9.0; the sample output is from that build.
+v1.10.0; the sample output is from that build.
 
 - **sessionFlow** (this repo, CLI command `voyager`) — indexes and searches your
   local agent history.
@@ -17,7 +17,7 @@ see your agents. Step 4 is the first one that opens your own session files.
 ## 1. Install the core (1 min)
 
 ```sh
-pipx install "sessionflow[all] @ git+https://github.com/HarryHeYu/sessionFlow.git@v1.9.0"
+pipx install "sessionflow[all] @ git+https://github.com/HarryHeYu/sessionFlow.git@v1.10.0"
 ```
 
 `[all]` pulls in the DSH (`zstandard`) and MCP (`mcp`) extras. Drop it for a bare
@@ -26,7 +26,7 @@ build; drop it to follow `main`. No `pipx`? Use pip — `python -m pip` on
 Windows, where `pip` is often not on `PATH`:
 
 ```sh
-python -m pip install "sessionflow[all] @ git+https://github.com/HarryHeYu/sessionFlow.git@v1.9.0"
+python -m pip install "sessionflow[all] @ git+https://github.com/HarryHeYu/sessionFlow.git@v1.10.0"
 ```
 
 **Not yet on PyPI.** The `voyager` name there is an unrelated library, so a bare
@@ -200,7 +200,7 @@ add `--bundle` (or use `merge`) when you want the compiled package even so:
 voyager continue --thread <thread> --bundle --no-launch -o ./handoff-<thread>.md
 ```
 
-What `continue` does, in this order, in v1.9.0:
+What `continue` does, in this order, in v1.10.0:
 
 1. **refreshes the index first** — an incremental scan of your provider
    directories. `VOYAGER_NO_SYNC=1` in the environment skips it, which is what you
@@ -418,7 +418,7 @@ calling the install healthy. Run `scan` (or `demo`) first.
   stronger on some agents than others. See the platform table in the README.
 
 Version relationship: the core and the plugin are **versioned independently** —
-this page installs the published core **v1.9.0**, and the corresponding published
+this page installs the published core **v1.10.0**, and the corresponding published
 plugin is **v1.5.0**. They
 are not required to share a number; what binds them is **bridge schema 1**, which
 the plugin declares and the core reports (`voyager integration-info --json`). A
@@ -448,13 +448,12 @@ refuses an older core by name rather than misbehaving.
 
 ---
 
-## 12. Desktop hosts (v1.10.0 candidate — unpublished)
+## 12. Desktop hosts (v1.10.0)
 
-The published `v1.9.0` install above does not include the desktop host
-integration prepared in the local `v1.10.0` candidate. When that candidate is
-released, [DESKTOP_HOSTS.md](DESKTOP_HOSTS.md)
-([中文](DESKTOP_HOSTS.zh-CN.md)) covers Codex Desktop, WorkBuddy Desktop and
-Antigravity: install/status/remove commands, state interpretation, bind safety
+The published `v1.10.0` install above includes the desktop host integration
+documented in [DESKTOP_HOSTS.md](DESKTOP_HOSTS.md)
+([中文](DESKTOP_HOSTS.zh-CN.md)): Codex Desktop, WorkBuddy Desktop and
+Antigravity install/status/remove commands, state interpretation, bind safety
 and natural acceptance steps. Its desktop behaviour is verified in isolated
 deterministic tests only; real host consumption is
 `NOT VERIFIED — REAL PROVIDER EXECUTION PROHIBITED`.

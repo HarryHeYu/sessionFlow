@@ -69,6 +69,13 @@ isolated tests and synthetic provider histories only; real host consumption is
   flattened to one line; OpenCode import is idempotent with readback and
   rollback; DSH delivery cache trust boundaries and receiver frontier lifecycle
   defects closed.
+- **Cross-platform project identity and Python 3.10 configuration.** Path
+  separators are normalised on Windows and POSIX, a Python 3.10 TOML fallback
+  keeps the Codex Desktop shared-root guard active, and a reused directory
+  `(dev, ino)` can no longer inherit a deleted project's identity; explicit
+  binds, renames, moves and content anchors remain intact.
+- **Planner / Executor launcher agreement.** Planner `launch_supported` now
+  mirrors the launcher availability used by execution.
 
 ### Compatibility
 

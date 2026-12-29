@@ -3,15 +3,12 @@
 > sessionFlow 将分散在本机的 Agent 历史编译成下一个 Agent 真正需要的上下文。
 > 本路线图按**用户可安装、可使用、可维护**的主线组织，不再以内部工程阶段编号为主线。
 
-**当前正式发布版本（可直接安装）：** Core `v1.9.0` / Plugin `v1.5.0` /
-Bridge schema `1`。仓库内安装命令固定指向不可变的 `v1.9.0` tag。兼容矩阵见
+**当前正式发布版本（可直接安装）：** Core `v1.10.0` / Plugin `v1.5.0` /
+Bridge schema `1`。仓库内安装命令固定指向不可变的 `v1.10.0` tag。兼容矩阵见
 [维护指南](MAINTENANCE.md)，每项声明的证据边界见
-[权威验证矩阵](verification-matrix.md)。
-
-**已准备的发布候选（尚未发布）：** Core `v1.10.0` / Plugin `v1.5.0` /
-Bridge schema `1`。该候选仅在本地准备供审核，尚未打 tag、发布或部署到任何真实
-桌面宿主。桌面接入行为只在隔离环境通过确定性测试与合成 provider 历史验证。真实
-宿主消费统一为 `NOT VERIFIED — REAL PROVIDER EXECUTION PROHIBITED`。
+[权威验证矩阵](verification-matrix.md)。桌面接入行为只在隔离环境通过确定性测试与
+合成 provider 历史验证；真实宿主消费统一为
+`NOT VERIFIED — REAL PROVIDER EXECUTION PROHIBITED`。`v1.9.0` 仍为上一正式版本。
 
 历史工程阶段记录已归档：
 [旧版 Continuity Engine 路线图](archive/roadmap-legacy-continuity-engine.zh-CN.md)
