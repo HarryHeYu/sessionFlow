@@ -616,3 +616,26 @@ def test_workbuddy_c4_cli_integrate_roundtrip(r43, capsys):
                "--home", str(r43["home"]), "--json"])
     assert rc == 0
     assert json.loads(capsys.readouterr().out)["status"] == "removed"
+
+def test_py310_toml_fallback_parses_valid_strings_with_comments():
+    """The fallback parser must not silently drop a valid shared-root config
+    (which would disable the bind guard on Python 3.10)."""
+    parse = pid._read_projectless_workspace_root
+    bs = chr(92)
+    root = "C:" + bs + "Users" + bs + "Me" + bs + "Work Space"
+    escaped = root.replace(bs, bs + bs)
+    assert parse(
+        "[desktop] # desktop table\n"
+        'projectlessWorkspaceRoot = "' + escaped + '" # root\n'
+    ) == root
+    assert parse(
+        "[desktop]\n"
+        "projectlessWorkspaceRoot = '" + root + "' # literal\n"
+    ) == root
+    quoted = "C:" + bs + "Users" + bs + 'O' + bs + '"Quoted"'
+    encoded = (quoted.replace(bs, bs + bs)
+               .replace('"', bs + '"'))
+    assert parse(
+        '[desktop]\nprojectlessWorkspaceRoot = "' + encoded + '"\n'
+    ) == quoted
+    assert parse('[desktop]\nprojectlessWorkspaceRoot = "C:/Work" junk\n') is None

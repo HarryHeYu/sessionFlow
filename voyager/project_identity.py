@@ -106,35 +106,127 @@ def _path_same_or_under(path_norm: str, root_norm: str) -> bool:
     return a == b or a.startswith(b + "/")
 
 
+def _strip_toml_comment(line: str) -> str:
+    """Drop a ``#`` comment that is outside a basic or literal string."""
+    quote = None
+    escaped = False
+    for i, ch in enumerate(line):
+        if quote == '"':
+            if escaped:
+                escaped = False
+            elif ch == "\\":
+                escaped = True
+            elif ch == '"':
+                quote = None
+        elif quote == "'":
+            if ch == "'":
+                quote = None
+        elif ch in ("'", '"'):
+            quote = ch
+        elif ch == "#":
+            return line[:i]
+    return line
+
+
+def _decode_toml_basic_string(token: str) -> Optional[str]:
+    """Decode one single-line TOML basic string (quotes included)."""
+    if len(token) < 2 or token[0] != '"' or token[-1] != '"':
+        return None
+    body = token[1:-1]
+    out = []
+    i = 0
+    simple = {"b": "\b", "t": "\t", "n": "\n", "f": "\f",
+              "r": "\r", '"': '"', "\\": "\\"}
+    while i < len(body):
+        ch = body[i]
+        if ch != "\\":
+            out.append(ch)
+            i += 1
+            continue
+        i += 1
+        if i >= len(body):
+            return None
+        esc = body[i]
+        i += 1
+        if esc in simple:
+            out.append(simple[esc])
+            continue
+        if esc in ("u", "U"):
+            width = 4 if esc == "u" else 8
+            digits = body[i:i + width]
+            if len(digits) != width:
+                return None
+            try:
+                code = int(digits, 16)
+            except ValueError:
+                return None
+            if code > 0x10FFFF or 0xD800 <= code <= 0xDFFF:
+                return None
+            out.append(chr(code))
+            i += width
+            continue
+        return None
+    return "".join(out)
+
+
+def _parse_toml_string_value(value: str) -> Optional[str]:
+    """Parse one quoted TOML string value (trailing comment allowed)."""
+    value = value.strip()
+    if not value:
+        return None
+    if value.startswith('"'):
+        i = 1
+        escaped = False
+        while i < len(value):
+            ch = value[i]
+            if escaped:
+                escaped = False
+            elif ch == "\\":
+                escaped = True
+            elif ch == '"':
+                token = value[:i + 1]
+                rest = value[i + 1:].strip()
+                if rest and not rest.startswith("#"):
+                    return None
+                return _decode_toml_basic_string(token)
+            i += 1
+        return None
+    if value.startswith("'"):
+        end = value.find("'", 1)
+        if end < 0:
+            return None
+        rest = value[end + 1:].strip()
+        if rest and not rest.startswith("#"):
+            return None
+        return value[1:end]
+    return None
+
+
 def _read_projectless_workspace_root(text: str) -> Optional[str]:
     """Minimal fallback for ``[desktop].projectlessWorkspaceRoot`` (Python 3.10).
 
     The core install has no TOML dependency, so a full parser is not available
     before 3.11.  Codex Desktop writes this single quoted string under
     ``[desktop]``; parse only that key and leave every other table untouched.
+    Basic/literal strings, common TOML escapes and trailing comments are
+    handled so a valid config never silently disables the shared-root guard.
     """
     section = ""
     for raw_line in text.splitlines():
-        line = raw_line.strip()
-        if not line or line.startswith("#"):
+        line = _strip_toml_comment(raw_line).strip()
+        if not line:
             continue
         if line.startswith("[") and line.endswith("]"):
             section = line[1:-1].strip()
             continue
-        if section != "desktop" or "=" not in line:
+        if "=" not in line:
             continue
         key, _, value = line.partition("=")
-        if key.strip() != "projectlessWorkspaceRoot":
+        key_name = key.strip()
+        if not ((section == "desktop" and key_name == "projectlessWorkspaceRoot")
+                or (section == "" and key_name == "desktop.projectlessWorkspaceRoot")):
             continue
-        value = value.strip()
-        if value.startswith('"'):
-            try:
-                parsed = json.loads(value)
-            except ValueError:
-                return None
-            return parsed if isinstance(parsed, str) else None
-        if value.startswith("'") and value.endswith("'") and len(value) >= 2:
-            return value[1:-1]
+        return _parse_toml_string_value(value)
     return None
 
 
@@ -579,6 +671,42 @@ def claim_legacy_thread(store: Any, tid: str, recorded_repo_root: Optional[str],
         return None
 
 
+def _inode_anchor_confirms(anchors: Dict[str, Any], *, path: Optional[str],
+                           dev: Optional[int], ino: Optional[int],
+                           root_commit: Optional[str],
+                           fp_hash: Optional[str],
+                           bound_by: Optional[str] = None) -> bool:
+    """Whether an inode-matching alias still explains ``anchors``.
+
+    Filesystems reuse inode numbers after deletion (ext4/tmpfs reuse them
+    immediately), so a live ``(dev, ino)`` match alone must not let a new
+    directory inherit a deleted project's identity.  Accept when the recorded
+    path still resolves to the same inode (Junction / case alias), when the
+    user explicitly bound/confirmed the location, or when content evidence
+    agrees: the same Git root commit for repositories, or the same non-empty
+    structure fingerprint for plain directories.  An empty auto-anchored
+    directory has no fingerprint, so its old inode can never justify adopting
+    a different empty directory as a relocation.
+    """
+    if path:
+        try:
+            st = os.stat(path)
+        except OSError:
+            st = None
+        if st is not None and os.path.isdir(path):
+            same_ino = _i64(st.st_ino) == _i64(ino)
+            same_dev = dev is None or _i64(st.st_dev) == _i64(dev)
+            if same_ino and same_dev:
+                return True
+    if bound_by in ("explicit", "confirmed"):
+        return True
+    if anchors.get("is_git") or root_commit:
+        return bool(anchors.get("root_commit") and root_commit
+                    and anchors["root_commit"] == root_commit)
+    return bool(anchors.get("fp_hash") and fp_hash
+                and anchors["fp_hash"] == fp_hash)
+
+
 def _project_ids_owning_inode(con: sqlite3.Connection,
                               anchors: Dict[str, Any]) -> List[str]:
     """Projects already anchored to this directory's inode.
@@ -586,14 +714,22 @@ def _project_ids_owning_inode(con: sqlite3.Connection,
     Only meaningful while the caller holds the write lock (it is about to
     create a project if the list is empty): otherwise two first-time writers
     could each create one, and the directory would be ambiguous forever after.
+    An inode that only collides because the filesystem reused it is rejected
+    by :func:`_inode_anchor_confirms`.
     """
     if anchors["ino"] is None:
         return []
     rows = con.execute(
-        "SELECT DISTINCT project_id FROM project_aliases "
-        "WHERE active=1 AND dev=? AND ino=?",
+        "SELECT project_id, path, dev, ino, root_commit, fp_hash, bound_by "
+        "FROM project_aliases WHERE active=1 AND dev=? AND ino=?",
         (anchors["dev"], anchors["ino"])).fetchall()
-    return sorted({r[0] for r in rows})
+    owners = set()
+    for r in rows:
+        if _inode_anchor_confirms(
+                anchors, path=r[1], dev=r[2], ino=r[3],
+                root_commit=r[4], fp_hash=r[5], bound_by=r[6]):
+            owners.add(r[0])
+    return sorted(owners)
 
 
 def anchor_thread_creation(con: sqlite3.Connection, tid: str,
@@ -712,13 +848,24 @@ def resolve_project(store: Any, cwd: str, *,
         return out
 
     # Tier 2 (A): physical working-tree inode anchor (rename / Junction / case).
+    # A reused inode after deletion is not identity: require the recorded path
+    # or matching content evidence (see _inode_anchor_confirms).
     if anchors["ino"] is not None:
         try:
             rows = store.q(
-                "SELECT DISTINCT project_id FROM project_aliases "
-                "WHERE active=1 AND dev=? AND ino=?",
+                "SELECT project_id, path, dev, ino, root_commit, fp_hash, bound_by "
+                "FROM project_aliases WHERE active=1 AND dev=? AND ino=?",
                 (anchors["dev"], anchors["ino"]))
-            ino_pids = sorted({r["project_id"] for r in rows})
+            confirmed = {}
+            for r in rows:
+                pid_r = r["project_id"]
+                confirmed.setdefault(pid_r, False)
+                if _inode_anchor_confirms(
+                        anchors, path=r["path"], dev=r["dev"], ino=r["ino"],
+                        root_commit=r["root_commit"], fp_hash=r["fp_hash"],
+                        bound_by=r["bound_by"]):
+                    confirmed[pid_r] = True
+            ino_pids = sorted(pid_r for pid_r, ok in confirmed.items() if ok)
         except Exception:
             ino_pids = []
         if len(ino_pids) == 1:

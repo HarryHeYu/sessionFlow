@@ -139,6 +139,50 @@ def test_an_unbound_provider_directory_stays_out_of_the_project(world):
     assert "cx-chatgpt-1-ev-001" not in text_of(nxt)
 
 
+def test_reused_inode_does_not_inherit_a_deleted_projects_identity(world):
+    """Filesystems reuse inode numbers after deletion.  Even if a new empty
+    directory happens to get the old directory's (dev, ino), the stale alias
+    must not adopt it as a relocation."""
+    _enabled(world)
+    first = world["iso"] / "inode-first"
+    first.mkdir()
+    start("codex", "cx-i1", first, w=world)
+    s = _open(world)
+    try:
+        stale = s.thread_get(default_thread(world))["project_id"]
+    finally:
+        s.close()
+    shutil.rmtree(first)
+
+    second = world["iso"] / "inode-second"
+    second.mkdir()
+    anchors = pid.collect_anchors(str(second))
+    s = _open(world)
+    try:
+        s.con.execute(
+            "UPDATE project_aliases SET dev=?, ino=? WHERE project_id=?",
+            (anchors["dev"], anchors["ino"], stale))
+        s.con.commit()
+    finally:
+        s.close()
+
+    out = start("codex", "cx-i2", second, w=world)
+    info = out["continuity_info"]
+    assert info["recommended_action"] != "confirm_relocation", out
+    assert "project_relocation_needs_confirmation" not in str(out)
+    s = _open(world)
+    try:
+        new_tid = [r["id"] for r in s.q(
+            "SELECT id FROM threads WHERE origin='project' AND status='active'")]
+        assert len(new_tid) == 2, new_tid
+        fresh = {r["project_id"] for r in s.q(
+            "SELECT DISTINCT project_id FROM threads WHERE origin='project' "
+            "AND status='active'")}
+        assert stale in fresh and len(fresh) == 2, fresh
+    finally:
+        s.close()
+
+
 def test_empty_directory_is_never_taken_for_a_moved_project(world):
     """Every empty non-Git directory has the same fingerprint.  A folder that
     was anchored while empty and is gone today must not make the next new,

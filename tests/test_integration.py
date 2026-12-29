@@ -353,8 +353,13 @@ command = "another"
         assert "[mcp_servers.google]" in content
         assert "[mcp_servers.another]" in content
     
-    def test_claude_preserves_other_servers(self, claude_home):
+    def test_claude_preserves_other_servers(self, claude_home, monkeypatch):
         """Remove only Voyager entry, keeps all other MCP servers."""
+        # The fixture points HOME at this isolated profile, so without an
+        # explicit override `_is_real_home` would shell out to `claude mcp
+        # add`.  The deterministic PATH stub exits 0 without writing anything,
+        # hiding the config-preservation contract under test.
+        monkeypatch.setattr("voyager.skill._is_real_home", lambda home: False)
         # Start with multiple servers
         mcp_file = claude_home / ".claude/mcp.json"
         config = {
@@ -405,6 +410,7 @@ class TestMalformedConfigHandling:
     
     def test_claude_malformed_json_refused_safely(self, tmp_path, monkeypatch):
         """Corrupt JSON file shouldn't cause crashes."""
+        monkeypatch.setattr("voyager.skill._is_real_home", lambda home: False)
         h = tmp_path / "home"
         claude_dir = h / ".claude"
         claude_dir.mkdir(parents=True, exist_ok=True)
