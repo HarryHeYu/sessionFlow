@@ -92,6 +92,52 @@ _SHARED_BIND_ROOT_NAMES = _PROVIDER_STATE_DIR_NAMES | frozenset((
 ))
 
 
+def _normalized_path_parts(value: str) -> List[str]:
+    """Split on both separators so Windows- and POSIX-shaped paths classify alike."""
+    return [x for x in str(value).replace("\\", "/").split("/") if x]
+
+
+def _path_same_or_under(path_norm: str, root_norm: str) -> bool:
+    """Compare two normalized paths regardless of platform separator."""
+    a = path_norm.replace("\\", "/").rstrip("/")
+    b = root_norm.replace("\\", "/").rstrip("/")
+    if not b:
+        return a.startswith("/")
+    return a == b or a.startswith(b + "/")
+
+
+def _read_projectless_workspace_root(text: str) -> Optional[str]:
+    """Minimal fallback for ``[desktop].projectlessWorkspaceRoot`` (Python 3.10).
+
+    The core install has no TOML dependency, so a full parser is not available
+    before 3.11.  Codex Desktop writes this single quoted string under
+    ``[desktop]``; parse only that key and leave every other table untouched.
+    """
+    section = ""
+    for raw_line in text.splitlines():
+        line = raw_line.strip()
+        if not line or line.startswith("#"):
+            continue
+        if line.startswith("[") and line.endswith("]"):
+            section = line[1:-1].strip()
+            continue
+        if section != "desktop" or "=" not in line:
+            continue
+        key, _, value = line.partition("=")
+        if key.strip() != "projectlessWorkspaceRoot":
+            continue
+        value = value.strip()
+        if value.startswith('"'):
+            try:
+                parsed = json.loads(value)
+            except ValueError:
+                return None
+            return parsed if isinstance(parsed, str) else None
+        if value.startswith("'") and value.endswith("'") and len(value) >= 2:
+            return value[1:-1]
+    return None
+
+
 def codex_desktop_workspace_root(home: Optional[Path] = None) -> Optional[Path]:
     """Read ``[desktop].projectlessWorkspaceRoot`` from ``~/.codex/config.toml``.
 
@@ -102,11 +148,18 @@ def codex_desktop_workspace_root(home: Optional[Path] = None) -> Optional[Path]:
     try:
         import tomllib
     except ImportError:  # pragma: no cover - Python < 3.11
-        return None
+        try:
+            import tomli as tomllib  # type: ignore[no-redef]
+        except ImportError:
+            tomllib = None  # type: ignore[assignment]
     cfg = (home or Path.home()) / ".codex" / "config.toml"
     try:
-        data = tomllib.loads(cfg.read_text(encoding="utf-8"))
-        val = (data.get("desktop") or {}).get("projectlessWorkspaceRoot")
+        text = cfg.read_text(encoding="utf-8")
+        if tomllib is not None:
+            data = tomllib.loads(text)
+            val = (data.get("desktop") or {}).get("projectlessWorkspaceRoot")
+        else:
+            val = _read_projectless_workspace_root(text)
         if isinstance(val, str) and val.strip():
             return Path(val).expanduser().absolute()
     except Exception:
@@ -129,7 +182,7 @@ def validate_bindable_path(path: str, *, home: Optional[Path] = None) -> None:
         raise ValueError("directory_not_anchored")
     p = Path(raw).expanduser().absolute()
     norm = os.path.normcase(os.path.realpath(str(p)))
-    parts = [x for x in norm.replace("/", "\\").split("\\") if x]
+    parts = _normalized_path_parts(norm)
     lowered = [x.lower() for x in parts]
     if not parts or (len(parts) == 1 and lowered[0].endswith(":")):
         raise ValueError("shared_provider_directory: filesystem root cannot be bound")
@@ -152,7 +205,7 @@ def validate_bindable_path(path: str, *, home: Optional[Path] = None) -> None:
             rn = os.path.normcase(os.path.realpath(str(root)))
         except OSError:
             rn = os.path.normcase(str(root))
-        if norm == rn or rn.startswith(norm + "\\"):
+        if _path_same_or_under(rn, norm):
             raise ValueError(
                 "shared_provider_directory: %s is Codex Desktop's shared workspace "
                 "root; bind a specific chat workspace directory under it" % raw)
@@ -1028,7 +1081,7 @@ def default_thread_eligibility(cwd: str, anchors: Dict[str, Any]) -> tuple:
         _drive, tail = os.path.splitdrive(p)
         if not tail.strip("\\/"):
             return False, "filesystem_root"
-        parts = [x for x in tail.strip("\\/").split("\\") if x]
+        parts = _normalized_path_parts(tail)
         lowered = [x.lower() for x in parts]
         try:
             home = os.path.normcase(os.path.realpath(str(Path.home())))
@@ -1045,7 +1098,7 @@ def default_thread_eligibility(cwd: str, anchors: Dict[str, Any]) -> tuple:
             tmp = os.environ.get(env)
             if tmp:
                 t = os.path.normcase(os.path.realpath(tmp)).rstrip("\\/")
-                if p == t or p.startswith(t + "\\"):
+                if _path_same_or_under(p, t):
                     return False, "temporary_directory"
     return True, "eligible"
 

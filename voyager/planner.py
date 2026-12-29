@@ -491,8 +491,9 @@ def _launch_argv_preview(request: PlanRequest, action: str,
         return ("<transcript-writer>", target) if target else ()
     if not target:
         return ()
-    from .continuity import bundle_command
-    argv = bundle_command(target, Path(request.output or "<continuation-bundle>"))
+    from .target_delivery import preview_launch_argv
+    argv = preview_launch_argv(
+        target, Path(request.output or "<continuation-bundle>"))
     return tuple(argv or ())
 
 

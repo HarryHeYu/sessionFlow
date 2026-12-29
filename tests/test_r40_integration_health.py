@@ -192,6 +192,9 @@ def test_antigravity_legacy_hook_file_detected_by_status_row_and_chain(tmp_path)
     home = tmp_path / "home"
     cfg = home / ".gemini" / "config" / "hooks.json"
     cfg.parent.mkdir(parents=True)
+    # Provider data dir is the deterministic "installed" signal; otherwise the
+    # chain depends on a host agy binary being on PATH.
+    (home / ".gemini" / "antigravity").mkdir(parents=True)
     cfg.write_text(json.dumps({
         "voyager-continuity": {"PreInvocation": [
             {"type": "command",

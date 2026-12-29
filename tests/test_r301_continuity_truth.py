@@ -258,6 +258,41 @@ def test_c2_plan_and_execution_choose_the_same_action(
         assert tuple(plan["launch_argv_preview"]) == tuple(result["argv"])
 
 
+def test_c2_no_launcher_plan_and_execution_agree(tmp_path, monkeypatch,
+                                                 capsys):
+    """With no verified launcher and no installed hook, the planner must not
+    promise a launch the executor cannot perform.  The bundle and pending row
+    are still prepared; the honest exit code is 1."""
+    from voyager import target_delivery as td
+
+    def _no_launchers():
+        monkeypatch.setattr(td, "find_launcher", lambda profile: None)
+        monkeypatch.setattr(td.shutil, "which", lambda name, *a, **k: None)
+
+    pdb, ptid, phome = _world(tmp_path / "nolaunch" / "plan", [CODEX_VSCODE])
+    _home(monkeypatch, phome)
+    _no_launchers()
+    prc, plan = _run_json(_argv(pdb, ptid, ["switch", "codex"], plan=True), capsys)
+    assert prc == 0, plan
+    assert plan["effective_action"] == "bundle"
+    assert plan["launch_supported"] is False
+    assert plan["launch_argv_preview"] == []
+
+    edb, etid, ehome = _world(tmp_path / "nolaunch" / "exec", [CODEX_VSCODE])
+    _home(monkeypatch, ehome)
+    _no_launchers()
+    erc, result = _run_json(_argv(edb, etid, ["switch", "codex"], plan=False),
+                            capsys)
+    assert erc == 1, result
+    assert result["effective_action"] == "bundle"
+    assert result["launch_supported"] is False
+    assert result["argv"] is None
+    assert result["delivery_strategy"] == "hook_requires_install"
+    assert Path(result["context_path"]).is_file()
+    assert result["pending_recorded"] is True
+
+
+
 def test_c3_a_refused_transcript_has_nothing_to_launch(tmp_path, monkeypatch,
                                                        capsys):
     """The launch preview used to show `<transcript-writer> dsh` for a target

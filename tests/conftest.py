@@ -73,6 +73,29 @@ def _no_sync_by_default(monkeypatch):
     Phase 1b freshness tests opt out explicitly via monkeypatch.delenv."""
     monkeypatch.setenv("VOYAGER_NO_SYNC", "1")
 
+@pytest.fixture(autouse=True)
+def _deterministic_launchers(tmp_path_factory, monkeypatch):
+    """Put no-op target launcher stubs on PATH for every test.
+
+    Target delivery discovers launchers with ``shutil.which``.  Without this,
+    tests that exercise bundle/switch/pending behaviour would pass only on a
+    developer machine where real Claude/Codex/Grok/... CLIs happen to be
+    installed, and fail on a clean CI runner (or, worse, exercise a real
+    launcher).  Tests that need the *missing*-launcher path explicitly patch
+    ``target_delivery.find_launcher`` / ``shutil.which`` to ``None``.
+    """
+    bin_dir = tmp_path_factory.mktemp("fake-launchers")
+    for name in ("claude", "codex", "grok", "agy", "opencode", "dsh"):
+        if os.name == "nt":
+            (bin_dir / (name + ".exe")).write_bytes(b"")
+        else:
+            stub = bin_dir / name
+            stub.write_text("#!/bin/sh\nexit 0\n", encoding="utf-8")
+            stub.chmod(0o755)
+    old_path = os.environ.get("PATH", "")
+    monkeypatch.setenv("PATH", str(bin_dir) + os.pathsep + old_path)
+
+
 FIXTURES = Path(__file__).parent / "fixtures"
 
 # module-level path globals an adapter may expose for discovery; the isolation

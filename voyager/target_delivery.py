@@ -299,6 +299,63 @@ def build_launch_argv(
     return None
 
 
+def preview_launch_argv(
+    provider: str,
+    bundle_path: Path,
+    *,
+    context_text: Optional[str] = None,
+    session_id: Optional[str] = None,
+) -> Optional[List[str]]:
+    """Read-only preview of the launcher argv ``apply_target_delivery`` would use.
+
+    Mirrors the same environment checks (plugin precedence, launcher discovery,
+    Windows batch-shim safety) without writing state or launching anything.  A
+    planner must not claim ``launch_supported`` when the executor will return
+    ``argv=None`` (for example when no verified launcher is installed).
+    """
+    profile = TARGET_PROFILES.get(provider)
+    if not profile:
+        return None
+    if provider == "opencode" and plugin_receiver_installed(provider):
+        return None
+    style = profile.get("argv_style")
+    if not style:
+        return None
+    exe_name = (profile.get("launchers") or [None])[0]
+    real_bin = resolve_real_grok_binary() if provider == "grok" else None
+    if provider == "grok":
+        exe_name = "grok"
+    launcher_found = real_bin or find_launcher(profile) or (
+        exe_name if exe_name and shutil.which(exe_name) else None)
+    if not launcher_found:
+        return None
+    launcher_str = str(real_bin or launcher_found)
+    is_batch_shim = bool(
+        os.name == "nt" and launcher_str.lower().endswith((".cmd", ".bat")))
+    default_bins = {
+        "claude_system_prompt_session_id": "claude",
+        "codex_inline_prompt": "codex",
+        "grok_process_rules_session_id": "grok",
+        "agy_prompt_interactive": "agy",
+        "kiro_cli_chat_prompt": "kiro-cli",
+        "opencode_positional_prompt": "opencode",
+    }
+    argv_exe = (Path(real_bin).name if real_bin
+                else default_bins.get(style, exe_name))
+    argv = build_launch_argv(
+        provider, bundle_path,
+        context_text=None if is_batch_shim else context_text,
+        session_id=session_id,
+        exe_override=argv_exe or provider,
+    )
+    if not argv:
+        return None
+    from .winsubprocess import batch_shim_unsafe
+    if batch_shim_unsafe([launcher_str] + list(argv[1:])):
+        return None
+    return argv
+
+
 def hook_receiver_installed(provider: str, home: Optional[Path] = None) -> bool:
     """Check whether the target's hook config currently registers Voyager's handler.
 

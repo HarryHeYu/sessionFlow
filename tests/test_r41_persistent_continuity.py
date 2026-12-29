@@ -27,28 +27,64 @@ from voyager.startup import startup_continuity
 REPO = "E:/r41synthetic/proj"
 
 
+#: Directory names the product's project-eligibility guard correctly refuses.
+#: GitHub's Windows runner puts pytest's tmp_path under AppData\Local\Temp,
+#: so a fixture that expects an eligible project directory must not live there.
+_ISO_PROTECTED_PARTS = frozenset((
+    "appdata", "windowsapps", "program files", "program files (x86)",
+    "$recycle.bin", "system volume information",
+))
+
+
+def _iso_base(tmp_path: Path) -> Path:
+    lowered = {part.lower() for part in tmp_path.parts}
+    if lowered & _ISO_PROTECTED_PARTS:
+        # Keep the fixture on the same system drive as pytest's tmp_path (so
+        # cross-volume relocation tests still cross volumes to D:) but outside
+        # the protected AppData/Program Files trees.  Public is writable on
+        # Windows and is not a project-eligibility system directory.
+        candidates = []
+        public = os.environ.get("PUBLIC")
+        if public:
+            candidates.append(Path(public))
+        if os.name == "nt":
+            candidates.append(Path("C:/Users/Public"))
+            candidates.append(Path(tmp_path.anchor))
+        for parent in candidates:
+            try:
+                root = parent / f"sf-iso-{os.getpid()}-{time.time_ns()}"
+                root.mkdir(parents=True, exist_ok=False)
+                return root
+            except OSError:
+                continue
+    return tmp_path
+
+
 @pytest.fixture()
 def iso(tmp_path, monkeypatch):
-    home = tmp_path / "home"
+    base = _iso_base(tmp_path)
+    home = base / "home"
     for sub in ("home", "appdata", "localappdata", "tmp", "voyager-home", "logs", "bundles"):
-        (tmp_path / sub).mkdir(parents=True, exist_ok=True)
+        (base / sub).mkdir(parents=True, exist_ok=True)
     monkeypatch.setenv("HOME", str(home))
     monkeypatch.setenv("USERPROFILE", str(home))
     monkeypatch.setenv("HOMEDRIVE", str(home)[:2])
     monkeypatch.setenv("HOMEPATH", str(home)[2:])
-    monkeypatch.setenv("APPDATA", str(tmp_path / "appdata"))
-    monkeypatch.setenv("LOCALAPPDATA", str(tmp_path / "localappdata"))
-    monkeypatch.setenv("TMP", str(tmp_path / "tmp"))
-    monkeypatch.setenv("TEMP", str(tmp_path / "tmp"))
-    monkeypatch.setenv("VOYAGER_HOME", str(tmp_path / "voyager-home"))
-    monkeypatch.setenv("VOYAGER_LOG_DIR", str(tmp_path / "logs"))
-    monkeypatch.setenv("VOYAGER_CONTEXT_DIR", str(tmp_path / "context"))
+    monkeypatch.setenv("APPDATA", str(base / "appdata"))
+    monkeypatch.setenv("LOCALAPPDATA", str(base / "localappdata"))
+    monkeypatch.setenv("TMP", str(base / "tmp"))
+    monkeypatch.setenv("TEMP", str(base / "tmp"))
+    monkeypatch.setenv("VOYAGER_HOME", str(base / "voyager-home"))
+    monkeypatch.setenv("VOYAGER_LOG_DIR", str(base / "logs"))
+    monkeypatch.setenv("VOYAGER_CONTEXT_DIR", str(base / "context"))
     monkeypatch.setenv("VOYAGER_NO_SYNC", "1")
-    monkeypatch.setenv("VOYAGER_DB", str(tmp_path / "voyager.db"))
+    monkeypatch.setenv("VOYAGER_DB", str(base / "voyager.db"))
     monkeypatch.delenv("VOYAGER_PYTHON", raising=False)
     ad_base._git_cache.clear()
-    yield tmp_path
+    yield base
     ad_base._git_cache.clear()
+    if base != tmp_path:
+        shutil.rmtree(base, ignore_errors=True)
 
 
 def _put(s: Store, root: Path, provider: str, native: str, tag: str,
@@ -521,6 +557,14 @@ def test_d_relocate_rename_cross_volume_and_junction(iso):
     r1 = startup_continuity("codex", cwd=str(p1), native_session_id="c1", store=s)
     assert r1.continuity_available and r1.thread_id == tid, (
         f"lost thread after same-volume rename: {r1.attach_status}")
+
+    # The Junction and cross-volume move below use Windows-only primitives
+    # (cmd mklink /J and drive letters).  The same-volume rename above already
+    # covers the cross-platform relocation contract; keep the Windows-specific
+    # coverage on Windows instead of failing on `cmd` elsewhere.
+    if sys.platform != "win32":
+        s.close()
+        return
 
     # D5: Junction pointing at moved project must resolve to same thread, not a new one.
     junc = base / "junction_alpha"
