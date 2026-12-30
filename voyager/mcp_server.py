@@ -259,6 +259,59 @@ def voyager_merge(session_ids: list[str], target: str = "claude", goal: str = ""
 
 
 @mcp.tool()
+def voyager_projects(repo: str = "", provider: str = "", name: str = "",
+                     identity: str = "", limit: int = 50,
+                     offset: int = 0) -> str:
+    """Discover indexed projects across all Agents (read-only).
+
+    Returns a bounded inventory of historically discovered project directories
+    with provider distribution, session counts, last activity, persisted
+    identity status, continuity status and WorkThread summaries.  Never creates
+    a Project or WorkThread, never reads full history text, never delivers
+    context.  Use voyager_thread_show / voyager_context after the user picks a
+    project and (when ambiguous) a thread_id.
+    """
+    from .project_discovery import discover_projects
+    store = Store()
+    try:
+        res = discover_projects(store, repo=repo, provider=provider,
+                                name=name, identity=identity,
+                                limit=limit, offset=offset)
+    finally:
+        store.close()
+    compact = []
+    for p in res["projects"]:
+        compact.append({
+            "name": p["name"],
+            "path": p["path"],
+            "providers": p["providers"],
+            "session_count": p["session_count"],
+            "last_activity": p["last_activity"],
+            "identity_status": p["identity_status"],
+            "project_id": p["project_id"],
+            "candidate_project_ids": p["candidate_project_ids"],
+            "path_exists": p["path_exists"],
+            "continuity_enabled": p["continuity_enabled"],
+            "continuity_status": p["continuity_status"],
+            "thread_count": p["thread_count"],
+            "active_thread_count": p["active_thread_count"],
+            "ambiguous_threads": p["ambiguous_threads"],
+            "threads": [
+                {k: t[k] for k in ("id", "title", "status", "members")}
+                for t in p["threads"][:5]
+            ],
+        })
+    return json.dumps({
+        "total": res["total"],
+        "returned": res["returned"],
+        "limit": res["limit"],
+        "offset": res["offset"],
+        "truncated": res["truncated"],
+        "projects": compact,
+    }, ensure_ascii=False, indent=2, default=str)
+
+
+@mcp.tool()
 def voyager_thread_list(status: str = "active") -> str:
     """List WorkThreads (task-centric groups of sessions that span agents).
     Use when the user refers to a task/thread rather than a single session."""
@@ -389,6 +442,11 @@ def voyager_context(cwd: str = "", provider: str = "",
     from .api import continue_context as api_continue_context
     from .store import default_db_path
     from .auto import get_continuation_context
+    if not (cwd or "").strip() and not (thread_id or "").strip():
+        return ("no cwd or thread_id: pass cwd=<project path> or "
+                "thread_id=<id>; call voyager_projects to discover projects. "
+                "Unscoped automatic continuation is refused so one project's "
+                "context is never delivered to another by accident.")
     store = Store()
 
     if thread_id:
@@ -443,6 +501,9 @@ def voyager_context(cwd: str = "", provider: str = "",
                 head.append("scope_ambiguous: {0} session(s) in this repo were "
                             "excluded, so this is a subset".format(
                                 out.get("excluded_session_count")))
+                if out.get("selected_session_ids"):
+                    head.append("compiled: {0}".format(
+                        ", ".join(out["selected_session_ids"])))
             if out.get("candidate_session_ids"):
                 head.append("candidates: {0}".format(
                     ", ".join(out["candidate_session_ids"])))

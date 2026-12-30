@@ -145,22 +145,51 @@ def build(store, repo: Optional[str] = None) -> Dict[str, Any]:
                         "ON ts.thread_id = t.id GROUP BY t.id "
                         "ORDER BY t.updated_at DESC")
 
+    # R45.1/D: one shared read-only discovery query feeds MCP and Dashboard.
+    # Unlike the old thread-only grouping, historical projects with sessions
+    # but no WorkThread are visible too. No persistent state is written.
+    from . import project_discovery
+    discovered = []
+    offset = 0
+    for _ in range(10):
+        page = project_discovery.discover_projects(
+            store, limit=project_discovery.MAX_LIMIT, offset=offset)
+        discovered.extend(page["projects"])
+        if not page["truncated"]:
+            break
+        offset += page["returned"]
+    thread_by_id = {str(t["id"]): t for t in threads}
     projects: Dict[str, Dict[str, Any]] = {}
-    for t in threads:
-        key = t["repo_root"] or "(unknown repo)"
-        p = projects.setdefault(key, {"repo_root": key, "threads": [],
-                                      "active": 0, "last_activity": 0})
-        p["threads"].append({
-            "id": t["id"], "title": t["title"], "goal": t["goal"],
-            "status": t["status"], "members": t["members"],
-            "updated_at": t["updated_at"],
-        })
-        if t["status"] == "active":
-            p["active"] += 1
-        p["last_activity"] = max(p["last_activity"], t["updated_at"] or 0)
-    for p in projects.values():
-        p["threads"].sort(key=lambda x: -(x["updated_at"] or 0))
-        p["threads"] = p["threads"][:THREADS_PER_PROJECT]
+    for item in discovered:
+        key = item["path"]
+        p = {
+            "repo_root": key,
+            "name": item["name"],
+            "providers": item["providers"],
+            "session_count": item["session_count"],
+            "identity_status": item["identity_status"],
+            "project_id": item["project_id"],
+            "candidate_project_ids": item["candidate_project_ids"],
+            "path_exists": item["path_exists"],
+            "continuity_enabled": item["continuity_enabled"],
+            "continuity_status": item["continuity_status"],
+            "thread_count": item["thread_count"],
+            "ambiguous_threads": item["ambiguous_threads"],
+            "threads": [],
+            "active": 0,
+            "last_activity": item["last_activity"],
+        }
+        for t in item["threads"][:THREADS_PER_PROJECT]:
+            row = thread_by_id.get(t["id"])
+            p["threads"].append({
+                "id": t["id"], "title": t["title"],
+                "goal": row["goal"] if row else None,
+                "status": t["status"], "members": t["members"],
+                "updated_at": t["updated_at"],
+            })
+            if t["status"] == "active":
+                p["active"] += 1
+        projects[key] = p
 
     # the active thread for this repo, else the most recently touched one
     focus = None
@@ -497,6 +526,13 @@ def render_html(data: Dict[str, Any]) -> str:
         a("<div style='margin-bottom:10px'>")
         a("<div><code>%s</code> <span class='pill'>%d active</span></div>"
           % (_e(p["repo_root"]), p["active"]))
+        provs = ", ".join("%s:%s" % (k, v) for k, v in
+                          (p.get("providers") or {}).items())
+        meta = "%s &middot; %s session(s) &middot; identity: %s &middot; continuity: %s" % (
+            _e(p.get("name") or ""), _e(provs),
+            _e(p.get("identity_status") or "historical"),
+            _e(p.get("continuity_status") or "not_authorized"))
+        a("<div class='muted' style='font-size:12px;margin:4px 0'>%s</div>" % meta)
         if p["repo_root"] in ambiguous:
             # More than one active task in this repo.  Say so, and say that
             # nothing here picks one: a list that looks like a default is how a
