@@ -137,12 +137,39 @@ def voyager_search(query: str, limit: int = 10, thread_id: str = "") -> str:
 def voyager_list(platform: str = "", repo: str = "", limit: int = 15) -> str:
     """List indexed sessions, newest first. Optionally filter by platform
     (codex/claude/zcode/dsh/grok/cursor/kiro/antigravity) or a repo/cwd
-    substring."""
+    substring.
+
+    ``repo`` accepts a Windows or POSIX path: a value containing a path
+    separator is matched as an exact canonical project path (same
+    normalization as project discovery: ``E:\\code\\x`` equals ``e:/code/x``
+    and junctions resolve to their target), never as a substring of a sibling
+    project.  A bare token without a separator keeps the substring behavior.
+    """
+    from . import project_identity as pid
     store = Store()
     rows = store.sessions(platform or None)
-    if repo:
-        rows = [r for r in rows if repo.lower() in
-                (r["repo_root"] or r["cwd"] or "").lower().replace("\\", "/")]
+    if repo and repo.strip():
+        raw = repo.strip()
+        needle = raw.replace("\\", "/").lower()
+        exact_key = None
+        if "/" in raw or "\\" in raw:
+            try:
+                exact_key = pid.norm_key(raw)
+            except (OSError, ValueError):
+                exact_key = None
+
+        def _match(r):
+            path = r["repo_root"] or r["cwd"] or ""
+            if exact_key is not None:
+                if not path:
+                    return False
+                try:
+                    return pid.norm_key(path) == exact_key
+                except (OSError, ValueError):
+                    return False
+            return needle in path.replace("\\", "/").lower()
+
+        rows = [r for r in rows if _match(r)]
     out = []
     for r in rows[:limit]:
         out.append(f"[{r['provider']}] {r['native_id']}  "
@@ -313,28 +340,35 @@ def voyager_projects(repo: str = "", provider: str = "", name: str = "",
 
 @mcp.tool()
 def voyager_shared_timeline(thread_id: str, limit: int = 100, offset: int = 0,
+                            cursor: str = "",
                             include_tools: bool = True,
                             include_system: bool = False) -> str:
     """Browse one WorkThread's raw shared history (bounded, read-only).
 
     Returns canonical raw events with Provider, native session id,
     ``logical_event_id``, ``content_version``, provenance and confirmed switch
-    boundaries in stable pages.  Compiled Continuation text, hook injections
-    and summaries are NEVER presented as raw chat (system injections are
-    excluded unless ``include_system=True``).  This tool does not create,
-    attach or modify any Project, WorkThread or membership, and does not send
-    anything to a model.
+    boundaries in stable pages.  Pass the opaque ``next_cursor`` from the
+    previous page as ``cursor`` for consistent paging across tail appends; if
+    history at or before the cursor was inserted/rewritten/deleted the call
+    returns ``stale_cursor`` with ``refresh_required=true`` (restart without a
+    cursor).  ``offset`` is kept for compatibility and is stable only on
+    static history.  Compiled Continuation text, hook injections and summaries
+    are NEVER presented as raw chat (system injections are excluded unless
+    ``include_system=True``).  This tool does not create, attach or modify any
+    Project, WorkThread or membership, and does not send anything to a model.
     """
     from .shared_timeline import build_shared_timeline
     store = Store()
     try:
         res = build_shared_timeline(
-            store, thread_id, limit=limit, offset=offset,
+            store, thread_id, limit=limit, offset=offset, cursor=cursor,
             include_tools=include_tools, include_system=include_system)
     finally:
         store.close()
     if res.get("error"):
-        return res["error"]
+        if str(res.get("error")).startswith("no such WorkThread"):
+            return res["error"]
+        return json.dumps(res, ensure_ascii=False, indent=2, default=str)
     max_chars = 1200
     compact_entries = []
     for e in res["entries"]:

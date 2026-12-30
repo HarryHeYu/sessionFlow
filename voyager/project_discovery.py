@@ -137,8 +137,10 @@ def discover_projects(
     """Return a bounded, stably sorted, strictly read-only project inventory.
 
     ``identity`` filters by identity status (``persisted``, ``historical``,
-    ``ambiguous``, ``path_missing``, ``unknown_path``).  ``repo`` and ``name``
-    are case-insensitive substring filters on display path / display name.
+    ``ambiguous``, ``path_missing``, ``unknown_path``).  ``repo`` is an exact
+    canonical project-path match when it contains a path separator (Windows or
+    POSIX, case-insensitive, junctions resolved), otherwise a case-insensitive
+    substring filter on display path; ``name`` is always a substring filter.
     """
     rows = _load_rows(store)
     now = time.time() if now is None else now
@@ -321,10 +323,17 @@ def discover_projects(
     # Filters
     filtered = []
     for it in items:
-        if repo_q and repo_q not in it["path"].lower() \
-                and repo_q not in it["name"].lower() \
-                and (repo_key is None or it["key"] != repo_key):
-            continue
+        if repo_q:
+            if repo_key is not None:
+                # A value containing a path separator is an explicit project
+                # path: exact canonical match only, so a sibling whose path
+                # merely starts with this one (proj vs proj-zero-touch-test)
+                # is never pulled in, for either slash style.
+                if it["key"] != repo_key:
+                    continue
+            elif repo_q not in it["path"].lower() \
+                    and repo_q not in it["name"].lower():
+                continue
         if name_q and name_q not in it["name"].lower():
             continue
         if provider_q and provider_q not in it["providers"]:

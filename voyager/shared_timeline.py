@@ -24,6 +24,8 @@ Boundaries (deliberate):
 """
 from __future__ import annotations
 
+import base64
+import hashlib
 import json
 from typing import Any, Dict, List, Optional
 
@@ -31,7 +33,6 @@ from .util import event_digest, event_ref
 
 DEFAULT_LIMIT = 100
 MAX_LIMIT = 500
-MAX_TOTAL_ENTRIES = 20000
 
 RAW_CHAT_KINDS = frozenset({"user", "assistant"})
 TOOL_KINDS = frozenset({"tool_call", "tool_result"})
@@ -97,24 +98,111 @@ def _version(kind: Any, content: Any, command: Any, tool_output: Any,
                         tool_call_id, exit_code)
 
 
+def _type_rank(entry_type: str) -> int:
+    return {"switch_boundary": 0, "history_gap": 1,
+            "switch_failed": 2}.get(entry_type, 3)
+
+
+def _sort_key(e: Dict[str, Any]) -> tuple:
+    ts = e.get("ts")
+    seq = e.get("seq")
+    return (
+        float(ts) if ts is not None else -1.0,
+        _type_rank(e["entry_type"]),
+        str(e.get("session_id") or ""),
+        int(seq) if seq is not None else -1,
+        int(e.get("row_id") or 0),
+        str(e["logical_event_id"]),
+    )
+
+
+def _entry_fingerprint(e: Dict[str, Any]) -> str:
+    payload = [e["logical_event_id"], e.get("entry_type"),
+               e.get("session_id"), e.get("seq"), e.get("ts"),
+               e.get("content_version"), e.get("branch"),
+               e.get("availability")]
+    return json.dumps(payload, ensure_ascii=False, sort_keys=True, default=str)
+
+
+def _prefix_hash(entries: List[Dict[str, Any]], upto_key: tuple) -> str:
+    h = hashlib.sha256()
+    for e in entries:
+        if _sort_key(e) > upto_key:
+            break
+        h.update(_entry_fingerprint(e).encode("utf-8"))
+        h.update(b"\n")
+    return h.hexdigest()
+
+
+def _encode_cursor(after_key: tuple, prefix_hash: str) -> str:
+    raw = json.dumps({"v": 1, "k": list(after_key), "h": prefix_hash},
+                     separators=(",", ":"), ensure_ascii=True)
+    return base64.urlsafe_b64encode(raw.encode("utf-8")).decode("ascii")
+
+
+def _decode_cursor(token: str) -> Optional[tuple]:
+    if not isinstance(token, str) or not token.strip():
+        return None
+    try:
+        pad = "=" * (-len(token) % 4)
+        raw = base64.urlsafe_b64decode(token + pad).decode("utf-8")
+        obj = json.loads(raw)
+        if not isinstance(obj, dict) or obj.get("v") != 1:
+            return None
+        k = obj.get("k")
+        h = obj.get("h")
+        if not isinstance(k, list) or len(k) != 6:
+            return None
+        if not isinstance(h, str) or len(h) != 64:
+            return None
+        key = (float(k[0]), int(k[1]), str(k[2]), int(k[3]),
+               int(k[4]), str(k[5]))
+        return key, h
+    except (TypeError, ValueError, KeyError):
+        return None
+
+
 def build_shared_timeline(
     store: Any,
     thread_id: str,
     *,
     limit: int = DEFAULT_LIMIT,
     offset: int = 0,
+    cursor: str = "",
     include_tools: bool = True,
     include_system: bool = True,
 ) -> Dict[str, Any]:
-    """Return one WorkThread's bounded, stably ordered raw history projection."""
+    """Return one WorkThread's bounded, stably ordered raw history projection.
+
+    Pagination contracts:
+
+    * ``cursor`` (opaque token from ``next_cursor``) is consistent for a
+      growing tail: appends after the cursor keep the prefix hash unchanged and
+      the next page continues with no duplicate or gap.
+    * If history at or before the cursor is inserted, rewritten, deleted or
+      re-indexed with different content/timestamps, the call returns
+      ``error="stale_cursor"`` with ``stale=True`` / ``refresh_required=True``
+      instead of silently serving a shifted page.
+    * ``offset`` remains supported for compatibility but has no cross-call
+      consistency guarantee on a concurrently changing thread.
+    * Every currently indexed event is reachable by bounded pages; nothing is
+      truncated at a fixed total, and each page is capped at ``MAX_LIMIT``.
+    """
     thread = store.thread_get(thread_id)
     if thread is None:
         return {"error": "no such WorkThread: %s" % thread_id}
 
     limit = _clamp(limit, DEFAULT_LIMIT, MAX_LIMIT)
-    offset = _clamp(offset, 0, MAX_TOTAL_ENTRIES)
     if limit == 0:
         limit = DEFAULT_LIMIT
+    try:
+        offset_n = max(0, int(offset))
+    except (TypeError, ValueError):
+        offset_n = 0
+    cursor = cursor.strip() if isinstance(cursor, str) else ""
+    if cursor and offset_n:
+        return {"error": "invalid_request", "thread_id": thread_id,
+                "message": "cursor and offset are mutually exclusive"}
 
     switches = _confirmed_switches(store, thread_id)
     failures = _failed_switches(store, thread_id)
@@ -301,23 +389,42 @@ def build_shared_timeline(
 
     # Deterministic presentation order: thread order, then per-session seq/row,
     # with boundary/gap markers anchored at their session's first position.
-    entries.sort(key=lambda e: (
-        e.get("ts") if e.get("ts") is not None else -1.0,
-        0 if e["entry_type"] == "switch_boundary" else
-        1 if e["entry_type"] == "history_gap" else
-        2 if e["entry_type"] == "switch_failed" else 3,
-        e.get("session_id") or "",
-        e.get("seq") if e.get("seq") is not None else -1,
-        e.get("row_id") or 0,
-        e["logical_event_id"],
-    ))
+    entries.sort(key=_sort_key)
 
     total = len(entries)
-    capped = total > MAX_TOTAL_ENTRIES
-    if capped:
-        entries = entries[:MAX_TOTAL_ENTRIES]
-        total = len(entries)
-    page = entries[offset:offset + limit]
+    offset_out = offset_n
+    if cursor:
+        parsed = _decode_cursor(cursor)
+        if parsed is None:
+            return {
+                "error": "invalid_cursor",
+                "thread_id": thread_id,
+                "message": "cursor is not a valid pagination token; "
+                           "restart without a cursor",
+            }
+        after_key, want_hash = parsed
+        if _prefix_hash(entries, after_key) != want_hash:
+            return {
+                "error": "stale_cursor",
+                "stale": True,
+                "refresh_required": True,
+                "thread_id": thread_id,
+                "total": total,
+                "message": "history changed before this cursor "
+                           "(insert, rewrite, delete or re-index); "
+                           "restart without a cursor",
+            }
+        remaining = [e for e in entries if _sort_key(e) > after_key]
+        page = remaining[:limit]
+        has_more = len(remaining) > limit
+        offset_out = None
+    else:
+        page = entries[offset_n:offset_n + limit]
+        has_more = offset_n + len(page) < total
+    next_cursor = None
+    if has_more and page:
+        last_key = _sort_key(page[-1])
+        next_cursor = _encode_cursor(last_key, _prefix_hash(entries, last_key))
     return {
         "thread_id": thread_id,
         "title": thread["title"],
@@ -327,9 +434,12 @@ def build_shared_timeline(
         "total": total,
         "returned": len(page),
         "limit": limit,
-        "offset": offset,
-        "truncated": capped or (offset + len(page) < total),
-        "entries_capped": capped,
+        "offset": offset_out,
+        "cursor": cursor or None,
+        "next_cursor": next_cursor,
+        "has_more": has_more,
+        "truncated": has_more,
+        "entries_capped": False,
         "session_count": len(sessions),
         "sessions": sessions,
         "switches": switches,
@@ -341,5 +451,9 @@ def build_shared_timeline(
             "presentation_order": "session attach order + seq; NOT a causality claim",
             "raw_chat": "only entry_type=raw_event with is_raw_chat=true",
             "continuation_included": False,
+            "pagination": "cursor is stable for tail append and returns "
+                          "stale_cursor/refresh_required when history at or "
+                          "before the cursor changes; offset is kept for "
+                          "compatibility but is only stable on static history",
         },
     }
