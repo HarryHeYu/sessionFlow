@@ -738,7 +738,8 @@ def test_provenance_names_the_canonical_table(store, story_thread):
     """O3 §18: every event names where its fact lives."""
     tid, _ = story_thread
     tl = timeline.build_thread_timeline(store, tid)
-    known = {"threads", "thread_sessions", "thread_pending", "checkpoints",
+    known = {"threads", "thread_sessions", "thread_pending",
+             "thread_pending_sessions", "checkpoints",
              "thread_events", "sessions:source_state"}
     for e in tl["events"]:
         assert e["source"] in known, e["id"]

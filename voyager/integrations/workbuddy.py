@@ -49,24 +49,27 @@ SKILL_BODY = """本 Skill 由 `voyager integrate install workbuddy` 托管，仅
 不读写 WorkBuddy 私有数据库，不注入宿主 UI。WorkBuddy Desktop 没有公开的
 session-start hook，因此本接入是 **MCP-assisted**，不是 zero-touch。
 
-严格区分五个动作：项目发现（voyager_projects）、显式历史查询
-（voyager_search / voyager_list / voyager_show / voyager_thread_show）、
-接续预览与上下文编译（voyager_context，只读）、自动上下文交付
-（宿主未验证，不宣称）、新会话关联（voyager_thread_attach，仅显式
-session id）。
+严格区分五个动作：项目发现（voyager_projects）、只读历史浏览
+（voyager_list / voyager_show / voyager_search / voyager_thread_show /
+voyager_shared_timeline）、接续预览与上下文编译（voyager_context，只读）、
+自动上下文交付（宿主未验证，不宣称）、会话成员修改（voyager_thread_attach，
+仅唯一确认的 session id）。共享历史（原始事件）与 Continuation（编译上下文）
+必须分开；不得把摘要、系统注入文本或 Continuation 当成原始聊天。
 
-当用户想“看看有哪些历史项目”“按 Agent / 项目名 / 路径筛选”“浏览某个项目的
-历史会话”“查看候选 WorkThread”时：
-1. 调用 `voyager_projects`（可传 repo / provider / name / identity / limit /
-   offset），展示项目路径、Provider 分布、会话数量、最近活动、身份状态与
-   WorkThread 数量；这是只读发现，不创建 Project 或 WorkThread，不自动授权，
-   不返回历史正文，不自动注入所有项目上下文。
-2. 用户选定项目后再用 `voyager_list(repo=<路径片段>)`、
-   `voyager_search(...)`、`voyager_thread_show(thread_id=...)` 浏览历史与候选
-   线程；同一项目存在多个 active WorkThread 时必须让用户显式选择，不猜测。
-3. 用户明确选择任务后，用 `voyager_context(thread_id=<id>)` 取得接续上下文；
-   若仍在当前项目继续，可传 `voyager_context(cwd=<项目路径>, thread_id=<id>)`。
-   不要一次把多个项目历史注入对话。
+当用户想“看看当前项目在其他 Agent 里有哪些历史聊天”“查看某个共享会话的
+完整原始历史”“选择接续哪段历史”时：
+1. 调用 `voyager_projects(repo=...)` 发现项目，展示路径、Provider 分布、
+   会话数量、身份状态与 WorkThread 数量；只读，不创建 Project 或 WorkThread。
+2. 用 `voyager_list(platform=..., repo=...)` 列出各 Agent 的独立原生会话，
+   用 `voyager_show(session_id=...)` 按需浏览单个原始聊天；不要默认把同一
+   项目全部会话当作一个聊天。
+3. 用 `voyager_thread_list` / `voyager_thread_show` 查看已有 WorkThread；
+   用 `voyager_shared_timeline(thread_id=..., limit=..., offset=...)` 分页浏览
+   跨 Provider 原始消息、切换边界、事件来源与内容版本；`parallel` 分支只表示
+   确定性展示顺序，不声称真实因果。若缺失、压缩或不可读，明确标注，不伪造。
+4. 用户明确选择某个历史聊天或共享会话后，才创建/选择 WorkThread 并调用
+   `voyager_context(thread_id=<id>)` 取得接续上下文；不要把多个项目或多个
+   未授权会话历史一次注入对话。
 
 当用户表达“继续/接续/接着上次/继续既有工作”等已知 cwd 意图时：
 1. 调用 `voyager_context(cwd=<当前工作目录>)` 一次，取得编译好的
@@ -74,19 +77,20 @@ session id）。
 2. 若返回多个 active WorkThread，不要猜测：调用 `voyager_thread_list` /
    `voyager_thread_show` 列出候选并请用户指定，然后把 `thread_id` 传给
    `voyager_context`。
-3. 若上下文已在本轮对话中，不重复调用；需要更早历史时才用
-   `voyager_search` / `voyager_show` / `voyager_brief`。
-4. 新会话重新关联原 WorkThread：继续把同一 `thread_id` 传给后续
-   `voyager_context` 调用即可；若要把会话写入 WorkThread 成员，仅在
-   能从 `voyager_list` / `voyager_show` 唯一识别已索引的 WorkBuddy
-   会话 ID（或用户明确给出）时调用
+3. 若上下文已在本轮对话中，不重复调用；需要更早原始历史时才用
+   `voyager_shared_timeline` / `voyager_show` / `voyager_search` / `voyager_brief`。
+4. 新会话回流原 WorkThread：继续把同一 `thread_id` 传给后续
+   `voyager_context` 调用即可；若要把当前 WorkBuddy 会话写入 WorkThread 成员，
+   仅在能从 `voyager_list` / `voyager_show` 唯一识别已索引的 WorkBuddy
+   原生会话 ID（或用户明确给出）时调用
    `voyager_thread_attach(thread_id=<id>, session_ids=[<workbuddy:...>])`。
-   不得凭 cwd 或最近更新时间猜测当前 provider session ID；未唯一识别时
-   保持未关联或等待既有 pending attach 自动解析，不做猜测性 attach。
+   不得凭 cwd、最近时间或唯一活动项目猜测当前 provider session ID；未唯一
+   识别时保持 pending/未关联状态，并告知用户确认路径，不做猜测性 attach。
 5. 若工具列表没有 Voyager MCP 工具，说明尚未配置；不要等待自动注入，
    可让用户运行 `voyager integrate install workbuddy` 后重开会话。
 
-真实宿主消费与模型理解：NOT VERIFIED — REAL PROVIDER EXECUTION PROHIBITED。
+不宣称 WorkBuddy 原生聊天列表同步；真实宿主消费与模型理解：
+NOT VERIFIED — REAL PROVIDER EXECUTION PROHIBITED。
 """
 
 

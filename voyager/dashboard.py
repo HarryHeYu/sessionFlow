@@ -306,6 +306,49 @@ def build(store, repo: Optional[str] = None) -> Dict[str, Any]:
                 "error": res.get("error"),
             }
 
+    # --- R46.1/E: shared history + native chats (read-only projection) ----
+    # One shared read-only projection feeds Dashboard, MCP and Store alike.
+    # Bounded to the threads already shown on the page; never sends a bundle
+    # to a model and never mutates membership.
+    from . import shared_timeline as st_mod
+    shared_timelines: Dict[str, Dict[str, Any]] = {}
+    for p in projects.values():
+        for t in p["threads"][:THREADS_PER_PROJECT]:
+            try:
+                tl = st_mod.build_shared_timeline(store, t["id"], limit=60)
+            except Exception:
+                tl = {"error": "timeline unavailable"}
+            if not tl.get("error"):
+                for e in tl["entries"]:
+                    for key in ("content", "tool_output", "command", "detail"):
+                        val = e.get(key)
+                        if isinstance(val, str) and len(val) > 400:
+                            e[key] = val[:400] + "..."
+                shared_timelines[t["id"]] = tl
+    native_chats: Dict[str, List[Dict[str, Any]]] = {}
+    thread_by_sid: Dict[str, List[str]] = {}
+    for s in _q(store, "SELECT s.id, s.provider, s.native_id, s.title, "
+                       "s.updated_at, s.message_count, s.source_state, "
+                       "COALESCE(s.repo_root, s.cwd) AS repo "
+                       "FROM sessions s ORDER BY s.updated_at DESC"):
+        key = (s["repo"] or "").replace("\\", "/").rstrip("/").lower()
+        native_chats.setdefault(key, []).append({
+            "id": s["id"], "provider": s["provider"],
+            "native_id": s["native_id"], "title": s["title"],
+            "updated_at": s["updated_at"],
+            "message_count": s["message_count"],
+            "source_state": s["source_state"] or "ACTIVE_SOURCE",
+        })
+    for r in _q(store, "SELECT thread_id, session_id FROM thread_sessions"):
+        thread_by_sid.setdefault(r["session_id"], []).append(r["thread_id"])
+    for key, chats in native_chats.items():
+        for c in chats:
+            c["thread_ids"] = thread_by_sid.get(c["id"], [])
+            c["shared"] = bool(c["thread_ids"])
+    for p in projects.values():
+        key = p["repo_root"].replace("\\", "/").rstrip("/").lower()
+        p["native_chats"] = native_chats.get(key, [])[:THREADS_PER_PROJECT * 4]
+
     # --- which WorkThreads in this repo are actually in contention -------
     # A repo with several active threads is the case where picking one silently
     # is worst, so the page states it rather than letting the first row act as
@@ -323,6 +366,8 @@ def build(store, repo: Optional[str] = None) -> Dict[str, Any]:
         "focus_thread": focus,
         "focus": focus_data,
         "focus_timeline": focus_timeline,
+        "shared_timelines": shared_timelines,
+        "native_chats": native_chats,
         "previews": previews,
         "ambiguous_threads": ambiguous_threads,
         "projects": sorted(projects.values(),
@@ -520,6 +565,8 @@ def render_html(data: Dict[str, Any]) -> str:
     previews = data.get("previews") or {}
     ambiguous = {a["repo_root"] for a in (data.get("ambiguous_threads") or [])}
     a("<div class='panel'><h2>Projects</h2>")
+    a("<div class='muted' style='font-size:12px;margin:4px 0'>Native chats and "
+      "shared WorkThread history: <a href='#shared'>Shared conversation history</a></div>")
     if not data.get("projects"):
         a("<div class='empty'>no projects indexed yet</div>")
     for p in data["projects"]:
@@ -549,6 +596,83 @@ def render_html(data: Dict[str, Any]) -> str:
               % (_e(t["id"]), _e(_short(t["title"], 60)), cls, _e(t["status"]),
                  "members %s" % _e(t["members"]), _e(_when(t["updated_at"]))))
         a("</table></div>")
+    a("</div>")
+
+    # --- R46.1/E: shared conversation history -----------------------------
+    # Native chats stay distinct; WorkThread raw history is shown with
+    # provenance, switch boundaries and parallel/sequential labels.
+    shared_timelines = data.get("shared_timelines") or {}
+    a("<div class='panel' id='shared'><h2>Shared conversation history</h2>")
+    a("<div class='muted' style='font-size:12px;margin:4px 0'>"
+      "Raw indexed messages only. Continuation preview below is compiled "
+      "context, not raw chat. Nothing here executes an Agent or claims native "
+      "chat-list synchronization.</div>")
+    if not shared_timelines:
+        a("<div class='empty'>no shared WorkThread history yet</div>")
+    for p in data["projects"]:
+        chats = p.get("native_chats") or []
+        if not chats:
+            continue
+        a("<h3 style='margin:12px 0 6px'><code>%s</code></h3>"
+          % _e(p["repo_root"]))
+        a("<table><tr><th>native chat</th><th>provider</th><th>state</th>"
+          "<th>WorkThread</th></tr>")
+        for c in chats:
+            badge = "shared" if c.get("shared") else "independent"
+            a("<tr><td class='mono'>%s %s</td><td>%s</td><td class='muted'>%s</td>"
+              "<td class='mono'>%s</td></tr>"
+              % (_e(c["id"]), _e(_short(c.get("title") or "", 40)),
+                 _e(c["provider"]), _e(c["source_state"]),
+                 _e(", ".join(c.get("thread_ids") or []) or badge)))
+        a("</table>")
+        for t in p["threads"][:THREADS_PER_PROJECT]:
+            tl = shared_timelines.get(t["id"])
+            if not tl:
+                continue
+            a("<details style='margin:8px 0'><summary><code>%s</code> %s "
+              "&middot; %s raw/block entries &middot; %s switch(es)</summary>"
+              % (_e(t["id"]), _e(_short(t.get("title") or "", 60)),
+                 _e(tl.get("total")), len(tl.get("switches") or [])))
+            if tl.get("truncated"):
+                a("<div class='warn'>showing first page only; page through "
+                  "voyager_shared_timeline(thread_id=..., offset=...) for all</div>")
+            if tl.get("switches"):
+                a("<div class='muted' style='font-size:11px'>confirmed switches: "
+                  "%s</div>" % _e("; ".join(
+                      "%s → %s (%s)" % (s.get("from_provider") or "?",
+                                        s.get("to_provider") or "?",
+                                        s.get("target_session") or "?")
+                      for s in tl["switches"])))
+            a("<table><tr><th>type</th><th>provider / native</th><th>branch</th>"
+              "<th>event / version</th><th>content (bounded)</th></tr>")
+            for e in tl["entries"]:
+                et = e["entry_type"]
+                cls = "bad" if et in ("history_gap", "switch_failed") else (
+                    "ok" if et == "switch_boundary" else "")
+                prov = "%s / %s" % (e.get("provider") or "?",
+                                    e.get("native_session_id") or "?")
+                branch = "%s%s" % (e.get("branch") or "-",
+                                   "" if e.get("causal_order_claimed") is False
+                                   else "")
+                ref = "%s · %s" % (e.get("logical_event_id") or "",
+                                   (e.get("content_version") or "")[:8])
+                body = e.get("content") or e.get("detail") or e.get("status") or ""
+                if et == "switch_boundary":
+                    body = "%s → %s (confirmed)" % (
+                        e.get("from_provider") or "?",
+                        e.get("to_provider") or "?")
+                a("<tr><td class='%s'>%s</td><td class='mono'>%s</td>"
+                  "<td class='muted'>%s</td><td class='mono'>%s</td>"
+                  "<td>%s</td></tr>"
+                  % (cls, _e(et), _e(prov), _e(branch), _e(ref),
+                     _e(_short(str(body), 160))))
+            a("</table>")
+            a("<div class='muted' style='font-size:11px'>To continue this "
+              "shared session explicitly: <code>voyager context --thread %s</code> "
+              "(MCP: <code>voyager_context(thread_id=...)</code>); attach a new "
+              "native session only with a uniquely confirmed session id.</div>"
+              % _e(t["id"]))
+            a("</details>")
     a("</div>")
 
     # --- continuation preview ---------------------------------------------

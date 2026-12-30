@@ -312,6 +312,44 @@ def voyager_projects(repo: str = "", provider: str = "", name: str = "",
 
 
 @mcp.tool()
+def voyager_shared_timeline(thread_id: str, limit: int = 100, offset: int = 0,
+                            include_tools: bool = True,
+                            include_system: bool = False) -> str:
+    """Browse one WorkThread's raw shared history (bounded, read-only).
+
+    Returns canonical raw events with Provider, native session id,
+    ``logical_event_id``, ``content_version``, provenance and confirmed switch
+    boundaries in stable pages.  Compiled Continuation text, hook injections
+    and summaries are NEVER presented as raw chat (system injections are
+    excluded unless ``include_system=True``).  This tool does not create,
+    attach or modify any Project, WorkThread or membership, and does not send
+    anything to a model.
+    """
+    from .shared_timeline import build_shared_timeline
+    store = Store()
+    try:
+        res = build_shared_timeline(
+            store, thread_id, limit=limit, offset=offset,
+            include_tools=include_tools, include_system=include_system)
+    finally:
+        store.close()
+    if res.get("error"):
+        return res["error"]
+    max_chars = 1200
+    compact_entries = []
+    for e in res["entries"]:
+        ce = dict(e)
+        for key in ("content", "tool_output", "command", "detail"):
+            val = ce.get(key)
+            if isinstance(val, str) and len(val) > max_chars:
+                ce[key] = val[:max_chars]
+                ce[key + "_truncated"] = True
+        compact_entries.append(ce)
+    res["entries"] = compact_entries
+    return json.dumps(res, ensure_ascii=False, indent=2, default=str)
+
+
+@mcp.tool()
 def voyager_thread_list(status: str = "active") -> str:
     """List WorkThreads (task-centric groups of sessions that span agents).
     Use when the user refers to a task/thread rather than a single session."""

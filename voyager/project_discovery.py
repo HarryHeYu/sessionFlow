@@ -148,6 +148,12 @@ def discover_projects(
     provider_q = (provider or "").strip().lower()
     name_q = (name or "").strip().lower()
     identity_q = (identity or "").strip().lower()
+    repo_key = None
+    if repo_q and ("/" in repo_q or "\\" in repo_q):
+        try:
+            repo_key = pid.norm_key(repo)
+        except (OSError, ValueError):
+            repo_key = None
 
     # canonical key -> indexed path buckets (never merged by name alone)
     buckets: Dict[str, Dict[str, Any]] = {}
@@ -316,7 +322,8 @@ def discover_projects(
     filtered = []
     for it in items:
         if repo_q and repo_q not in it["path"].lower() \
-                and repo_q not in it["name"].lower():
+                and repo_q not in it["name"].lower() \
+                and (repo_key is None or it["key"] != repo_key):
             continue
         if name_q and name_q not in it["name"].lower():
             continue
