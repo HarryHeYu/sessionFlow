@@ -95,6 +95,12 @@ class ReadOnlyStore:
             return []
         return self.con.execute(sql, args).fetchall()
 
+    def thread_member_ids(self, tid: str) -> List[str]:
+        """Read-only member order, matching ``Store.thread_member_ids``."""
+        return [r["session_id"] for r in self.q(
+            "SELECT session_id FROM thread_sessions WHERE thread_id=? ORDER BY ord",
+            (tid,))]
+
     def thread_get(self, tid: str):
         rows = self.q("SELECT * FROM threads WHERE id=?", (tid,))
         if rows:

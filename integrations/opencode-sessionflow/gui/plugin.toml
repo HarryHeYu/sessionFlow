@@ -1,0 +1,11 @@
+#:schema ../node_modules/@opencode/plugin/gui-experimental/plugin.schema.json
+id = "sessionflow"
+name = "sessionFlow 共享聊天"
+version = "0.1.0"
+contract = "1.22"
+entry = "init.js"
+description = "在 OpenCode 原生侧栏展示其他 Agent 的共享项目与历史聊天，点击后准备官方原生会话接续"
+capabilities = ["server-rpc"]
+
+[[stores]]
+name = "sessionflow-shared-chats"

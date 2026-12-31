@@ -40,6 +40,8 @@ from pathlib import Path
 from typing import Any, Dict, List, Optional
 
 from . import chat_sidebar
+from .host_adapters import base as native_hosts
+from .host_adapters import opencode as native_opencode
 from .budget import apply_budget, parse_budget, resolve_auto_budget
 from .integrations import dsh_runtime
 from .continuity import (build_continuation_bundle, build_delta_bundle,
@@ -803,6 +805,9 @@ def integration_info() -> Dict[str, Any]:
         "sidebar.read_only",
         "sidebar.execution.unconnected",
         "sidebar.execution.simulated_adapter",
+        "native_host.matrix",
+        "native_host.opencode.sidebar_slot",
+        "native_host.opencode.official_session_import",
     } | ({"dsh_runtime.session_start", "dsh_runtime.sync"}
          if "dsh_session_start" in _OPS and "dsh_sync" in _OPS else set()))
     return {
@@ -841,6 +846,12 @@ _OPS = {
     "sidebar_shared": chat_sidebar.shared,
     "sidebar_execution_status": chat_sidebar.execution_status,
     "sidebar_execution_simulate": chat_sidebar.simulate_turn,
+    # R47.2 additive native-host entry ops (read-only; no model calls)
+    "native_host_matrix": native_hosts.host_matrix_json,
+    "native_host_projects": native_opencode.projects,
+    "native_host_chats": native_opencode.chats,
+    "native_host_prepare": native_opencode.prepare_native_chat,
+    "native_host_import": native_opencode.import_native_chat,
 }
 
 
