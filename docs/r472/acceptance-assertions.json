@@ -1,0 +1,67 @@
+{
+  "total": 12,
+  "passed": 12,
+  "failed": 0,
+  "assertions": [
+    {
+      "name": "挂载到 OpenCode 原生 sidebar.section 槽位",
+      "pass": true,
+      "detail": ""
+    },
+    {
+      "name": "未创建独立固定面板（AddPanel 调用为 0）",
+      "pass": true,
+      "detail": ""
+    },
+    {
+      "name": "贡献刷新命令且中文标题",
+      "pass": true,
+      "detail": ""
+    },
+    {
+      "name": "原生侧栏显示两个合成项目且默认加载 Alpha",
+      "pass": true,
+      "detail": ""
+    },
+    {
+      "name": "界面为简体中文并区分原始历史/编译上下文",
+      "pass": true,
+      "detail": ""
+    },
+    {
+      "name": "Alpha 项目显示 Codex 与 Claude Code 共享聊天",
+      "pass": true,
+      "detail": ""
+    },
+    {
+      "name": "项目隔离：Alpha 列表不含 Beta 独立聊天",
+      "pass": true,
+      "detail": ""
+    },
+    {
+      "name": "点击共享聊天使用官方 import_native_chat 且 execute=true",
+      "pass": true,
+      "detail": "[{\"rpcId\":\"sessionflow\",\"method\":\"import_native_chat\",\"input\":{\"thread_id\":\"thr_c016fcd316\",\"directory\":\"E:/sessionflow-scratch/r472/tmp/fixture/proj-alpha\",\"execute\":true}}]"
+    },
+    {
+      "name": "获得真实 ses_ 原生会话身份并标记 owner badge",
+      "pass": true,
+      "detail": "[{\"id\":\"ses_264fdff032a4460db889a675\",\"opts\":{\"badge\":\"sessionFlow\",\"hideFromList\":false}}]"
+    },
+    {
+      "name": "中文状态提示明确区分原生会话与模型调用",
+      "pass": true,
+      "detail": ""
+    },
+    {
+      "name": "切换到 Beta 后仅显示 WorkBuddy 独立聊天",
+      "pass": true,
+      "detail": ""
+    },
+    {
+      "name": "独立聊天仅准备说明，不伪造 OpenCode 原生身份",
+      "pass": true,
+      "detail": ""
+    }
+  ]
+}
