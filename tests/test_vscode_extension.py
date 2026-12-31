@@ -69,7 +69,9 @@ def test_activitybar_icon_is_a_real_svg(pkg):
 def test_every_contributed_command_has_a_handler(pkg, extension_js):
     """A contributed command with no registerCommand is a button that throws."""
     contributed = {c["command"] for c in pkg["contributes"]["commands"]}
-    registered = set(re.findall(r'registerCommand\(\s*"([^"]+)"', extension_js))
+    sidebar_js = (EXT / "chatSidebar.js").read_text(encoding="utf-8")
+    registered = set(re.findall(r'registerCommand\(\s*"([^"]+)"',
+                                extension_js + "\n" + sidebar_js))
     assert contributed - registered == set(), (
         "contributed but never registered: %s" % sorted(contributed - registered))
 
@@ -305,6 +307,7 @@ const sandbox = {
       stdin: { write() {}, end() {} }, kill() {}, on() {},
     }) };
     if (name === './composer' || name === './timeline' || name === './selector') return { html: () => '' };
+    if (name === './chatSidebar') return { activateChatSidebar: () => ({}) };
     throw new Error('unexpected require ' + name);
   },
   module: { exports: {} }, exports: {}, console, process, setTimeout, clearTimeout,

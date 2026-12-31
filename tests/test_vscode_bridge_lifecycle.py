@@ -70,6 +70,7 @@ function newEnv(src) {
     './composer': { html: () => '' },
     './timeline': { html: () => '' },
     './selector': { html: () => '' },
+    './chatSidebar': { activateChatSidebar: () => ({}) },
   };
 
   const ctx = {

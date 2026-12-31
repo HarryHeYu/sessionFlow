@@ -1,7 +1,7 @@
 {
   "name": "voyager-sidebar",
-  "displayName": "Voyager — Cross-Agent Continuity",
-  "description": "Browse WorkThreads and agent sessions indexed by voyager, compose and preview continuation bundles with token estimates, view a WorkThread's timeline across every agent that touched it, and switch a thread to another agent.",
+  "displayName": "%extension.displayName%",
+  "description": "%extension.description%",
   "version": "0.1.0",
   "publisher": "HarryHeYu",
   "license": "MIT",
@@ -16,35 +16,62 @@
     "onCommand:voyager.openSelector",
     "onCommand:voyager.openComposer",
     "onCommand:voyager.openTimeline",
-    "onView:voyager.threads"
+    "onCommand:voyager.openChatView",
+    "onCommand:voyager.refreshSidebar",
+    "onCommand:voyager.searchProjects",
+    "onCommand:voyager.filterProviders",
+    "onCommand:voyager.selectProvider",
+    "onView:voyager.threads",
+    "onView:voyager.projects",
+    "onView:voyager.chats"
   ],
   "main": "./extension.js",
   "contributes": {
     "commands": [
       {
         "command": "voyager.overview",
-        "title": "Voyager: Show Overview"
+        "title": "%command.overview%"
       },
       {
         "command": "voyager.bundlePreview",
-        "title": "Voyager: Preview Continuation Bundle"
+        "title": "%command.bundlePreview%"
       },
       {
         "command": "voyager.openSelector",
-        "title": "Voyager: Open WorkThread Selector"
+        "title": "%command.openSelector%"
       },
       {
         "command": "voyager.openComposer",
-        "title": "Voyager: Open Context Composer"
+        "title": "%command.openComposer%"
       },
       {
         "command": "voyager.openTimeline",
-        "title": "Voyager: Open WorkThread Timeline"
+        "title": "%command.openTimeline%"
       },
       {
         "command": "voyager.switchThread",
-        "title": "Voyager: Switch WorkThread to another agent",
+        "title": "%command.switchThread%",
         "enablement": "viewItem == thread"
+      },
+      {
+        "command": "voyager.openChatView",
+        "title": "%command.openChatView%"
+      },
+      {
+        "command": "voyager.refreshSidebar",
+        "title": "%command.refreshSidebar%"
+      },
+      {
+        "command": "voyager.searchProjects",
+        "title": "%command.searchProjects%"
+      },
+      {
+        "command": "voyager.filterProviders",
+        "title": "%command.filterProviders%"
+      },
+      {
+        "command": "voyager.selectProvider",
+        "title": "%command.selectProvider%"
       }
     ],
     "menus": {
@@ -52,17 +79,37 @@
         {
           "command": "voyager.openTimeline",
           "when": "view == voyager.threads",
-          "group": "navigation"
+          "group": "navigation@1"
         },
         {
           "command": "voyager.openSelector",
           "when": "view == voyager.threads",
-          "group": "navigation"
+          "group": "navigation@2"
         },
         {
           "command": "voyager.openComposer",
           "when": "view == voyager.threads",
-          "group": "navigation"
+          "group": "navigation@3"
+        },
+        {
+          "command": "voyager.searchProjects",
+          "when": "view == voyager.projects",
+          "group": "navigation@1"
+        },
+        {
+          "command": "voyager.refreshSidebar",
+          "when": "view == voyager.projects || view == voyager.chats",
+          "group": "navigation@2"
+        },
+        {
+          "command": "voyager.filterProviders",
+          "when": "view == voyager.chats",
+          "group": "navigation@1"
+        },
+        {
+          "command": "voyager.openChatView",
+          "when": "view == voyager.projects || view == voyager.chats",
+          "group": "navigation@3"
         }
       ],
       "view/item/context": [
@@ -77,7 +124,7 @@
       "activitybar": [
         {
           "id": "voyager",
-          "title": "Voyager",
+          "title": "%viewContainer.title%",
           "icon": "media/voyager.svg"
         }
       ]
@@ -85,23 +132,36 @@
     "views": {
       "voyager": [
         {
+          "id": "voyager.projects",
+          "name": "%view.projects%"
+        },
+        {
+          "id": "voyager.chats",
+          "name": "%view.chats%"
+        },
+        {
           "id": "voyager.threads",
-          "name": "WorkThreads"
+          "name": "%view.threads%"
         }
       ]
     },
     "configuration": {
-      "title": "Voyager",
+      "title": "%config.title%",
       "properties": {
         "voyager.pythonPath": {
           "type": "string",
           "default": "python",
-          "description": "Python interpreter that has voyager installed."
+          "description": "%config.pythonPath%"
         },
         "voyager.repoPath": {
           "type": "string",
           "default": "",
-          "description": "Workspace path used to resolve the active WorkThread."
+          "description": "%config.repoPath%"
+        },
+        "voyager.dbPath": {
+          "type": "string",
+          "default": "",
+          "description": "%config.dbPath%"
         }
       }
     }

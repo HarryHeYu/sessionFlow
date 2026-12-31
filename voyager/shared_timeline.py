@@ -16,11 +16,23 @@ Boundaries (deliberate):
   order, NOT a claim of causality.  A consecutive pair joined by an append-only
   ``SWITCH_CONFIRMED`` fact is marked ``sequential``; all other joins are
   marked ``parallel`` with ``causal_order_claimed=False``.
-* Logical event identity is ``(session_id, seq)``; ``content_version`` is the
-  content digest.  Re-indexing may change SQLite ``events.id`` without
-  changing the logical event; a rewrite at the same ``seq`` keeps the logical
-  identity and changes the content version.  Neither is silently treated as a
-  new chat message.
+* Two event identities are deliberately separate (R47.1):
+
+  * ``entry_id`` is the **unique identity within one current projection**,
+    used by the UI as a render/pagination key.  It includes the SQLite
+    ``events.id`` (``row_id``) so two genuinely distinct rows can never
+    collapse onto the same DOM key, even when their ``seq`` and content
+    are identical.
+  * ``logical_event_id`` is the **content-addressed logical identity** that
+    stays stable across re-indexing (when ``events.id`` changes) and
+    distinguishes events that share a ``seq`` but differ in content or
+    occurrence.  ``content_version`` is the content digest.
+  * Real data falsified the global ``(session_id, seq)`` uniqueness
+    assumption: duplicate ``seq`` rows are *never* deduplicated.  Colliding
+    rows keep every event, gain ``seq_collision=True`` plus
+    ``occurrence``/``occurrence_total``, and receive a content-and-occurrence
+    qualified ``logical_event_id``.  Non-colliding rows keep the legacy
+    ``<session_id>:<seq>`` format for API compatibility.
 """
 from __future__ import annotations
 
@@ -112,15 +124,63 @@ def _sort_key(e: Dict[str, Any]) -> tuple:
         str(e.get("session_id") or ""),
         int(seq) if seq is not None else -1,
         int(e.get("row_id") or 0),
-        str(e["logical_event_id"]),
+        str(e.get("entry_id") or e["logical_event_id"]),
     )
 
 
+def _assign_entry_identities(entries: List[Dict[str, Any]]) -> None:
+    """Give every projected entry a unique render key and a stable logical key.
+
+    ``(session_id, seq)`` is NOT globally unique in real provider histories.
+    Counting colliding ``seq`` groups among the emitted raw rows and qualifying
+    their logical ids with occurrence + content digest preserves every event
+    while keeping re-indexed (row_id-changed) contents stable.
+    """
+    counts: Dict[tuple, int] = {}
+    for e in entries:
+        if e["entry_type"] == "raw_event" and e.get("seq") is not None:
+            key = (e.get("session_id"), int(e["seq"]))
+            counts[key] = counts.get(key, 0) + 1
+    seen: Dict[tuple, int] = {}
+    used_ids: set = set()
+    for e in entries:
+        logical = e["logical_event_id"]
+        if e["entry_type"] == "raw_event" and e.get("seq") is not None:
+            key = (e.get("session_id"), int(e["seq"]))
+            total = counts.get(key, 1)
+            occ = seen.get(key, 0) + 1
+            seen[key] = occ
+            e["seq_collision"] = total > 1
+            e["occurrence"] = occ
+            e["occurrence_total"] = total
+            if total > 1:
+                digest = (e.get("content_version") or "")[:8]
+                logical = "%s:%s#%s:%s" % (
+                    e.get("session_id"), e["seq"], occ, digest)
+                e["logical_event_id"] = logical
+            e["entry_id"] = "%s:row:%s" % (logical, e.get("row_id"))
+        else:
+            e["seq_collision"] = False
+            e["occurrence"] = 1
+            e["occurrence_total"] = 1
+            e["entry_id"] = logical
+        unique = e["entry_id"]
+        suffix = 2
+        while unique in used_ids:
+            unique = "%s#dup%s" % (e["entry_id"], suffix)
+            suffix += 1
+        e["entry_id"] = unique
+        used_ids.add(unique)
+
+
 def _entry_fingerprint(e: Dict[str, Any]) -> str:
+    # Deliberately excludes row_id / entry_id: a pure re-index that keeps
+    # content, order and timestamps must not invalidate a tail cursor.
     payload = [e["logical_event_id"], e.get("entry_type"),
                e.get("session_id"), e.get("seq"), e.get("ts"),
                e.get("content_version"), e.get("branch"),
-               e.get("availability")]
+               e.get("availability"), e.get("seq_collision"),
+               e.get("occurrence"), e.get("occurrence_total")]
     return json.dumps(payload, ensure_ascii=False, sort_keys=True, default=str)
 
 
@@ -387,6 +447,9 @@ def build_shared_timeline(
             "causal_order_claimed": False,
         })
 
+    # Resolve unique projection keys and collision-qualified logical keys
+    # before sorting: `_sort_key` uses `entry_id` as its final tie-breaker.
+    _assign_entry_identities(entries)
     # Deterministic presentation order: thread order, then per-session seq/row,
     # with boundary/gap markers anchored at their session's first position.
     entries.sort(key=_sort_key)
@@ -446,7 +509,12 @@ def build_shared_timeline(
         "failed_switches": failures,
         "entries": page,
         "contract": {
-            "logical_event_id": "<session_id>:<seq>",
+            "entry_id": "unique key within this projection (includes row_id; use for render keys)",
+            "logical_event_id": "<session_id>:<seq> for unique rows; "
+                                "<session_id>:<seq>#<occurrence>:<digest8> "
+                                "for duplicate seq rows; stable across re-index",
+            "seq_collision": "true when >1 emitted raw row shares (session_id, seq)",
+            "duplicate_policy": "no deduplication; every indexed row is emitted",
             "content_version": "event_digest(kind,content,command,tool_output,tool_call_id,exit_code)",
             "presentation_order": "session attach order + seq; NOT a causality claim",
             "raw_chat": "only entry_type=raw_event with is_raw_chat=true",

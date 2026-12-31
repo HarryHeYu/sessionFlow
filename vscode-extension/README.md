@@ -4,6 +4,15 @@ The **Phase 7 client** for the voyager local API (`voyager api serve`, stdio
 JSON-lines). It is a thin client: all logic (indexing, ranking, budget packing,
 lease handling) lives in voyager core.
 
+## R47.1 — 中文共享聊天侧栏（新增，默认简体中文）
+
+- 活动栏 `sessionFlow` 容器提供「项目」「聊天记录」「共享会话」三个视图；点击项目或聊天打开「sessionFlow · 共享聊天」中文界面。
+- 只读 `sidebar_*` 操作：项目发现与严格隔离、跨 Agent 聊天列表、来源筛选、原始历史完整游标分页、共享会话历史分页、系统注入开关、工具调用与切换边界展示。
+- 事件身份：`entry_id` 是当前投影唯一渲染键；`logical_event_id` 是跨重索引稳定的内容身份；重复 `(session_id, seq)` 不丢失、不去重，并显示「序号重复 N/M」。
+- 执行边界：**真实执行未接入**。发送仅走确定性模拟适配器，明确标注「模拟发送 · 非真实模型回复 · 未调用模型 · 未写入历史」，支持成功/失败/取消模拟结果；R47.2 的最小执行适配接口为 `voyager.chat_sidebar.ExecutionAdapter`。
+- 可选配置 `voyager.dbPath`：显式指定只读索引路径（留空使用 Core 默认解析）；不修改宿主私有数据库。
+- 尚未实现：真实 Agent 执行、流式真实响应、新历史自动回流、WorkBuddy 原生侧栏集成。
+
 Shipped: the WorkThreads tree view, Overview, the WorkThread Selector,
 bundle preview, the Context Composer, the WorkThread timeline, and
 one-click switch. Not shipped: marketplace listing and a published VSIX —

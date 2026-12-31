@@ -18,6 +18,7 @@ const { spawn } = require("child_process");
 const composer = require("./composer");
 const timelineView = require("./timeline");
 const selectorView = require("./selector");
+const { activateChatSidebar } = require("./chatSidebar");
 
 let bridge = null;
 let requestSeq = 0;
@@ -42,8 +43,13 @@ function repoPath() {
  */
 function getBridge(context) {
   if (bridge) return bridge;
+  const dbPath = vscode.workspace.getConfiguration("voyager").dbPath || "";
+  const env = dbPath
+    ? Object.assign({}, process.env, { VOYAGER_DB: dbPath })
+    : undefined;
   const child = spawn(pythonPath(), ["-m", "voyager.api", "serve"], {
     cwd: repoPath() || undefined,
+    env,
   });
   // One channel for the bridge's lifetime. The scaffold created a channel per
   // stderr chunk, so a chatty child leaked a new channel on every write.
@@ -476,6 +482,7 @@ class ThreadsProvider {
 function activate(context) {
   const provider = new ThreadsProvider(context);
   vscode.window.registerTreeDataProvider("voyager.threads", provider);
+  activateChatSidebar(context, { getBridge, repoPath });
 
   context.subscriptions.push(
     vscode.commands.registerCommand("voyager.overview", () =>
