@@ -412,9 +412,16 @@ def shared(db: Optional[Path] = None, thread_id: str = "", cursor: str = "",
            limit: int = DEFAULT_LIMIT, include_system: bool = False,
            include_tools: bool = True) -> Dict[str, Any]:
     """Shared-chat projection over one WorkThread (never a continuation)."""
-    res = build_shared_timeline(
-        _store(db), thread_id, limit=limit, cursor=cursor,
-        include_system=include_system, include_tools=include_tools)
+    # Close the read-only handle on every exit like the other projections do:
+    # a lingering connection held the index file open until garbage collection
+    # and blocked deleting a scratch index on Windows (R47.3-A).
+    store = _store(db)
+    try:
+        res = build_shared_timeline(
+            store, thread_id, limit=limit, cursor=cursor,
+            include_system=include_system, include_tools=include_tools)
+    finally:
+        store.close()
     if res.get("error") == "stale_cursor":
         res["stale"] = True
     res["contract"] = dict(res.get("contract") or {}, **SIDEBAR_CONTRACT)

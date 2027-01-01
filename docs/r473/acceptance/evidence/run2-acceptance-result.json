@@ -1,0 +1,899 @@
+{
+  "round": "R47.3-A",
+  "kind": "REAL_HOST_ACCEPTANCE",
+  "host_version_pinned": "2.0.29",
+  "model_invoked": false,
+  "real_user_data_touched": false,
+  "aborted": null,
+  "status": "PASS",
+  "failed_steps": [],
+  "steps": [
+    {
+      "id": "S0",
+      "title": "官方版本等于锁定版本",
+      "evidence_layer": "真实 CLI 会话管理证据（本机二进制，隔离 standalone）",
+      "status": "PASS",
+      "observed": {
+        "version": "2.0.29",
+        "pinned": "2.0.29"
+      },
+      "evidence": {
+        "rc": 0,
+        "stdout": "opencode v2.0.29\n",
+        "stderr": "",
+        "elapsed_s": 0.38
+      }
+    },
+    {
+      "id": "S1",
+      "title": "隔离库基线为空；standalone 子进程仅回环通信",
+      "evidence_layer": "真实原生列表查询证据（session list --format json）",
+      "status": "PASS",
+      "observed": {
+        "count": 0,
+        "db_bytes": 296456
+      },
+      "evidence": {
+        "items": []
+      }
+    },
+    {
+      "id": "S2",
+      "title": "官方导入实际创建合成原生会话；列表可见；id/目录正确；导出回验逐字一致",
+      "evidence_layer": "真实 CLI 会话管理证据（本机二进制，隔离 standalone）",
+      "status": "PASS",
+      "observed": {
+        "wrapper_ok": true,
+        "import_outcome": "created",
+        "verified_session_id": "ses_synthshared0000000001",
+        "verified_directory": "E:\\sessionflow-scratch\\r473a\\tmp\\host-acceptance-scratch\\proj-synth",
+        "export_id": "ses_synthshared0000000001",
+        "export_directory": "E:\\sessionflow-scratch\\r473a\\tmp\\host-acceptance-scratch\\proj-synth",
+        "export_title": "跨 Agent 共享聊天（合成数据，非真实记录）",
+        "listed": true,
+        "listed_directory": "E:\\sessionflow-scratch\\r473a\\tmp\\host-acceptance-scratch\\proj-synth",
+        "listed_title": "跨 Agent 共享聊天（合成数据，非真实记录）",
+        "listed_project_id": "dca57644d2be9651cb90820ad5fd360f424295ae",
+        "directory_matches_project_a": true,
+        "fidelity": {
+          "expected": 4,
+          "exported": 4,
+          "exact_text_match": true,
+          "first_mismatch_index": null,
+          "total_chars_expected": 122,
+          "total_chars_exported": 122
+        },
+        "storage": {
+          "source_history_bytes": 538,
+          "payload_json_bytes": 1952,
+          "db_bytes_before": 296456,
+          "db_bytes_after": 538120,
+          "db_growth_bytes": 241664
+        }
+      },
+      "evidence": {
+        "wrapper_error": ""
+      }
+    },
+    {
+      "id": "S3",
+      "title": "重复导入：409 文本、退出码 0、不重复创建、不重复消息、存储不增长",
+      "evidence_layer": "真实 CLI 会话管理证据（本机二进制，隔离 standalone）",
+      "status": "PASS",
+      "observed": {
+        "direct_import": {
+          "rc": 0,
+          "stdout": "",
+          "stderr": "Session already exists\n",
+          "elapsed_s": 1.95
+        },
+        "wrapper_ok": true,
+        "wrapper_outcome": "already_exists",
+        "already_existed": true,
+        "message_delta": 0,
+        "messages_after": 4,
+        "list_entries_with_id": 1,
+        "storage": {
+          "db_bytes_before": 538120,
+          "db_bytes_after": 538120,
+          "db_growth_bytes": 0
+        }
+      },
+      "evidence": {}
+    },
+    {
+      "id": "S4",
+      "title": "同 ID 冲突（宿主内已续聊）：不覆盖、消息数不变",
+      "evidence_layer": "真实 CLI 会话管理证据（本机二进制，隔离 standalone）",
+      "status": "PASS",
+      "observed": {
+        "import": {
+          "rc": 0,
+          "stdout": "",
+          "stderr": "Session already exists\n",
+          "elapsed_s": 1.76
+        },
+        "messages_after": 4,
+        "expected_unchanged": 4,
+        "target": {
+          "id": "ses_synthshared0000000001",
+          "messages": 4
+        }
+      },
+      "evidence": {}
+    },
+    {
+      "id": "S5",
+      "title": "同 ID 冲突（外来内容）：不信任、不删除，既有会话完好",
+      "evidence_layer": "真实 CLI 会话管理证据（本机二进制，隔离 standalone）",
+      "status": "PASS",
+      "observed": {
+        "wrapper_ok": false,
+        "rolled_back": false,
+        "rollback_skipped": "session_pre_existing",
+        "import_outcome": "already_exists",
+        "error": "existing_session_content_mismatch: a native session ses_synthshared0000000001 already exists with other content",
+        "session_still_present": true,
+        "messages_after": 4
+      },
+      "evidence": {}
+    },
+    {
+      "id": "S6",
+      "title": "来自其他 Agent 的独立聊天可导入并列出",
+      "evidence_layer": "真实原生列表查询证据（session list --format json）",
+      "status": "PASS",
+      "observed": {
+        "import": {
+          "rc": 0,
+          "stdout": "Imported session: ses_synthindep00000000002\n",
+          "stderr": "",
+          "elapsed_s": 2.15
+        },
+        "listed": true
+      },
+      "evidence": {}
+    },
+    {
+      "id": "S6b",
+      "title": "大型合成历史完整导入：无截断、列表可见",
+      "evidence_layer": "真实 CLI 会话管理证据（本机二进制，隔离 standalone）",
+      "status": "PASS",
+      "observed": {
+        "wrapper_ok": true,
+        "fidelity": {
+          "expected": 1000,
+          "exported": 1000,
+          "exact_text_match": true,
+          "first_mismatch_index": null,
+          "total_chars_expected": 84280,
+          "total_chars_exported": 84280
+        },
+        "listed": true,
+        "elapsed_s": 4.61,
+        "storage": {
+          "source_history_bytes": 293280,
+          "payload_json_bytes": 503340,
+          "db_bytes_before": 538120,
+          "db_bytes_after": 1712432,
+          "db_growth_bytes": 1174312
+        }
+      },
+      "evidence": {
+        "wrapper_error": ""
+      }
+    },
+    {
+      "id": "S7",
+      "title": "导入成功但回验失败：只回滚本次创建的会话，其他会话不受影响",
+      "evidence_layer": "真实 CLI 会话管理证据（本机二进制，隔离 standalone）",
+      "status": "PASS",
+      "observed": {
+        "wrapper_ok": false,
+        "rolled_back": true,
+        "import_outcome": "created",
+        "error": "_VerificationError: round-trip message count mismatch: imported 3, exported 2",
+        "still_listed": false,
+        "other_sessions_untouched": true
+      },
+      "evidence": {}
+    },
+    {
+      "id": "S8",
+      "title": "子会话：可导出、parentID 保留、不进入根列表",
+      "evidence_layer": "真实原生列表查询证据（session list --format json）",
+      "status": "PASS",
+      "observed": {
+        "import": {
+          "rc": 0,
+          "stdout": "Imported session: ses_synthchild00000000004\n",
+          "stderr": "",
+          "elapsed_s": 2.31
+        },
+        "exportable": true,
+        "parentID": "ses_synthshared0000000001",
+        "in_root_list": false
+      },
+      "evidence": {}
+    },
+    {
+      "id": "S9",
+      "title": "项目隔离：项目 B 的会话只出现在 B 的列表，A 的会话不出现在 B",
+      "evidence_layer": "真实原生列表查询证据（session list --format json）",
+      "status": "PASS",
+      "observed": {
+        "import": {
+          "rc": 0,
+          "stdout": "Imported session: ses_synthindep00000000009\n",
+          "stderr": "",
+          "elapsed_s": 1.99
+        },
+        "listed_in_b": true,
+        "listed_in_a": false,
+        "a_shared_listed_in_b": false,
+        "b_directory": "E:\\sessionflow-scratch\\r473a\\tmp\\host-acceptance-scratch\\proj-synth-b"
+      },
+      "evidence": {}
+    },
+    {
+      "id": "S11",
+      "title": "并发导入同一会话：仅一个进程确认创建，另一个得到冲突，最终只有一个会话",
+      "evidence_layer": "真实 CLI 会话管理证据（本机二进制，隔离 standalone）",
+      "status": "PASS",
+      "observed": {
+        "processes": [
+          {
+            "rc": 0,
+            "stdout": "Imported session: ses_synthconcurrent00007\n",
+            "stderr": ""
+          },
+          {
+            "rc": 0,
+            "stdout": "",
+            "stderr": "Session already exists\n"
+          }
+        ],
+        "created_claims": 1,
+        "conflict_claims": 1,
+        "list_entries_with_id": 1,
+        "messages": 2,
+        "attribution": "只有输出 Imported session 的进程被记为创建者"
+      },
+      "evidence": {}
+    },
+    {
+      "id": "S12",
+      "title": "无法证明由本次创建的会话：回验不匹配也不删除",
+      "evidence_layer": "真实 CLI 会话管理证据（本机二进制，隔离 standalone）",
+      "status": "PASS",
+      "observed": {
+        "preexisting_import": {
+          "rc": 0,
+          "stdout": "Imported session: ses_synthowner0000000006\n",
+          "stderr": "",
+          "elapsed_s": 2.22
+        },
+        "wrapper_ok": false,
+        "rolled_back": false,
+        "rollback_skipped": "session_pre_existing",
+        "import_outcome": "already_exists",
+        "error": "existing_session_content_mismatch: a native session ses_synthowner0000000006 already exists with other content",
+        "session_still_listed": true,
+        "messages_after": 2
+      },
+      "evidence": {}
+    },
+    {
+      "id": "S13",
+      "title": "lease 与 pending attach 符合既有交接契约；真实导出被索引后附着；副本不进入下一次载荷",
+      "evidence_layer": "基于真实导出的隔离确定性证据（sessionFlow 侧逻辑，不是宿主行为）",
+      "status": "PASS",
+      "observed": {
+        "host_confirmed": true,
+        "pending_recorded": true,
+        "identity_trust_reason": "official_import_export_verified",
+        "native_session_id": "ses_48b864ab678625be2aaae881",
+        "lease_rows": 1,
+        "lease_holder_is_opencode_with_native_id": true,
+        "pending_rows": 1,
+        "pending_matches_native_id_repo_source": true,
+        "real_export_indexed_events": 4,
+        "attached_after_resolve": true,
+        "resolve_stats": {
+          "attached": [
+            {
+              "thread": "thr_62d4b8b42c",
+              "session": "opencode:ses_48b864ab678625be2aaae881"
+            }
+          ],
+          "ambiguous": [],
+          "open": 0
+        },
+        "next_payload_messages": 4,
+        "original_payload_messages": 4,
+        "next_payload_same_planned_id": true,
+        "pending_closed_after_attach": true
+      },
+      "evidence": {
+        "import_result": {
+          "ok": true,
+          "import_outcome": "created",
+          "verified_session_id": "ses_48b864ab678625be2aaae881",
+          "verified_directory": "E:\\sessionflow-scratch\\r473a\\tmp\\host-acceptance-scratch\\proj-synth",
+          "message_delta": 0
+        }
+      }
+    },
+    {
+      "id": "S10",
+      "title": "删除只作用于本轮确认创建的会话；隔离库最终为空（父删子随）",
+      "evidence_layer": "真实 CLI 会话管理证据（本机二进制，隔离 standalone）",
+      "status": "PASS",
+      "observed": {
+        "deleted": [
+          {
+            "id": "ses_48b864ab678625be2aaae881",
+            "rc": 0,
+            "stderr": ""
+          },
+          {
+            "id": "ses_f81cea1f491c5e33e322260c",
+            "rc": 0,
+            "stderr": ""
+          },
+          {
+            "id": "ses_synthchild00000000004",
+            "rc": 0,
+            "stderr": ""
+          },
+          {
+            "id": "ses_synthconcurrent00007",
+            "rc": 0,
+            "stderr": ""
+          },
+          {
+            "id": "ses_synthindep00000000002",
+            "rc": 0,
+            "stderr": ""
+          },
+          {
+            "id": "ses_synthindep00000000009",
+            "rc": 0,
+            "stderr": ""
+          },
+          {
+            "id": "ses_synthowner0000000006",
+            "rc": 0,
+            "stderr": ""
+          },
+          {
+            "id": "ses_synthshared0000000001",
+            "rc": 0,
+            "stderr": ""
+          }
+        ],
+        "created_set": [
+          "ses_48b864ab678625be2aaae881",
+          "ses_f81cea1f491c5e33e322260c",
+          "ses_synthchild00000000004",
+          "ses_synthconcurrent00007",
+          "ses_synthindep00000000002",
+          "ses_synthindep00000000009",
+          "ses_synthowner0000000006",
+          "ses_synthshared0000000001"
+        ],
+        "remaining_in_a": [],
+        "remaining_in_b": [],
+        "db_bytes_final": 1720624
+      },
+      "evidence": {}
+    }
+  ],
+  "commands_executed": 41,
+  "elapsed_s": 110.47,
+  "gate": {
+    "binary": "C:\\Users\\<user>\\AppData\\Roaming\\npm\\node_modules\\@opencode\\cli\\bin\\opencode.exe",
+    "binary_sha256": "2ddf0d3364aecac6a196c5508566713e837964eda6b19a152b8f5da98324949d",
+    "package_version_on_disk": "2.0.29",
+    "pinned": {
+      "version": "2.0.29",
+      "source_commit": "042d0832f5f3a73eaa039a58a7d565776f6d4290"
+    },
+    "user_service_before": [
+      {
+        "pid": 57044,
+        "created": "/Date(1798187123985)/",
+        "listening_ports": [
+          49374
+        ]
+      }
+    ],
+    "pre_existing_opencode_pids": [
+      57044
+    ],
+    "env_keys": [
+      "ALL_PROXY",
+      "APPDATA",
+      "COMSPEC",
+      "HOME",
+      "HTTPS_PROXY",
+      "HTTP_PROXY",
+      "LOCALAPPDATA",
+      "NO_PROXY",
+      "NUMBER_OF_PROCESSORS",
+      "OPENCODE_CONFIG_CONTENT",
+      "OPENCODE_CONFIG_DIR",
+      "OPENCODE_CONFIG_PROJECT_DISABLE",
+      "OPENCODE_DB",
+      "OPENCODE_DISABLE_AUTOUPDATE",
+      "OPENCODE_DISABLE_CHANNEL_DB",
+      "OPENCODE_DISABLE_EMBEDDED_WEB_UI",
+      "OPENCODE_DISABLE_FFF",
+      "OPENCODE_DISABLE_FILEWATCHER",
+      "OPENCODE_DISABLE_MODELS_FETCH",
+      "OS",
+      "PATH",
+      "PATHEXT",
+      "PROCESSOR_ARCHITECTURE",
+      "PROCESSOR_IDENTIFIER",
+      "SYSTEMDRIVE",
+      "SYSTEMROOT",
+      "TEMP",
+      "TMP",
+      "USERPROFILE",
+      "WINDIR",
+      "XDG_CACHE_HOME",
+      "XDG_CONFIG_HOME",
+      "XDG_DATA_HOME",
+      "XDG_STATE_HOME"
+    ]
+  },
+  "network": {
+    "available": true,
+    "row_polls": 82,
+    "pid_refreshes": 82,
+    "errors": 0,
+    "rows_buffered": 3348,
+    "spawned_pids_seen": [
+      3792,
+      4668,
+      4968,
+      5500,
+      6692,
+      9788,
+      12940,
+      16316,
+      19900,
+      20656,
+      22292,
+      22668,
+      23676,
+      23884,
+      25756,
+      26892,
+      27272,
+      29144,
+      31988,
+      32184,
+      32804,
+      33592,
+      33840,
+      42312,
+      45552,
+      46040,
+      46332,
+      46920,
+      47840,
+      48068,
+      48384,
+      49696,
+      53084,
+      53348,
+      53724,
+      54092,
+      54828,
+      55212,
+      57896,
+      58360,
+      58384,
+      58964,
+      59468,
+      60012,
+      60296,
+      60780,
+      61288,
+      62016,
+      62156,
+      63900,
+      64164,
+      65036,
+      65060,
+      65720,
+      65732,
+      66324,
+      67108,
+      67140,
+      67292,
+      67440,
+      67452,
+      67588,
+      68096,
+      68648,
+      70504,
+      71456,
+      71772,
+      73224,
+      73260,
+      74568,
+      75104,
+      76524,
+      76896,
+      76972,
+      78168,
+      78276,
+      80776,
+      82912,
+      83984,
+      84556,
+      86984,
+      87056,
+      88168,
+      88204,
+      88432,
+      88912,
+      89228,
+      89360,
+      89468,
+      90372,
+      90892,
+      91660,
+      93316,
+      93664,
+      93912,
+      94276,
+      94576,
+      95100,
+      95236,
+      95760,
+      96540,
+      96808,
+      97324,
+      97720,
+      98280,
+      98728,
+      99052
+    ],
+    "loopback_endpoints": [
+      [
+        "127.0.0.1:12112",
+        "0.0.0.0:0",
+        "LISTENING"
+      ],
+      [
+        "127.0.0.1:12112",
+        "127.0.0.1:12113",
+        "ESTABLISHED"
+      ],
+      [
+        "127.0.0.1:12113",
+        "127.0.0.1:12112",
+        "ESTABLISHED"
+      ],
+      [
+        "127.0.0.1:12638",
+        "0.0.0.0:0",
+        "LISTENING"
+      ],
+      [
+        "127.0.0.1:12638",
+        "127.0.0.1:12639",
+        "ESTABLISHED"
+      ],
+      [
+        "127.0.0.1:12639",
+        "127.0.0.1:12638",
+        "ESTABLISHED"
+      ],
+      [
+        "127.0.0.1:12651",
+        "0.0.0.0:0",
+        "LISTENING"
+      ],
+      [
+        "127.0.0.1:12651",
+        "127.0.0.1:12652",
+        "ESTABLISHED"
+      ],
+      [
+        "127.0.0.1:12652",
+        "127.0.0.1:12651",
+        "ESTABLISHED"
+      ],
+      [
+        "127.0.0.1:12681",
+        "0.0.0.0:0",
+        "LISTENING"
+      ],
+      [
+        "127.0.0.1:12681",
+        "127.0.0.1:12682",
+        "ESTABLISHED"
+      ],
+      [
+        "127.0.0.1:12682",
+        "127.0.0.1:12681",
+        "ESTABLISHED"
+      ],
+      [
+        "127.0.0.1:13078",
+        "0.0.0.0:0",
+        "LISTENING"
+      ],
+      [
+        "127.0.0.1:13078",
+        "127.0.0.1:13079",
+        "ESTABLISHED"
+      ],
+      [
+        "127.0.0.1:13079",
+        "127.0.0.1:13078",
+        "ESTABLISHED"
+      ],
+      [
+        "127.0.0.1:13635",
+        "0.0.0.0:0",
+        "LISTENING"
+      ],
+      [
+        "127.0.0.1:13635",
+        "127.0.0.1:13636",
+        "ESTABLISHED"
+      ],
+      [
+        "127.0.0.1:13636",
+        "127.0.0.1:13635",
+        "ESTABLISHED"
+      ],
+      [
+        "127.0.0.1:13881",
+        "0.0.0.0:0",
+        "LISTENING"
+      ],
+      [
+        "127.0.0.1:13881",
+        "127.0.0.1:13882",
+        "ESTABLISHED"
+      ],
+      [
+        "127.0.0.1:13882",
+        "127.0.0.1:13881",
+        "ESTABLISHED"
+      ],
+      [
+        "127.0.0.1:13896",
+        "0.0.0.0:0",
+        "LISTENING"
+      ],
+      [
+        "127.0.0.1:13896",
+        "127.0.0.1:13897",
+        "ESTABLISHED"
+      ],
+      [
+        "127.0.0.1:13897",
+        "127.0.0.1:13896",
+        "ESTABLISHED"
+      ],
+      [
+        "127.0.0.1:13912",
+        "0.0.0.0:0",
+        "LISTENING"
+      ],
+      [
+        "127.0.0.1:13912",
+        "127.0.0.1:13913",
+        "ESTABLISHED"
+      ],
+      [
+        "127.0.0.1:13913",
+        "127.0.0.1:13912",
+        "ESTABLISHED"
+      ],
+      [
+        "127.0.0.1:14515",
+        "0.0.0.0:0",
+        "LISTENING"
+      ],
+      [
+        "127.0.0.1:14515",
+        "127.0.0.1:14516",
+        "ESTABLISHED"
+      ],
+      [
+        "127.0.0.1:14516",
+        "127.0.0.1:14515",
+        "ESTABLISHED"
+      ],
+      [
+        "127.0.0.1:15577",
+        "0.0.0.0:0",
+        "LISTENING"
+      ],
+      [
+        "127.0.0.1:15577",
+        "127.0.0.1:34743",
+        "ESTABLISHED"
+      ],
+      [
+        "127.0.0.1:15974",
+        "0.0.0.0:0",
+        "LISTENING"
+      ],
+      [
+        "127.0.0.1:15974",
+        "127.0.0.1:34120",
+        "ESTABLISHED"
+      ],
+      [
+        "127.0.0.1:17483",
+        "0.0.0.0:0",
+        "LISTENING"
+      ],
+      [
+        "127.0.0.1:17483",
+        "127.0.0.1:17484",
+        "ESTABLISHED"
+      ],
+      [
+        "127.0.0.1:17484",
+        "127.0.0.1:17483",
+        "ESTABLISHED"
+      ],
+      [
+        "127.0.0.1:17498",
+        "0.0.0.0:0",
+        "LISTENING"
+      ],
+      [
+        "127.0.0.1:17498",
+        "127.0.0.1:17499",
+        "ESTABLISHED"
+      ],
+      [
+        "127.0.0.1:17499",
+        "127.0.0.1:17498",
+        "ESTABLISHED"
+      ],
+      [
+        "127.0.0.1:18743",
+        "0.0.0.0:0",
+        "LISTENING"
+      ],
+      [
+        "127.0.0.1:18743",
+        "127.0.0.1:18744",
+        "ESTABLISHED"
+      ],
+      [
+        "127.0.0.1:18744",
+        "127.0.0.1:18743",
+        "ESTABLISHED"
+      ],
+      [
+        "127.0.0.1:19017",
+        "0.0.0.0:0",
+        "LISTENING"
+      ],
+      [
+        "127.0.0.1:19017",
+        "127.0.0.1:19018",
+        "ESTABLISHED"
+      ],
+      [
+        "127.0.0.1:19018",
+        "127.0.0.1:19017",
+        "ESTABLISHED"
+      ],
+      [
+        "127.0.0.1:20145",
+        "0.0.0.0:0",
+        "LISTENING"
+      ],
+      [
+        "127.0.0.1:20145",
+        "127.0.0.1:20146",
+        "ESTABLISHED"
+      ],
+      [
+        "127.0.0.1:20146",
+        "127.0.0.1:20145",
+        "ESTABLISHED"
+      ],
+      [
+        "127.0.0.1:20156",
+        "0.0.0.0:0",
+        "LISTENING"
+      ]
+    ],
+    "non_loopback_endpoints": [],
+    "user_service_port_contacts": [],
+    "violation": false
+  },
+  "resources": {
+    "peak_scratch_bytes": 9326418,
+    "scratch_budget_bytes": 524288000
+  },
+  "cleanup": {
+    "root": "E:\\sessionflow-scratch\\r473a\\tmp\\host-acceptance-scratch",
+    "bytes_freed": 9326418,
+    "removed": true,
+    "leftover_files": [],
+    "leftover_spawned_processes": [],
+    "terminated_pids": [],
+    "pre_existing_pids_untouched": [
+      57044
+    ]
+  },
+  "user_service_integrity": {
+    "before": [
+      {
+        "pid": 57044,
+        "created": "/Date(1798187123985)/",
+        "listening_ports": [
+          49374
+        ]
+      }
+    ],
+    "after": [
+      {
+        "pid": 57044,
+        "created": "/Date(1798187123985)/",
+        "listening_ports": [
+          49374
+        ]
+      }
+    ],
+    "untouched": true
+  },
+  "opencode_processes_after": [
+    {
+      "pid": 57044,
+      "created": "/Date(1798187123985)/",
+      "cmdline": "C:\\Users\\<user>\\AppData\\Roaming\\npm\\node_modules\\@opencode\\cli\\bin\\opencode.exe serve --service"
+    }
+  ],
+  "manual_steps_not_executed": [
+    {
+      "id": "M1",
+      "title": "TUI：在 /sessions 选择器中看到并打开导入的原生会话",
+      "why_manual": "交互式终端；本轮授权不包括 TUI",
+      "verified": false
+    },
+    {
+      "id": "M2",
+      "title": "Desktop/Web：首页项目分组中看到并点击该聊天",
+      "why_manual": "图形界面；2.0.29 无会话深链；本轮授权不包括 GUI",
+      "verified": false
+    },
+    {
+      "id": "M3",
+      "title": "模型上下文消费：在导入会话中发送消息",
+      "why_manual": "需要模型调用（未授权）",
+      "verified": false
+    },
+    {
+      "id": "M4",
+      "title": "真实新消息回流到共享逻辑聊天",
+      "why_manual": "需要用户在宿主内真实发送消息（模型调用）",
+      "verified": false
+    }
+  ],
+  "evidence_layers": {
+    "SOURCE": "官方源码级证据（anomalyco/opencode @ 042d0832）",
+    "REAL_CLI": "真实 CLI 会话管理证据（本机二进制，隔离 standalone）",
+    "REAL_LIST": "真实原生列表查询证据（session list --format json）",
+    "DET_ON_REAL": "基于真实导出的隔离确定性证据（sessionFlow 侧逻辑，不是宿主行为）",
+    "UNVERIFIED": "尚未在真实宿主验证"
+  },
+  "gui_tui_end_to_end_verified": false
+}
