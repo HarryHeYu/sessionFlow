@@ -194,7 +194,7 @@
 
 ## 9. 最终实测记录
 
-- 实现与报告提交：`<待回填>`（Tree `<待回填>`）。
+- 实现与报告提交：`efcfc5396df6d196818d2fd93a13f509626a9f20`（Tree `c40104c154d8c54254fcfb83c93a1f2279a53dea`），分支 `r50a-release-acceptance`。
 - 冻结基线：`0450cf4db24dfe313af0bdf0591c7a507d18e1f2`（Tree `2948a5a878db536a9ff49191ccc0107699e8c430`）。
 - 最终发行物：`sessionflow-1.11.0-py3-none-any.whl`（606,781 字节，SHA-256 `91c1d1f6098793fc8b095be3d73e7305b479668c03527a81cc70e556d761a431`）；`sessionflow-1.11.0.tar.gz`（1,139,495 字节，SHA-256 `10e39f618eb3dde35fd43f537795ce0225eb44f5eaded38fc2fddb2e43f56089`）。
 - 定向回归：R50-A 相关 31 passed；更大定向集 191 passed；文档/一致性/打包 108 passed, 2 skipped。
