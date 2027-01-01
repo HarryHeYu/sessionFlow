@@ -17,11 +17,13 @@
 | Grok | ✗ | ✗ | ✓(仅 Claude Code) | ✓ | ✓(TUI/CLI) | ✓ | ✓ | ✗ |
 | Cursor / Grok Build | ✗ | ✗ | ✗ | ✓ | ✗(Agents Window) | ✓ | ✓ | ✗ |
 | Kiro | ✗ | ✗ | ✗ | ✓(CLI V3) | ✓(CLI/ACP) | ✓ | ✓(源码) | ✗ |
-| OpenCode | ✓(侧栏区) | ✓(侧栏区) | ✓(官方 session import) | ✓ | ✓ | ✓ | ✓ | ✓(locales) |
+| OpenCode | ✓(shell slot) | ✓(侧栏新增区，非默认列表) | ✓(官方 session import) | ✓(官方导入回验) | ✓ | ✓ | ✓ | ✓(locales) |
 
 ✓ 仅表示该能力存在公开契约或现有源码实现，**不代表真实宿主已验收**；✗ 表示未找到支持路径；? 表示未验证。
 
-**唯一具备原生侧栏聊天列表公开扩展契约的宿主：OpenCode（GUI 插件 `sidebar.section`，实验性 contract 1.22）。**
+**唯一具备宿主侧栏命名 shell slot 挂载公开契约的宿主：OpenCode（GUI 插件 `sidebar.section`，实验性 contract 1.22）。**
+
+**重要形态界定**：`sidebar.section` 属于 OpenCode 应用 shell 的 `Sidebar and home` 命名 slot，官方定义是「在命名 shell slot 内添加内容」，即**在宿主侧栏内新增插件渲染区**，不等于直接扩展默认原生聊天/会话列表模型；`session.panel.new.list`（`Session and panels` 分组）的具体列表融合行为亦未在文档定义。因此 OpenCode 当前形态与用户「原生聊天列表中直接展示」的规格仍有差距，需真实宿主验证或上游接口确认。其余 9 个宿主是「未找到公开支持路径」，并非绝对不可能实现。
 
 逐能力 10×10 明细与每条来源 URL/仓库路径以 `voyager/host_adapters/base.py::HOST_MATRIX` 为单一事实源：
 

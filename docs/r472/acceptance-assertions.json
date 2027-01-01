@@ -41,12 +41,12 @@
     {
       "name": "点击共享聊天使用官方 import_native_chat 且 execute=true",
       "pass": true,
-      "detail": "[{\"rpcId\":\"sessionflow\",\"method\":\"import_native_chat\",\"input\":{\"thread_id\":\"thr_c016fcd316\",\"directory\":\"E:/sessionflow-scratch/r472/tmp/fixture/proj-alpha\",\"execute\":true}}]"
+      "detail": "[{\"rpcId\":\"sessionflow\",\"method\":\"import_native_chat\",\"input\":{\"thread_id\":\"thr_d41a05f932\",\"directory\":\"E:/sessionflow-scratch/r472/tmp/fixture/proj-alpha\",\"execute\":true}}]"
     },
     {
-      "name": "获得真实 ses_ 原生会话身份并标记 owner badge",
+      "name": "仅在宿主确认后获得原生会话身份并标记 owner badge（HOST_CONFIRMATION_STUB）",
       "pass": true,
-      "detail": "[{\"id\":\"ses_264fdff032a4460db889a675\",\"opts\":{\"badge\":\"sessionFlow\",\"hideFromList\":false}}]"
+      "detail": "[{\"id\":\"ses_d401182e8ffe625ed558a44c\",\"opts\":{\"badge\":\"sessionFlow\",\"hideFromList\":false}}]"
     },
     {
       "name": "中文状态提示明确区分原生会话与模型调用",

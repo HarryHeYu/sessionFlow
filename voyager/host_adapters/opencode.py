@@ -209,6 +209,8 @@ def status(db: Optional[Path] = None) -> Dict[str, Any]:
     return {
         "provider": "opencode",
         "native_list_slot": "sidebar.section",
+        "native_sidebar_slot_kind": "plugin_contributed_sidebar_section",
+        "extends_default_native_chat_list": False,
         "contract": "1.22",
         "rpc_id": "sessionflow",
         "read_only": True,
@@ -264,8 +266,14 @@ def prepare_native_chat(
                 "model_invoked": False,
                 "executed": False,
                 "thread_id": tid,
-                "native_session_id": native_sid,
-                "resume_display": "opencode --session %s" % native_sid,
+                # Content-addressed planned id for official import idempotency.
+                # It is NOT a host-confirmed native session identity yet.
+                "planned_session_id": native_sid,
+                "native_session_id": "",
+                "host_confirmed": False,
+                "identity_trust_reason": "not_imported_yet",
+                "resume_display": "",
+                "planned_resume_display": "opencode --session %s" % native_sid,
                 "member_session_ids": member_sids,
                 "import_payload": payload,
                 "raw_history": {
@@ -275,7 +283,7 @@ def prepare_native_chat(
                 "notes_zh": [
                     "原始历史与接续上下文分开：导入仅包含可无损映射的文本消息，工具事件在 loss_report 中明确标注。",
                     "导入使用官方 opencode session import，不写宿主私有数据库，不调用任何模型。",
-                    "用户点击后在 OpenCode 宿主内执行；本轮仅准备契约载荷，未真实导入。",
+                    "用户点击后在 OpenCode 宿主内执行；本轮仅准备契约载荷，未真实导入，尚无宿主确认的原生会话身份。",
                 ],
             }
 
@@ -334,13 +342,32 @@ def import_native_chat(
     if not execute:
         return dict(prepared, executed=False, execution_gate="execute=False")
     payload = prepared["import_payload"]
+    requested_dir = str(Path(payload["info"]["location"]["directory"] or directory or ".").resolve())
     result = oci.import_into_opencode(
-        payload, directory=payload["info"]["location"]["directory"] or directory or ".",
+        payload, directory=requested_dir,
         exe=exe, work_dir=Path(str(db)).parent if db else None)
+    # A native session identity is trusted only when the official import
+    # succeeded, its export round-trip confirmed the exact planned id, and the
+    # exported project directory matches the shared project's ownership.
+    sid = result.get("verified_session_id") or result.get("native_session_id") or ""
+    exp_dir = result.get("verified_directory") or ""
+    reasons = []
+    if result.get("ok") is not True:
+        reasons.append("official_import_failed")
+    if result.get("verified_export") is not True:
+        reasons.append("export_roundtrip_not_verified")
+    if sid != prepared["planned_session_id"]:
+        reasons.append("session_id_mismatch")
+    if not exp_dir or Path(exp_dir).resolve() != Path(requested_dir).resolve():
+        reasons.append("project_directory_mismatch")
+    host_confirmed = not reasons
     return dict(prepared, executed=True, **{
         "import_result": result,
-        "native_session_id": result.get("native_session_id"),
-        "resume_display": result.get("resume_display", ""),
+        "host_confirmed": host_confirmed,
+        "identity_trust_reason": ("official_import_export_verified" if host_confirmed
+                                  else ",".join(reasons)),
+        "native_session_id": sid if host_confirmed else "",
+        "resume_display": result.get("resume_display", "") if host_confirmed else "",
     })
 
 

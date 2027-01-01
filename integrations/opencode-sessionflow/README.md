@@ -6,16 +6,16 @@
 
 | 能力 | OpenCode 公开契约 | 本插件落点 |
 | --- | --- | --- |
-| 原生侧栏区扩展 | GUI 插件 `ctx.AddSlot({ at: "sidebar.section" })`（contract 1.22，实验性） | `gui/init.js` |
+| 宿主侧栏区挂载 | GUI 插件 `ctx.AddSlot({ at: "sidebar.section" })`（contract 1.22，实验性；在应用 shell 的命名 slot 内新增插件渲染区，**不是**默认原生聊天列表模型扩展） | `gui/init.js` |
 | 原生侧栏数据读取 | `Server.RpcAsync("sessionflow", method, input)` + `ctx.rpc.register` | `src/rpc.ts`、`src/index.ts` |
 | 官方原生会话导入 | `opencode session import <json> --standalone --directory <dir>` | `voyager/integrations/opencode_import.py` |
-| 原生会话身份 | `ses_...`（`info.id` 幂等、导出回验） | `voyager/host_adapters/opencode.py` |
+| 原生会话身份 | 仅在官方导入成功 + export 回验确认 id 与目录归属（`host_confirmed=true`）后确认 `native_session_id`；准备阶段只给 `planned_session_id` | `voyager/host_adapters/opencode.py` |
 | 共享上下文消费 | `ctx.session.hook("context")`（默认关闭） | `src/index.ts` |
 | 中文界面 | `locales/zh-CN.json` + `I18n.T`，英文回退 | `gui/locales/` |
 
 ## 工作方式
 
-1. Window half 在 OpenCode 原生 `sidebar.section` 中渲染项目与历史聊天列表（简体中文，保留宿主语言与 Agent 品牌名）。
+1. Window half 在 OpenCode 应用 shell 的 `sidebar.section` 命名 slot 中渲染插件贡献的项目与历史聊天区（简体中文，保留宿主语言与 Agent 品牌名）；该 slot 属于宿主侧栏内的新增区，文档未证明可直接向默认原生聊天列表注入条目。
 2. Server half 通过短生命周期 `python -m voyager.api serve` stdio JSON-lines 桥接读取现有 Core 只读 `sidebar_*` 与 `native_host_*` ops；无常驻 HTTP 服务、无第二套会话数据库。
 3. 用户点击共享聊天时，走现有官方 `opencode session import` 路径准备真实 `ses_...` 原生会话并导出回验；不调用模型、不伪造原生身份。原始历史与编译上下文严格区分。
 

@@ -156,9 +156,14 @@ def test_prepare_native_chat_is_deterministic_and_never_executes(synthetic_db):
     assert a["executed"] is False
     assert a["model_invoked"] is False
     assert a["mode"] == "official_session_import"
-    assert a["native_session_id"] == b["native_session_id"]
-    assert a["native_session_id"].startswith("ses_")
-    assert a["import_payload"]["info"]["id"] == a["native_session_id"]
+    # Planned id is deterministic for import idempotency, but is NOT a
+    # host-confirmed native identity before official import succeeds.
+    assert a["planned_session_id"] == b["planned_session_id"]
+    assert a["planned_session_id"].startswith("ses_")
+    assert a["native_session_id"] == ""
+    assert a["host_confirmed"] is False
+    assert a["identity_trust_reason"] == "not_imported_yet"
+    assert a["import_payload"]["info"]["id"] == a["planned_session_id"]
     assert a["import_payload"]["info"]["location"]["directory"] == \
         synthetic_db["alpha"]
     assert len(a["import_payload"]["messages"]) == 6
@@ -190,6 +195,8 @@ def test_official_import_execution_reuses_roundtrip_verification(synthetic_db, m
         return {
             "ok": True,
             "native_session_id": payload["info"]["id"],
+            "verified_session_id": payload["info"]["id"],
+            "verified_directory": payload["info"]["location"]["directory"],
             "resume_display": "opencode --session %s" % payload["info"]["id"],
             "verified_export": True,
             "roundtrip_message_count": len(payload["messages"]),
@@ -205,6 +212,41 @@ def test_official_import_execution_reuses_roundtrip_verification(synthetic_db, m
     assert len(calls) == 1
     assert calls[0][1] == synthetic_db["alpha"]
     assert res["import_result"]["verified_export"] is True
+    assert res["host_confirmed"] is True
+    assert res["identity_trust_reason"] == "official_import_export_verified"
+    assert res["native_session_id"] == res["planned_session_id"]
+    assert res["resume_display"].startswith("opencode --session ses_")
+
+
+@pytest.mark.parametrize("override,expected_reason", [
+    ({"ok": False, "error": "import failed"}, "official_import_failed"),
+    ({"verified_export": False}, "export_roundtrip_not_verified"),
+    ({"verified_session_id": "ses_forged"}, "session_id_mismatch"),
+    ({"verified_directory": "E:/somewhere/else"}, "project_directory_mismatch"),
+    ({"verified_directory": ""}, "project_directory_mismatch"),
+])
+def test_native_identity_rejected_without_host_confirmation_and_ownership(
+        synthetic_db, monkeypatch, override, expected_reason):
+    """A ses_ prefix alone must never become a trusted native identity."""
+    def fake_import(payload, *, directory, exe=None, env=None, work_dir=None,
+                    timeout_s=60.0, runner=None):
+        return dict({
+            "ok": True,
+            "native_session_id": payload["info"]["id"],
+            "verified_session_id": payload["info"]["id"],
+            "verified_directory": payload["info"]["location"]["directory"],
+            "resume_display": "opencode --session %s" % payload["info"]["id"],
+            "verified_export": True,
+        }, **override)
+
+    monkeypatch.setattr(native_opencode.oci, "import_into_opencode", fake_import)
+    res = native_opencode.import_native_chat(
+        synthetic_db["db"], thread_id=synthetic_db["thread_id"],
+        directory=synthetic_db["alpha"], execute=True)
+    assert res["host_confirmed"] is False
+    assert res["native_session_id"] == ""
+    assert res["resume_display"] == ""
+    assert expected_reason in res["identity_trust_reason"]
 
 
 def test_context_hook_text_distinguishes_compiled_context_from_raw_chat(synthetic_db):
@@ -250,6 +292,8 @@ def test_status_declares_read_only_and_unverified_real_host(synthetic_db):
     st = native_opencode.status(synthetic_db["db"])
     assert st["read_only"] is True
     assert st["native_list_slot"] == "sidebar.section"
+    assert st["native_sidebar_slot_kind"] == "plugin_contributed_sidebar_section"
+    assert st["extends_default_native_chat_list"] is False
     assert st["real_host_verified"] is False
     assert st["model_invoked"] is False
     assert st["execution"]["connected"] is False

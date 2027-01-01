@@ -21,7 +21,7 @@
 | Grok | `NO_SUPPORT_PATH_FOUND` | TUI /resume 与 /sessions 为内置选择器，无插件注入项目列表 API | `https://docs.grok.com/build/features/sessions` |
 | Cursor | `NO_SUPPORT_PATH_FOUND` | Agents Window workspaceOpen 可返回 pluginPaths，但不扩展项目/文件夹列表 | `https://cursor.com/docs/hooks` |
 | Kiro | `NO_SUPPORT_PATH_FOUND` | .kiro/ 配置跨 IDE/CLI/Web 共享，但不扩展原生项目列表 | `https://docs.kiro.dev/` |
-| OpenCode | `PUBLIC_CONTRACT` | GUI 实验性插件 AddSlot at sidebar.section / sidebar.footer 注入原生侧栏区；无项目树直接替换 API | `https://opencode.ai/docs/build/plugins/gui` |
+| OpenCode | `PUBLIC_CONTRACT` | GUI 实验性插件 AddSlot at sidebar.section / sidebar.footer 向应用 shell 命名 slot 挂载插件 UI；文档未定义项目树直接替换或默认列表注入 API | `https://opencode.ai/docs/build/plugins/gui` |
 
 ## C2 原生聊天列表/侧栏扩展 (`chat_list_extension`)
 
@@ -36,7 +36,7 @@
 | Grok | `NO_SUPPORT_PATH_FOUND` | 无公开聊天列表扩展 API | `https://docs.grok.com/build/features/sessions` |
 | Cursor | `NO_SUPPORT_PATH_FOUND` | Hooks 仅提供 sessionStart 上下文与工具拦截，无原生聊天列表注入 API | `https://cursor.com/docs/hooks` |
 | Kiro | `NO_SUPPORT_PATH_FOUND` | SessionStart/SessionEnd 钩子与 Steering/Specs 无聊天列表注入 API | `https://kiro.dev/docs/hooks/types` |
-| OpenCode | `PUBLIC_CONTRACT` | GUI 插件 AddSlot at sidebar.section / session.panel.new.list 渲染原生侧栏聊天列表，点击经 Server.RpcAsync 触发 | `https://opencode.ai/docs/build/plugins/gui` |
+| OpenCode | `PUBLIC_CONTRACT` | GUI AddSlot at sidebar.section（Sidebar and home 分组）为宿主侧栏内新增插件渲染区；session.panel.new.list 属 Session and panels 分组。文档仅定义『在命名 shell slot 内添加内容』，未证明可直接扩展默认原生聊天列表模型，需真实宿主验证 | `https://opencode.ai/docs/build/plugins/gui` |
 
 ## C3 外部聊天记录导入 (`external_history_import`)
 
@@ -66,7 +66,7 @@
 | Grok | `PUBLIC_CONTRACT` | grok -p --output-format json 返回 sessionId；-s 命名新会话 UUID；hooks sessionId | `https://docs.grok.com/build/features/sessions` |
 | Cursor | `PUBLIC_CONTRACT` | sessionStart session_id（same as conversation_id）、conversation_id、transcript_path | `https://cursor.com/docs/hooks` |
 | Kiro | `PUBLIC_CONTRACT` | CLI V3 SessionStart（兼容 agentSpawn）输入含 session_id、cwd | `https://kiro.dev/docs/hooks/types` |
-| OpenCode | `PUBLIC_CONTRACT` | 导入/创建返回 ses_... 原生 ID；ctx.session.create / ctx.session.get | `https://opencode.ai/docs/build/plugins/server` |
+| OpenCode | `PUBLIC_CONTRACT` | 官方导入 + export 回验确认 native_session_id 与目录归属；Sessions.SetOwner 仅在 host_confirmed=true 时调用，不凭 ses_ 前缀判断 | `voyager/integrations/opencode_import.py` |
 
 ## C5 点击聊天后打开/恢复/接续 (`click_open_continue`)
 

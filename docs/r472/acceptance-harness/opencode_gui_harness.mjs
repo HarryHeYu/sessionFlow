@@ -9,8 +9,8 @@ import vm from "node:vm";
 import { execFileSync } from "node:child_process";
 
 const REPO = path.resolve(process.argv[2]);
-const FIXTURE = process.env.R472_FIXTURE_DIR ||
-  path.join(os.tmpdir(), "sessionflow-r472-fixture");
+const FIXTURE = path.resolve(process.env.R472_FIXTURE_DIR ||
+  path.join(os.tmpdir(), "sessionflow-r472-fixture"));
 const GUI = path.join(REPO, "integrations", "opencode-sessionflow", "gui");
 const DB = path.join(FIXTURE, "synthetic.db");
 const PYTHON = process.env.R472_PYTHON || "C:/Python314/python.exe";
@@ -59,8 +59,45 @@ const Server = {
     assertRpcId(rpcId);
     const op = OP_BY_RPC[method];
     if (!op) return { ok: false, error: "unknown rpc: " + method };
+    // Harness must never spawn a real `opencode` binary.  For an explicit
+    // click (execute=true) it validates the prepared payload through the real
+    // Python bridge, then returns a clearly labelled HOST_CONFIRMATION_STUB
+    // that mimics official import + export round-trip identity confirmation
+    // and project-directory ownership.  This is NOT a real host import.
+    if (method === "import_native_chat" && input.execute === true) {
+      const prepared = bridge("native_host_prepare", { thread_id: input.thread_id,
+        directory: input.directory });
+      if (!prepared.ok || !prepared.json.result.ok) return prepared;
+      const r = prepared.json.result;
+      const payload = r.import_payload;
+      const reqDir = path.resolve(payload.info.location.directory);
+      const owned = path.resolve(input.directory || "") === reqDir &&
+        reqDir.startsWith(FIXTURE);
+      const sid = r.planned_session_id;
+      return {
+        ok: true,
+        json: {
+          result: {
+            ...r,
+            executed: true,
+            host_confirmed: owned,
+            identity_trust_reason: owned
+              ? "HOST_CONFIRMATION_STUB:official_import_export_verified"
+              : "project_directory_mismatch",
+            native_session_id: owned ? sid : "",
+            resume_display: owned ? "opencode --session " + sid : "",
+            import_result: {
+              ok: owned,
+              verified_export: owned,
+              verified_session_id: owned ? sid : "",
+              verified_directory: owned ? reqDir : "",
+            },
+          },
+        },
+      };
+    }
     const safeInput = method === "import_native_chat"
-      ? { ...input, execute: false } // harness must never spawn a real opencode binary
+      ? { ...input, execute: false }
       : input;
     return bridge(op, safeInput);
   },
@@ -191,7 +228,7 @@ const main = async () => {
     rpcCalls.some((c) => c.method === "import_native_chat" &&
       c.input.execute === true && c.input.thread_id),
     JSON.stringify(rpcCalls.filter((c) => c.method === "import_native_chat")));
-  check("获得真实 ses_ 原生会话身份并标记 owner badge",
+  check("仅在宿主确认后获得原生会话身份并标记 owner badge（HOST_CONFIRMATION_STUB）",
     owners.length === 1 && owners[0].id.startsWith("ses_") &&
     owners[0].opts.badge === "sessionFlow" && owners[0].opts.hideFromList === false,
     JSON.stringify(owners));

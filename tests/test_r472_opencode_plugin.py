@@ -51,6 +51,9 @@ def test_gui_entry_uses_native_sidebar_slot_and_no_fixed_panel():
     assert "view.Memo(" in js
     assert "view.Handler(" in js
     assert "session.updated" in js
+    # Identity trust: host confirmation, never a ses_ prefix guess.
+    assert "result.host_confirmed === true" in js
+    assert 'startsWith("ses_")' not in js
     # Generation guard: stale async responses must never overwrite newer state.
     assert "state.attempt !== attempt" in js
     # Chinese status distinguishes compiled context from raw chat.

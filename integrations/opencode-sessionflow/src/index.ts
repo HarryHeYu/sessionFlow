@@ -87,6 +87,8 @@ export default Plugin.define({
         result: {
           provider: "opencode",
           native_list_slot: "sidebar.section",
+          native_sidebar_slot_kind: "plugin_contributed_sidebar_section",
+          extends_default_native_chat_list: false,
           rpc_id: "sessionflow",
           read_only: true,
           model_invoked: false,

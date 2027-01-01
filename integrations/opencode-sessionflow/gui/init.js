@@ -102,10 +102,11 @@ module.exports = plugin.defineWindow((ctx) => {
           return;
         }
         const nativeId = result.native_session_id || "";
-        // Only an official imported session may be marked as an OpenCode
-        // native session.  Independent foreign-agent chats have no native
-        // identity here and must never be claimed via Sessions.SetOwner.
-        if (result.mode === "official_session_import" && nativeId.startsWith("ses_")) {
+        // Identity trust rule: only a host-confirmed official import (export
+        // round-trip + project directory match) may be marked as an OpenCode
+        // native session.  A `ses_` prefix, planned id, or foreign agent's
+        // native_id is never sufficient for Sessions.SetOwner.
+        if (result.host_confirmed === true && nativeId) {
           Sessions.SetOwner(nativeId, {
             badge: "sessionFlow",
             hideFromList: false,
@@ -113,8 +114,9 @@ module.exports = plugin.defineWindow((ctx) => {
         }
         const notice = result.mode === "existing_native_session"
           ? I18n.T("no_list_injection") + "：" + (result.notes_zh || []).join(" ")
-          : result.import_result && result.import_result.ok === false
-            ? I18n.T("import_failed") + (result.import_result.error || "")
+          : result.host_confirmed !== true
+            ? I18n.T("import_failed") + (result.identity_trust_reason || "") +
+              (result.import_result && result.import_result.error ? "：" + result.import_result.error : "")
             : I18n.T("imported") + (result.resume_display || nativeId);
         state = { ...state, tag: "ready", notice };
         changed.Fire();

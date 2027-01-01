@@ -220,12 +220,18 @@ def import_into_opencode(
             raise RuntimeError(
                 f"round-trip message count mismatch: imported {len(api_payload['messages'])}, "
                 f"exported {len(msgs)}")
+        # Host-confirmed identity and project ownership from the exported info,
+        # so callers never have to trust a `ses_` string prefix alone.
+        exp_info = exported.get("info") or {}
+        exp_loc = exp_info.get("location") or {}
         return {
             "ok": True,
             "native_session_id": sid,
             "resume_argv": [opencode, "--session", sid],
             "resume_display": f"opencode --session {sid}",
             "verified_export": True,
+            "verified_session_id": exp_info.get("id") or "",
+            "verified_directory": exp_loc.get("directory") or "",
             "roundtrip_message_count": len(msgs),
             "loss_report": loss,
             "import_file": str(json_file),
