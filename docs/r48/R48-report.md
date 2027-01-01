@@ -196,9 +196,10 @@
 |---|---|
 | 冻结实现 Commit / Tree | `656e0e72d16b5f075210f36e5698a944bba69dfc` / `e78fe5c07dd581015018b956dae20703c238f7ae` |
 | 冻结报告 Commit / Tree | `b0222f09a4a2c4f44f5092c2beb3ab164d165904` / `ac12b6f727d5a70e0fa118359a15ae8d6f9197c8` |
-| 当前分支 / HEAD | `r48-native-convergence` / `b0222f09a4a2c4f44f5092c2beb3ab164d165904` |
-| 工作区 | 干净（提交本报告后仅新增 `docs/r48/R48-report.md`） |
-| Bundle | `E:/sessionflow-scratch/r474/backup/sessionflow-r451-r474.bundle`；`git bundle verify` 通过；SHA-256 `35651f50ddfb52cc7c3b7d500cefd164ceef87fc03c01ce6420a861f7b64dcc6` |
+| 当前分支 / HEAD | `r48-native-convergence` / `bd7c302d6694a5d788aa679a6bc379ac8cefa6cf`（报告 Tree `96cf83fc8cea38a99c7db2197c7c5c3cbb1b287a`） |
+| 工作区 | 干净（仅新增 `docs/r48/R48-report.md`） |
+| R47.4 冻结 Bundle | `E:/sessionflow-scratch/r474/backup/sessionflow-r451-r474.bundle`；`git bundle verify` 通过；SHA-256 `35651f50ddfb52cc7c3b7d500cefd164ceef87fc03c01ce6420a861f7b64dcc6`（未改动） |
+| R48 备份 Bundle | `E:/sessionflow-scratch/r48/backup/sessionflow-r451-r48.bundle`；`git bundle verify` 通过，`list-heads` 含 `r48-native-convergence`；SHA-256 `eb5e607aa89fdd07892e087e8628291b25928c8d49b30b9d4823691db8169f8f` |
 | 推送 / 合并 / 发布 | 均未执行 |
 
 **停止状态（中文）**：R47.4 已冻结；已实现与隔离验证通过的范围保持 R47.4 原状；真实宿主 GUI/TUI、点击恢复、模型消费与新消息回流**尚未验证**；WorkBuddy 与 Antigravity 原生列表共享**未找到公开支持路径**（不等于绝对不可能）；Codex 仅**源码级发现** `thread/inject_items` 官方增量追加路径，待用户决定优先宿主、降级策略与 v1.11.0 发布范围。
