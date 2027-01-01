@@ -205,4 +205,6 @@
 - 副本识别确定性反例脚本：8 组输出与 §9.2 一致，未落库、未改动源码。
 - 临时资源清理：删除 `E:/sessionflow-scratch/r49/tmp/`（参考源码快照、pytest 临时目录、缓存），释放 **20,520,071 字节（约 19.57 MiB）**；保留 `worktrees/` 与 `backup/`。
 - 未执行完整全量回归、未构建 wheel/sdist、未运行真实宿主、未触发远端 CI（无推送授权）；历史 2351 / 920 / 15 项证据不代替最终候选全量验证。
-- 提交与 bundle 身份见收尾记录提交。
+- 实现与报告提交：`57754120b98ec7cf9355232e8d6f122e65f0bdc1`（Tree `f9faddf3c641a68415838a631ada786434c1fdd5`），分支 `r49-release-v1110`。
+- 备份 bundle：`E:/sessionflow-scratch/r49/backup/sessionflow-r451-r49.bundle`；`git bundle verify` 通过，`list-heads` 含 `r49-release-v1110` 与冻结分支；本报告收尾提交随后并入该 bundle。
+- 冻结分支 `r48-native-convergence`（`ce38749`）、`r474-native-delta-sync`（`b0222f0`）、`r471-chinese-shared-chat`（`19fb535`）与各自既有 bundle 均未改动。
