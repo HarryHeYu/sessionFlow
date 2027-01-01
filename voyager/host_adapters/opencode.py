@@ -10,18 +10,44 @@ Grounded in documented public contracts:
   (official native session import, already wrapped in
   :mod:`voyager.integrations.opencode_import`).
 
+Version lock (R47.3): the GUI ``sidebar.section`` slot exists only in upstream
+builds newer than the pinned host and is absent from OpenCode 2.0.29; the
+official ``session import`` IS present there and lands the chat in the host's
+default native list (see :data:`NATIVE_LIST_ENTRY`).  The import path is the
+one pursued; the panel path is kept as optional and is not extended.
+
 This module prepares the deterministic read-side payloads and the exact RPC
-schema consumed by ``integrations/opencode-sessionflow``.  It never imports
-a session into a real host, never spawns a model, and never writes a second
-authoritative session store.
+schema consumed by ``integrations/opencode-sessionflow``.  It never spawns a
+model and never writes a second authoritative session store.  An executed,
+host-confirmed import records only the lease + pending-attach binding the one
+handoff engine records, so the continuation reflows into the shared thread.
 """
 from __future__ import annotations
 
+import os
 from pathlib import Path
-from typing import Any, Dict, List, Optional
+from typing import Any, Callable, Dict, List, Optional
 
 from .. import chat_sidebar
 from ..integrations import opencode_import as oci
+
+#: How a shared chat enters OpenCode's default native list on the pinned host.
+#: Source-level evidence at OpenCode 2.0.29 (anomalyco/opencode @ 042d0832):
+#: ``SessionTransfer.import`` publishes ``session.created`` through the same
+#: projector as a native session; ``session.list`` (``GET /api/session``) is a
+#: plain query on ``session_v2`` by project/directory with ``parent_id IS NULL``,
+#: which is exactly what the TUI ``/sessions`` picker and the Desktop/Web home
+#: index call.  Not yet observed on a real host (``real_host_verified`` stays
+#: False until an authorised run).
+NATIVE_LIST_ENTRY: Dict[str, Any] = {
+    "mechanism": "official_session_import",
+    "host_version": oci.HOST_CONTRACT["opencode_version"],
+    "source_commit": oci.HOST_CONTRACT["source_commit"],
+    "extends_default_native_chat_list": True,
+    "evidence": "OPEN_SOURCE_SOURCE",
+    "real_host_verified": False,
+    "sidebar_slot_min_upstream": "2.6.x (absent in 2.0.29)",
+}
 
 PROVIDER_LABELS_ZH: Dict[str, str] = {
     "workbuddy": "WorkBuddy",
@@ -208,12 +234,21 @@ def status(db: Optional[Path] = None) -> Dict[str, Any]:
     m = chat_sidebar.meta(db)
     return {
         "provider": "opencode",
+        # The plugin sidebar slot (upstream >= 2.6.x only): a separate
+        # plugin-rendered section, NOT the default native chat list.
         "native_list_slot": "sidebar.section",
         "native_sidebar_slot_kind": "plugin_contributed_sidebar_section",
         "extends_default_native_chat_list": False,
+        "sidebar_slot_available_on_pinned_host": False,
+        # The official import path (present on the pinned host): the chat IS a
+        # first-class entry in the default native list.  Source-level only.
+        "native_list_entry": dict(NATIVE_LIST_ENTRY),
+        "import_extends_default_native_chat_list": True,
+        "host_contract": dict(oci.HOST_CONTRACT),
         "contract": "1.22",
         "rpc_id": "sessionflow",
         "read_only": True,
+        "execute_writes": "lease + pending attach only (sessionFlow bookkeeping)",
         "db_exists": m.get("db_exists", False),
         "counts": m.get("counts", {}),
         "execution": chat_sidebar.execution_status(),
@@ -321,12 +356,62 @@ def prepare_native_chat(
         store.close()
 
 
+def bind_native_session(db: Optional[Path], thread_id: str, native_sid: str,
+                        directory: str, member_session_ids: Optional[List[str]] = None,
+                        ) -> Dict[str, Any]:
+    """Bind a host-confirmed native session to its shared WorkThread.
+
+    Mirrors the one handoff engine's OpenCode branch
+    (:mod:`voyager.continuity`): take the single-writer lease for the host and
+    record the pending attach keyed by the EXACT native id, so the next scan
+    attaches the continuation by identity
+    (:func:`voyager.auto.resolve_pending_attaches`) instead of leaving it as an
+    orphan that never reflows.  This is sessionFlow's own bookkeeping; no chat
+    history is written.
+    """
+    from ..store import Store
+
+    store = Store(db)
+    try:
+        session_id = "opencode:" + native_sid
+        if store.q("SELECT 1 AS x FROM thread_sessions WHERE thread_id=? AND session_id=?",
+                   (thread_id, session_id)):
+            return {"pending_recorded": False, "session_id": session_id,
+                    "reason": "native_session_already_member"}
+        source_provider = source_session = None
+        if member_session_ids:
+            row = store.q("SELECT provider, native_id FROM sessions WHERE id=?",
+                          (member_session_ids[0],))
+            if row:
+                source_provider, source_session = row[0]["provider"], row[0]["native_id"]
+        lease_token = None
+        try:
+            granted, lease = store.thread_lease_acquire(
+                thread_id, "opencode", native_session_id=native_sid,
+                pid=os.getpid(), steal=True)
+            if granted and lease:
+                lease_token = lease["lease_token"]
+        except Exception:
+            lease_token = None
+        store.pending_record(
+            thread_id, "opencode", native_session_id=native_sid,
+            note="opencode official session import (%s)" % native_sid,
+            repo_root=directory, cwd=directory,
+            source_provider=source_provider, source_session=source_session,
+            lease_token=lease_token)
+        return {"pending_recorded": True, "session_id": session_id,
+                "lease_token": lease_token}
+    finally:
+        store.close()
+
+
 def import_native_chat(
     db: Optional[Path] = None,
     thread_id: str = "",
     directory: str = "",
     execute: bool = False,
     exe: Optional[str] = None,
+    runner: Optional[Callable[..., Any]] = None,
 ) -> Dict[str, Any]:
     """Official OpenCode ``session import`` bridge, gated by ``execute``.
 
@@ -334,18 +419,21 @@ def import_native_chat(
     With ``execute=True`` — called only after an explicit user click in a
     real OpenCode host — reuses :func:`opencode_import.import_into_opencode`
     with its offline model guard and export verification.  It never prompts a
-    model and never writes sessionFlow's index.
+    model and never writes sessionFlow's index.  A host-confirmed import then
+    records the lease + pending-attach binding (see :func:`bind_native_session`)
+    so the user's continuation reflows into the same shared chat.
     """
     prepared = prepare_native_chat(db=db, thread_id=thread_id, directory=directory)
     if not prepared.get("ok") or prepared.get("mode") != "official_session_import":
         return prepared
     if not execute:
-        return dict(prepared, executed=False, execution_gate="execute=False")
+        return dict(prepared, executed=False, execution_gate="execute=False",
+                    pending_recorded=False)
     payload = prepared["import_payload"]
     requested_dir = str(Path(payload["info"]["location"]["directory"] or directory or ".").resolve())
     result = oci.import_into_opencode(
         payload, directory=requested_dir,
-        exe=exe, work_dir=Path(str(db)).parent if db else None)
+        exe=exe, work_dir=Path(str(db)).parent if db else None, runner=runner)
     # A native session identity is trusted only when the official import
     # succeeded, its export round-trip confirmed the exact planned id, and the
     # exported project directory matches the shared project's ownership.
@@ -361,6 +449,11 @@ def import_native_chat(
     if not exp_dir or Path(exp_dir).resolve() != Path(requested_dir).resolve():
         reasons.append("project_directory_mismatch")
     host_confirmed = not reasons
+    binding = (bind_native_session(
+        db, prepared["thread_id"], sid, requested_dir,
+        prepared.get("member_session_ids")) if host_confirmed
+        else {"pending_recorded": False,
+              "reason": "native_identity_not_confirmed"})
     return dict(prepared, executed=True, **{
         "import_result": result,
         "host_confirmed": host_confirmed,
@@ -368,6 +461,9 @@ def import_native_chat(
                                   else ",".join(reasons)),
         "native_session_id": sid if host_confirmed else "",
         "resume_display": result.get("resume_display", "") if host_confirmed else "",
+        "already_existed": bool(result.get("already_existed")),
+        "pending_recorded": bool(binding.get("pending_recorded")),
+        "reflow_binding": binding,
     })
 
 

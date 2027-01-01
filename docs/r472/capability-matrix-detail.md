@@ -21,7 +21,7 @@
 | Grok | `NO_SUPPORT_PATH_FOUND` | TUI /resume 与 /sessions 为内置选择器，无插件注入项目列表 API | `https://docs.grok.com/build/features/sessions` |
 | Cursor | `NO_SUPPORT_PATH_FOUND` | Agents Window workspaceOpen 可返回 pluginPaths，但不扩展项目/文件夹列表 | `https://cursor.com/docs/hooks` |
 | Kiro | `NO_SUPPORT_PATH_FOUND` | .kiro/ 配置跨 IDE/CLI/Web 共享，但不扩展原生项目列表 | `https://docs.kiro.dev/` |
-| OpenCode | `PUBLIC_CONTRACT` | GUI 实验性插件 AddSlot at sidebar.section / sidebar.footer 向应用 shell 命名 slot 挂载插件 UI；文档未定义项目树直接替换或默认列表注入 API | `https://opencode.ai/docs/build/plugins/gui` |
+| OpenCode | `PUBLIC_CONTRACT` | GUI 实验性插件 AddSlot at sidebar.section / sidebar.footer 仅上游 ≥2.6.x 存在（2.0.29 源码无 AddSlot/plugin.toml）；项目归属由官方导入 --directory 经 location.get→project.resolve 写入 session_v2.project_id/directory | `anomalyco/opencode@042d0832 packages/core/src/session/transfer.ts` |
 
 ## C2 原生聊天列表/侧栏扩展 (`chat_list_extension`)
 
@@ -36,7 +36,7 @@
 | Grok | `NO_SUPPORT_PATH_FOUND` | 无公开聊天列表扩展 API | `https://docs.grok.com/build/features/sessions` |
 | Cursor | `NO_SUPPORT_PATH_FOUND` | Hooks 仅提供 sessionStart 上下文与工具拦截，无原生聊天列表注入 API | `https://cursor.com/docs/hooks` |
 | Kiro | `NO_SUPPORT_PATH_FOUND` | SessionStart/SessionEnd 钩子与 Steering/Specs 无聊天列表注入 API | `https://kiro.dev/docs/hooks/types` |
-| OpenCode | `PUBLIC_CONTRACT` | GUI AddSlot at sidebar.section（Sidebar and home 分组）为宿主侧栏内新增插件渲染区；session.panel.new.list 属 Session and panels 分组。文档仅定义『在命名 shell slot 内添加内容』，未证明可直接扩展默认原生聊天列表模型，需真实宿主验证 | `https://opencode.ai/docs/build/plugins/gui` |
+| OpenCode | `OPEN_SOURCE_SOURCE` | 官方 session import 经 SessionEvent.Created→projector 写入 session_v2（root，parent_id NULL）；session.list（GET /api/session）是对同一张表按 project/directory + parent_id IS NULL 的查询，TUI /sessions 与 Desktop/Web 首页均调用它：导入会话与原生会话在默认列表模型上不可区分。源码级证据，真实宿主未验证 | `anomalyco/opencode@042d0832 packages/core/src/session/{transfer,store,projector}.ts; packages/tui/src/component/dialog-session-list.tsx; packages/app/src/home/sessions/index.ts` |
 
 ## C3 外部聊天记录导入 (`external_history_import`)
 
@@ -51,7 +51,7 @@
 | Grok | `PUBLIC_CONTRACT` | grok import 仅支持从 Claude Code 导入；无任意跨 Agent 外部历史导入 | `https://docs.grok.com/build/cli/reference` |
 | Cursor | `NO_SUPPORT_PATH_FOUND` | 无公开外部 transcript 导入 API；Codex/Grok 的导入目标是 Cursor 而非由 Cursor 导入任意历史 | `https://cursor.com/docs/hooks` |
 | Kiro | `NO_SUPPORT_PATH_FOUND` | 无公开外部会话导入 API | `https://kiro.dev/docs/hooks/types` |
-| OpenCode | `PUBLIC_CONTRACT` | 官方 opencode session import <json> --standalone --directory，保留指定 info.id 且幂等；已由 Core 封装 | `voyager/integrations/opencode_import.py` |
+| OpenCode | `OPEN_SOURCE_SOURCE` | POST /api/experimental/session/import（CLI opencode session import <json> --standalone --directory）：保留 info.id/title，重写 projectID/location；同 id 已存在→ImportConflictError→HTTP 409，无任何写入，无 force 参数；CLI 对 409 与成功均退出 0，仅文本可区分；未 settled 消息被静默丢弃；Core 仅在本次创建且回验失败时回滚删除 | `anomalyco/opencode@042d0832 packages/core/src/session/transfer.ts; packages/cli/src/commands/handlers/session/import.ts; packages/server/src/handlers/session.ts` |
 
 ## C4 原生聊天身份获取 (`native_chat_identity`)
 
@@ -66,7 +66,7 @@
 | Grok | `PUBLIC_CONTRACT` | grok -p --output-format json 返回 sessionId；-s 命名新会话 UUID；hooks sessionId | `https://docs.grok.com/build/features/sessions` |
 | Cursor | `PUBLIC_CONTRACT` | sessionStart session_id（same as conversation_id）、conversation_id、transcript_path | `https://cursor.com/docs/hooks` |
 | Kiro | `PUBLIC_CONTRACT` | CLI V3 SessionStart（兼容 agentSpawn）输入含 session_id、cwd | `https://kiro.dev/docs/hooks/types` |
-| OpenCode | `PUBLIC_CONTRACT` | 官方导入 + export 回验确认 native_session_id 与目录归属；Sessions.SetOwner 仅在 host_confirmed=true 时调用，不凭 ses_ 前缀判断 | `voyager/integrations/opencode_import.py` |
+| OpenCode | `OPEN_SOURCE_SOURCE` | 导出回验返回 info.id 与 location.directory；仅当两者与计划 id/请求目录一致才 host_confirmed；已存在会话须以前缀内容匹配确认，绝不凭 ses_ 前缀 | `voyager/integrations/opencode_import.py` |
 
 ## C5 点击聊天后打开/恢复/接续 (`click_open_continue`)
 
@@ -81,7 +81,7 @@
 | Grok | `PUBLIC_CONTRACT` | /resume、grok --resume <id>、-r、-c、grok agent stdio (ACP) | `https://docs.grok.com/build/features/sessions` |
 | Cursor | `NO_SUPPORT_PATH_FOUND` | 无公开外部按 ID 打开/恢复 Agents Window 聊天 API | `https://cursor.com/docs/hooks` |
 | Kiro | `PUBLIC_CONTRACT` | kiro-cli 会话管理与 ACP 集成；IDE 无外部按 ID 打开 API | `https://docs.kiro.dev/` |
-| OpenCode | `PUBLIC_CONTRACT` | opencode --session <id> 与 ctx.session.prompt({sessionID, text})；需用户点击与授权 | `voyager/integrations/opencode_import.py` |
+| OpenCode | `OPEN_SOURCE_SOURCE` | opencode --session <id>（继续，不存在则创建）/ run --session / acp --session；TUI /sessions 选择器与 Desktop/Web 首页点击打开同一会话；继续使用宿主输入框，未发送前不调用模型；2.0.29 无会话深链（仅 opencode://console/authorized） | `anomalyco/opencode@042d0832 packages/cli/src/commands/commands.ts` |
 
 ## C6 当前 Agent 对共享上下文的消费 (`shared_context_consumption`)
 
@@ -111,7 +111,7 @@
 | Grok | `PUBLIC_CONTRACT` | chat_history.jsonl / updates.jsonl 索引与 --rules 规则刷新 | `voyager/integrations/grok.py` |
 | Cursor | `PUBLIC_CONTRACT` | transcript_path / CURSOR_TRANSCRIPT_PATH 只读索引 + stop 钩子 | `https://cursor.com/docs/hooks` |
 | Kiro | `OPEN_SOURCE_SOURCE` | SessionEnd/Stop 钩子与索引扫描（IDE 仅运行 SessionStart） | `https://kiro.dev/docs/hooks/types` |
-| OpenCode | `PUBLIC_CONTRACT` | ctx.event.subscribe + Server.OnEvent('session.updated') + Core 增量扫描与 pending 自动附着 | `https://opencode.ai/docs/build/plugins/server` |
+| OpenCode | `OPEN_SOURCE_SOURCE` | durable 会话事件均带 sessionID+seq（GET /api/experimental/session/:id/log SSE、插件 ctx.event.subscribe）；可靠关联回共享聊天依赖 pending attach 记录精确原生 id——R47.3 修复适配器导入路径未记录 pending 的缺口 | `anomalyco/opencode@042d0832 packages/schema/src/session-event.ts; voyager/host_adapters/opencode.py` |
 
 ## C8 官方插件/SDK/扩展协议 (`official_plugin_or_sdk`)
 
@@ -126,7 +126,7 @@
 | Grok | `PUBLIC_CONTRACT` | grok plugin、hooks、MCP、ACP stdio、JSON 输出 | `https://docs.grok.com/build/cli/reference` |
 | Cursor | `PUBLIC_CONTRACT` | Hooks、MCP、VS Code 扩展生态（扩展视图属于独立面板，不等价原生列表） | `https://cursor.com/docs/hooks` |
 | Kiro | `PUBLIC_CONTRACT` | Hooks、Steering、Specs、MCP、Skills、Powers、ACP integrations、Kiro for VS Code | `https://docs.kiro.dev/` |
-| OpenCode | `PUBLIC_CONTRACT` | @opencode/plugin Server/TUI/GUI/RPC 四部分，plugin.toml contract 1.22 + capabilities | `https://opencode.ai/docs/build/plugins/` |
+| OpenCode | `OPEN_SOURCE_SOURCE` | 2.0.29：JS 插件 {id, setup(ctx)}（ctx.session.hook / ctx.event.subscribe）+ HTTP API（/api/session*，/openapi.json）；plugin.toml contract 1.22 的 GUI 插件仅上游 ≥2.6.x | `anomalyco/opencode@042d0832 packages/plugin/src/promise/adapter.ts` |
 
 ## C9 现有 sessionFlow 适配器复用 (`reusable_sessionflow_adapter`)
 
@@ -156,5 +156,5 @@
 | Grok | `OPEN_SOURCE_SOURCE` | 规则/注入文本可中文；TUI 无第三方语言包契约 | `voyager/integrations/grok_native.py` |
 | Cursor | `OPEN_SOURCE_SOURCE` | 注入文本可中文；宿主 UI 无第三方语言包契约 | `voyager/integrations/cursor.py` |
 | Kiro | `OPEN_SOURCE_SOURCE` | Steering/注入文本可中文；宿主 UI 无第三方语言包契约 | `voyager/integrations/kiro.py` |
-| OpenCode | `PUBLIC_CONTRACT` | GUI 插件 locales/zh-CN.json + I18n.T，保留宿主语言与英文回退 | `https://opencode.ai/docs/build/plugins/gui` |
+| OpenCode | `PUBLIC_CONTRACT` | GUI 插件 locales/zh-CN.json + I18n.T（上游 ≥2.6.x）；2.0.29 可用中文会话标题 | `https://opencode.ai/docs/build/plugins/gui` |
 

@@ -183,16 +183,20 @@ HOST_MATRIX: Dict[str, Dict[str, Dict[str, str]]] = {
         "chinese_localization": capability(O, "Steering/注入文本可中文；宿主 UI 无第三方语言包契约", "voyager/integrations/kiro.py"),
     },
     "opencode": {
-        "project_list_extension": capability(P, "GUI 实验性插件 AddSlot at sidebar.section / sidebar.footer 向应用 shell 命名 slot 挂载插件 UI；文档未定义项目树直接替换或默认列表注入 API", "https://opencode.ai/docs/build/plugins/gui"),
-        "chat_list_extension": capability(P, "GUI AddSlot at sidebar.section（Sidebar and home 分组）为宿主侧栏内新增插件渲染区；session.panel.new.list 属 Session and panels 分组。文档仅定义『在命名 shell slot 内添加内容』，未证明可直接扩展默认原生聊天列表模型，需真实宿主验证", "https://opencode.ai/docs/build/plugins/gui"),
-        "external_history_import": capability(P, "官方 opencode session import <json> --standalone --directory，保留指定 info.id 且幂等；已由 Core 封装", "voyager/integrations/opencode_import.py"),
-        "native_chat_identity": capability(P, "官方导入 + export 回验确认 native_session_id 与目录归属；Sessions.SetOwner 仅在 host_confirmed=true 时调用，不凭 ses_ 前缀判断", "voyager/integrations/opencode_import.py"),
-        "click_open_continue": capability(P, "opencode --session <id> 与 ctx.session.prompt({sessionID, text})；需用户点击与授权", "voyager/integrations/opencode_import.py"),
+        # R47.3 version lock: pinned host is OpenCode 2.0.29 (anomalyco/opencode
+        # @ 042d0832).  The GUI sidebar slot documented on opencode.ai exists only
+        # upstream >= 2.6.x and is ABSENT from 2.0.29; the official session import
+        # IS present there.  Cells below cite the pinned source where R47.3 read it.
+        "project_list_extension": capability(P, "GUI 实验性插件 AddSlot at sidebar.section / sidebar.footer 仅上游 ≥2.6.x 存在（2.0.29 源码无 AddSlot/plugin.toml）；项目归属由官方导入 --directory 经 location.get→project.resolve 写入 session_v2.project_id/directory", "anomalyco/opencode@042d0832 packages/core/src/session/transfer.ts"),
+        "chat_list_extension": capability(O, "官方 session import 经 SessionEvent.Created→projector 写入 session_v2（root，parent_id NULL）；session.list（GET /api/session）是对同一张表按 project/directory + parent_id IS NULL 的查询，TUI /sessions 与 Desktop/Web 首页均调用它：导入会话与原生会话在默认列表模型上不可区分。源码级证据，真实宿主未验证", "anomalyco/opencode@042d0832 packages/core/src/session/{transfer,store,projector}.ts; packages/tui/src/component/dialog-session-list.tsx; packages/app/src/home/sessions/index.ts"),
+        "external_history_import": capability(O, "POST /api/experimental/session/import（CLI opencode session import <json> --standalone --directory）：保留 info.id/title，重写 projectID/location；同 id 已存在→ImportConflictError→HTTP 409，无任何写入，无 force 参数；CLI 对 409 与成功均退出 0，仅文本可区分；未 settled 消息被静默丢弃；Core 仅在本次创建且回验失败时回滚删除", "anomalyco/opencode@042d0832 packages/core/src/session/transfer.ts; packages/cli/src/commands/handlers/session/import.ts; packages/server/src/handlers/session.ts"),
+        "native_chat_identity": capability(O, "导出回验返回 info.id 与 location.directory；仅当两者与计划 id/请求目录一致才 host_confirmed；已存在会话须以前缀内容匹配确认，绝不凭 ses_ 前缀", "voyager/integrations/opencode_import.py"),
+        "click_open_continue": capability(O, "opencode --session <id>（继续，不存在则创建）/ run --session / acp --session；TUI /sessions 选择器与 Desktop/Web 首页点击打开同一会话；继续使用宿主输入框，未发送前不调用模型；2.0.29 无会话深链（仅 opencode://console/authorized）", "anomalyco/opencode@042d0832 packages/cli/src/commands/commands.ts"),
         "shared_context_consumption": capability(P, "server 插件 ctx.session.hook('context') / ctx.session.hook('prompt') 注入事实；与原始历史严格区分", "https://opencode.ai/docs/build/plugins/server"),
-        "new_history_reflow": capability(P, "ctx.event.subscribe + Server.OnEvent('session.updated') + Core 增量扫描与 pending 自动附着", "https://opencode.ai/docs/build/plugins/server"),
-        "official_plugin_or_sdk": capability(P, "@opencode/plugin Server/TUI/GUI/RPC 四部分，plugin.toml contract 1.22 + capabilities", "https://opencode.ai/docs/build/plugins/"),
+        "new_history_reflow": capability(O, "durable 会话事件均带 sessionID+seq（GET /api/experimental/session/:id/log SSE、插件 ctx.event.subscribe）；可靠关联回共享聊天依赖 pending attach 记录精确原生 id——R47.3 修复适配器导入路径未记录 pending 的缺口", "anomalyco/opencode@042d0832 packages/schema/src/session-event.ts; voyager/host_adapters/opencode.py"),
+        "official_plugin_or_sdk": capability(O, "2.0.29：JS 插件 {id, setup(ctx)}（ctx.session.hook / ctx.event.subscribe）+ HTTP API（/api/session*，/openapi.json）；plugin.toml contract 1.22 的 GUI 插件仅上游 ≥2.6.x", "anomalyco/opencode@042d0832 packages/plugin/src/promise/adapter.ts"),
         "reusable_sessionflow_adapter": capability(O, "voyager/chat_sidebar.py、voyager/integrations/opencode_import.py、voyager/adapters/opencode.py、voyager/host_adapters/opencode.py", "voyager/host_adapters/opencode.py"),
-        "chinese_localization": capability(P, "GUI 插件 locales/zh-CN.json + I18n.T，保留宿主语言与英文回退", "https://opencode.ai/docs/build/plugins/gui"),
+        "chinese_localization": capability(P, "GUI 插件 locales/zh-CN.json + I18n.T（上游 ≥2.6.x）；2.0.29 可用中文会话标题", "https://opencode.ai/docs/build/plugins/gui"),
     },
 }
 
@@ -255,15 +259,18 @@ class NativeHostAdapter:
 OPENCODE_ADAPTER = NativeHostAdapter(
     provider="opencode",
     label_zh="OpenCode",
-    surface="OpenCode Desktop 原生侧栏 + OpenCode Server 插件 + CLI",
-    slot_or_entry="GUI AddSlot at sidebar.section (plugin-contributed sidebar section, not default chat list)",
-    native_list_injection="PUBLIC_CONTRACT (experimental, contract 1.22; sidebar shell slot, not default chat-list model extension)",
-    identity_field="ses_... (ctx.session.create / opencode session import)",
-    resume_entry="opencode --session <id> / ctx.session.prompt({sessionID})",
+    surface="OpenCode 原生会话列表（官方 session import）+ Server 插件 + CLI；GUI sidebar.section 仅上游 ≥2.6.x",
+    slot_or_entry=("official session import -> default native session list (OpenCode 2.0.29); "
+                   "GUI AddSlot at sidebar.section only upstream >= 2.6.x (absent in 2.0.29)"),
+    native_list_injection=("OPEN_SOURCE_SOURCE: official session import lands a first-class root "
+                           "session in the default native list (2.0.29 source-level, real host NOT "
+                           "verified); sidebar.section is a separate plugin section, not the default list"),
+    identity_field="ses_... (opencode session import, host-confirmed by export read-back)",
+    resume_entry="opencode --session <id> (continue) / TUI /sessions picker / Desktop home click",
     context_entry="ctx.session.hook('context')",
-    reflow_entry="ctx.event.subscribe + Core incremental scan",
-    localization_entry="locales/zh-CN.json + I18n.T",
-    required_capabilities=("server-rpc",),
+    reflow_entry="durable session events (sessionID+seq) + Core scan + pending attach by exact native id",
+    localization_entry="Chinese session titles; GUI locales only upstream >= 2.6.x",
+    required_capabilities=(),
     official_feature_request="",
 )
 

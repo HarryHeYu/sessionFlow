@@ -15,7 +15,9 @@ Safety contract:
 * Sets `OPENCODE_CONFIG_CONTENT` pointing the built-in `opencode` provider to a
   dead loopback URL as an offline guard, plus `CREATE_NO_WINDOW` on Windows.
 * Supports a custom `env` (e.g. `OPENCODE_DB` pointing to an isolated SQLite file)
-  and verifies by re-exporting; on verification failure runs `session delete`.
+  and verifies by re-exporting.  ``session delete`` is a rollback for a session
+  THIS call created and then failed verification; a session that already
+  existed is the host's (and the user's) and is never deleted (R47.3).
 """
 from __future__ import annotations
 
@@ -30,6 +32,72 @@ from typing import Any, Callable, Dict, List, Optional, Sequence
 
 CREATE_NO_WINDOW = 0x08000000 if os.name == "nt" else 0
 OFFLINE_MODEL_URL = "http://127.0.0.1:1/v1"
+
+#: Host contract this wrapper is written against, pinned to the OpenCode
+#: release installed on the maintainer machine and read from the upstream
+#: source at that tag (anomalyco/opencode @ 042d0832):
+#: ``packages/cli/src/commands/handlers/session/import.ts`` and
+#: ``packages/core/src/session/transfer.ts``.  ``SessionTransfer.import`` checks
+#: the id before any write and fails with ``ImportConflictError``; the server
+#: maps that to HTTP 409 and the CLI prints the conflict text on stderr with
+#: exit code 0 -- the SAME exit code as a successful import.  There is no
+#: force/overwrite flag.  Both outcomes must therefore be told apart by text.
+HOST_CONTRACT: Dict[str, Any] = {
+    "opencode_version": "2.0.29",
+    "source_commit": "042d0832f5f3a73eaa039a58a7d565776f6d4290",
+    "import_route": "POST /api/experimental/session/import",
+    "conflict_status": 409,
+    "overwrites_existing": False,
+    "cli": {
+        "created_stdout": "Imported session: ",
+        "conflict_stderr": "Session already exists",
+    },
+}
+
+#: Two text events from different member sessions with the same role, the same
+#: text and timestamps within this window (seconds) are one imported copy, not
+#: two turns.  The host re-exports millisecond timestamps and the float round
+#: trip can move an event by one millisecond.
+COPY_TS_WINDOW_S = 0.002
+
+
+def parse_import_outcome(completed: Any) -> str:
+    """Classify one ``session import`` run: ``created`` / ``already_exists`` /
+    ``unknown`` (neither marker: a future CLI, not this contract)."""
+    out = _text(getattr(completed, "stdout", ""))
+    err = _text(getattr(completed, "stderr", ""))
+    if HOST_CONTRACT["cli"]["created_stdout"] in out:
+        return "created"
+    if HOST_CONTRACT["cli"]["conflict_stderr"] in err:
+        return "already_exists"
+    return "unknown"
+
+
+class _VerificationError(RuntimeError):
+    def __init__(self, message: str, *, rollback: bool, skipped: Optional[str] = None):
+        super().__init__(message)
+        self.rollback = rollback
+        self.rollback_skipped = skipped
+
+
+def _message_texts(messages: Sequence[Any]) -> List[tuple]:
+    """(role, text) for user/assistant transfer messages."""
+    out: List[tuple] = []
+    for m in messages or []:
+        if not isinstance(m, dict):
+            continue
+        if m.get("type") == "user":
+            out.append(("user", (m.get("text") or "").strip()))
+        elif m.get("type") == "assistant":
+            text = "\n".join(
+                (p.get("text") or "") for p in (m.get("content") or [])
+                if isinstance(p, dict) and p.get("type") == "text").strip()
+            out.append(("assistant", text))
+    return out
+
+
+def _is_prefix(prefix: Sequence[tuple], full: Sequence[tuple]) -> bool:
+    return len(full) >= len(prefix) and list(prefix) == list(full[:len(prefix)])
 
 
 def find_opencode_binary() -> Optional[str]:
@@ -196,6 +264,7 @@ def import_into_opencode(
     dpath.mkdir(parents=True, exist_ok=True)
     dir_str = str(dpath.resolve())
 
+    outcome = "failed"
     try:
         imp = run([opencode, "session", "import", str(json_file),
                    "--standalone", "--directory", dir_str],
@@ -206,50 +275,108 @@ def import_into_opencode(
             return {"ok": False, "native_session_id": sid,
                     "error": f"session import failed rc={imp_rc}: "
                              f"{_text(getattr(imp, 'stderr', ''))[:500]}",
-                    "loss_report": loss}
+                    "loss_report": loss, "import_outcome": "failed"}
+        # Exit code 0 means "created" OR "already existed" (409); only the
+        # text tells them apart, and only a session we created may be rolled
+        # back by deletion.  The host never overwrites an existing session.
+        outcome = parse_import_outcome(imp)
+        created = outcome == "created"
+
+        def fail(message: str) -> _VerificationError:
+            return _VerificationError(
+                message, rollback=created,
+                skipped=None if created else (
+                    "session_pre_existing" if outcome == "already_exists"
+                    else "import_outcome_unknown"))
+
         exp = run([opencode, "session", "export", sid, "--standalone"],
                   capture_output=True, timeout=timeout_s, env=sub_env,
                   creationflags=CREATE_NO_WINDOW)
         if getattr(exp, "returncode", 1) != 0:
-            raise RuntimeError(f"export verify failed rc={exp.returncode}: "
-                               f"{_text(getattr(exp, 'stderr', ''))[:300]}")
+            raise fail(f"export verify failed rc={exp.returncode}: "
+                       f"{_text(getattr(exp, 'stderr', ''))[:300]}")
         exported = json.loads(_text(getattr(exp, "stdout", "")))
         msgs = exported.get("messages") or []
-        # Every imported message must survive round-trip (same count, non-empty).
-        if len(msgs) != len(api_payload["messages"]):
-            raise RuntimeError(
-                f"round-trip message count mismatch: imported {len(api_payload['messages'])}, "
-                f"exported {len(msgs)}")
-        # Host-confirmed identity and project ownership from the exported info,
-        # so callers never have to trust a `ses_` string prefix alone.
+        # Host-confirmed identity and project ownership come from the exported
+        # info, so callers never have to trust a `ses_` string prefix alone.
         exp_info = exported.get("info") or {}
         exp_loc = exp_info.get("location") or {}
+        exp_sid = exp_info.get("id") or ""
+        if exp_sid != sid:
+            raise fail(f"exported session id mismatch: requested {sid}, exported {exp_sid!r}")
+        exp_dir = exp_loc.get("directory") or ""
+        payload_count = len(api_payload["messages"])
+        if outcome == "already_exists":
+            # The existing session is this payload plus whatever the user went
+            # on to say in the host; it must start with the payload's turns.
+            if not _is_prefix(_message_texts(api_payload["messages"]),
+                              _message_texts(msgs)):
+                return {"ok": False, "native_session_id": sid,
+                        "error": "existing_session_content_mismatch: a native "
+                                 f"session {sid} already exists with other content",
+                        "rolled_back": False,
+                        "rollback_skipped": "session_pre_existing",
+                        "import_outcome": outcome, "already_existed": True,
+                        "verified_session_id": exp_sid,
+                        "verified_directory": exp_dir,
+                        "loss_report": loss}
+        elif len(msgs) != payload_count and outcome == "created":
+            # Every imported message must survive the round trip (same count).
+            raise fail(
+                f"round-trip message count mismatch: imported {payload_count}, "
+                f"exported {len(msgs)}")
+        elif len(msgs) != payload_count:
+            # Unknown CLI text: cannot prove this call created the session.
+            return {"ok": False, "native_session_id": sid,
+                    "error": "round-trip message count mismatch with an "
+                             f"unrecognised import outcome: imported {payload_count}, "
+                             f"exported {len(msgs)}",
+                    "rolled_back": False,
+                    "rollback_skipped": "import_outcome_unknown",
+                    "import_outcome": outcome, "already_existed": False,
+                    "verified_session_id": exp_sid,
+                    "verified_directory": exp_dir,
+                    "loss_report": loss}
         return {
             "ok": True,
             "native_session_id": sid,
             "resume_argv": [opencode, "--session", sid],
             "resume_display": f"opencode --session {sid}",
             "verified_export": True,
-            "verified_session_id": exp_info.get("id") or "",
-            "verified_directory": exp_loc.get("directory") or "",
+            "verified_session_id": exp_sid,
+            "verified_directory": exp_dir,
             "roundtrip_message_count": len(msgs),
+            "payload_message_count": payload_count,
+            # > 0: the user already continued this chat inside the host.
+            "message_delta": len(msgs) - payload_count,
+            "import_outcome": outcome,
+            "already_existed": outcome == "already_exists",
+            "host_contract": dict(HOST_CONTRACT["cli"]),
             "loss_report": loss,
             "import_file": str(json_file),
         }
     except Exception as e:
-        # Best-effort rollback: delete the imported native session so a failed
-        # handoff never leaves an unverified session behind.
+        # Rollback only when THIS call created the session and verification
+        # then failed.  A pre-existing session is the user's: never deleted.
         rollback_ok = False
-        try:
-            rb = run([opencode, "session", "delete", sid, "--standalone"],
-                     capture_output=True, timeout=timeout_s, env=sub_env,
-                     creationflags=CREATE_NO_WINDOW)
-            rollback_ok = getattr(rb, "returncode", 1) == 0
-        except Exception:
-            rollback_ok = False
+        rollback_wanted = isinstance(e, _VerificationError) and e.rollback
+        if rollback_wanted:
+            try:
+                rb = run([opencode, "session", "delete", sid, "--standalone"],
+                         capture_output=True, timeout=timeout_s, env=sub_env,
+                         creationflags=CREATE_NO_WINDOW)
+                rollback_ok = getattr(rb, "returncode", 1) == 0
+            except Exception:
+                rollback_ok = False
         return {"ok": False, "native_session_id": sid,
                 "error": f"{type(e).__name__}: {e}",
-                "rolled_back": rollback_ok, "loss_report": loss}
+                "rolled_back": rollback_ok,
+                "rollback_skipped": (None if rollback_wanted else
+                                     (e.rollback_skipped if isinstance(e, _VerificationError)
+                                      else "import_outcome_unknown")),
+                "import_outcome": outcome,
+                "already_existed": outcome == "already_exists",
+                "loss_report": loss}
     finally:
         try:
             json_file.unlink()
@@ -267,14 +394,82 @@ def _text(b: Any) -> str:
     return str(b or "")
 
 
+def _field(row: Any, key: str) -> Any:
+    if isinstance(row, dict):
+        return row.get(key)
+    return row[key] if key in row.keys() else None
+
+
+def _text_turn_role(row: Any) -> Optional[bool]:
+    """True for a user text turn, False for an assistant one, None otherwise
+    (same classification as :func:`build_import_payload`)."""
+    if _field(row, "tool_name"):
+        return None
+    kind = (_field(row, "kind") or "").lower()
+    role = (_field(row, "role") or "").lower()
+    if kind in ("tool", "tool_call", "tool_result"):
+        return None
+    if kind == "user" or role == "user":
+        return True
+    if kind == "assistant" or role == "assistant":
+        return False
+    return None
+
+
+def _drop_imported_copies(events: List[Any]) -> List[Any]:
+    """Remove cross-session copies of the same text turn (R47.3).
+
+    An official OpenCode import copies a thread's text turns into a native
+    session; once that session is indexed and attached to the same thread, the
+    copy sits beside its original with the same role, the same text and (within
+    a millisecond) the same timestamp.  Left in place it would be copied AGAIN
+    into the next import payload, every further switch would double the
+    duplicates, and the model would be fed repeated turns.  Only a copy from a
+    DIFFERENT member session is dropped: two events inside one session are
+    always distinct turns and both stay.  ``events`` must already be in ts
+    order; the row seen first is the one kept.
+    """
+    kept_by_key: Dict[tuple, List[tuple]] = {}
+    out: List[Any] = []
+    for row in events:
+        is_user = _text_turn_role(row)
+        text = (_field(row, "content") or "").strip()
+        if is_user is None or not text:
+            out.append(row)
+            continue
+        ts = float(_field(row, "ts") or 0)
+        sid = _field(row, "sid")
+        copies = kept_by_key.get((is_user, text), [])
+        is_copy = False
+        # Kept timestamps are non-decreasing, so only the tail can be in range.
+        for other_ts, other_sid in reversed(copies):
+            if other_ts < ts - COPY_TS_WINDOW_S:
+                break
+            if other_sid != sid and abs(other_ts - ts) <= COPY_TS_WINDOW_S:
+                is_copy = True
+                break
+        if is_copy:
+            continue
+        copies.append((ts, sid))
+        kept_by_key[(is_user, text)] = copies
+        out.append(row)
+    return out
+
+
 def collect_thread_text_events(store: Any, thread_id: str) -> tuple:
-    """Return (events, member_session_ids) for all member sessions in ts order."""
+    """Return (events, member_session_ids) for all member sessions in ts order.
+
+    Imported copies of a turn (see :func:`_drop_imported_copies`) are returned
+    once.  This only shapes the import payload; the Shared Timeline keeps every
+    indexed row by design.
+    """
     sids = list(store.thread_member_ids(thread_id))
     all_events: List[Any] = []
-    for sid in sids:
+    for member_ord, sid in enumerate(sids):
         rows = store.q(
             "SELECT kind, role, content, ts, seq, sid, tool_name "
             "FROM events WHERE sid=? ORDER BY ts, seq, id", (sid,))
-        all_events.extend(rows)
-    all_events.sort(key=lambda r: ((r["ts"] or 0), (r["seq"] or 0)))
-    return all_events, sids
+        all_events.extend((member_ord, r) for r in rows)
+    all_events.sort(key=lambda item: ((_field(item[1], "ts") or 0),
+                                      (_field(item[1], "seq") or 0), item[0]))
+    return _drop_imported_copies([r for _, r in all_events]), sids
