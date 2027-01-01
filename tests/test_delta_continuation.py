@@ -589,5 +589,8 @@ def test_r27_docs_and_contract_are_consistent(tmp_path):
     assert "DELTA_CONTINUATION.md" in index
     assert "--delta" in api and "delta_since_checkpoint" in api
     assert "R27 — Delta Continuation" in roadmap
-    assert "v1.9.0" in readme and "--delta" in readme
+    # v1.10.0 is the previous published release; this docs/contract
+    # consistency check follows the maintained upgrade note, which
+    # now names v1.10.0 (was v1.9.0 before the v1.11.0 pin patch).
+    assert "v1.10.0" in readme and "--delta" in readme
     assert SECTION_PRIORITY[:2] == ["## Goal", "## Current Task State"]
