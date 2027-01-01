@@ -59,6 +59,12 @@ not the core continuation entry. Store schema has **no destructive migration**
   timestamp offsets, host rounding or re-index drift, and the original turn
   wins when rounding sorts a copy first. No schema change; raw history and
   Shared Timeline keep every row. (R50-A)
+- **Cross-platform project path keys (R50-B).** Canonical project path keys
+  now normalise Windows/POSIX separators and case on every platform, so
+  `voyager_list` / `voyager_projects` accept Windows-shaped or case-variant
+  repo aliases on Linux and macOS, not only on Windows; the WorkBuddy MCP
+  entry reports the interpreter command in the same forward-slash form on
+  every platform. (R50-B)
 - **Native identity trust boundary.** A native session id is reported only
   after official import plus export verification and project-directory match;
   a content-addressed planned id or another agent's `native_id` is never

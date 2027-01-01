@@ -129,9 +129,12 @@ class WorkBuddyIntegration:
     def mcp_entry(self, interpreter: Optional[str] = None,
                   db_path: Optional[Any] = None) -> Dict[str, Any]:
         interp = interpreter or sys.executable or "python"
+        # Windows-shaped interpreter paths report the same forward-slash
+        # command on every platform (Path.as_posix only splits them on Windows).
+        interp_cmd = str(Path(str(interp).replace("\\", "/")).as_posix())
         entry: Dict[str, Any] = {
             "type": "stdio",
-            "command": str(Path(interp).as_posix()),
+            "command": interp_cmd,
             "args": ["-m", "voyager.mcp_server"],
             "timeout": 600,
             "env": {"VOYAGER_DB": self.expected_db(db_path)},

@@ -18,6 +18,10 @@ from voyager.mcp_server import mcp
 from voyager.model import new_event, new_session
 from voyager.store import Store
 
+pytestmark = pytest.mark.skipif(
+    not mcp_server.MCP_AVAILABLE, reason="mcp extra not installed"
+)
+
 
 def _seed(store: Store, sid: str, provider: str, native: str, repo: str,
           title: str, content: str, *, ts: float = 1000.0) -> None:

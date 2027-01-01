@@ -581,6 +581,9 @@ jobs:
           python -m twine check "$RUNNER_TEMP"/dist/*
           python -m venv "$RUNNER_TEMP/venv"
           "$RUNNER_TEMP/venv/bin/python" -m pip install --no-index --no-deps "$RUNNER_TEMP"/dist/*.whl
+          # Run outside the checkout: `python -c` puts CWD first on sys.path,
+          # so the repo's own voyager/ package would shadow the installed wheel.
+          cd "$RUNNER_TEMP"
           "$RUNNER_TEMP/venv/bin/python" -c "import voyager, importlib.metadata as m; assert 'site-packages' in voyager.__file__, voyager.__file__; assert m.version('sessionflow') == '1.11.0', m.version('sessionflow')"
           "$RUNNER_TEMP/venv/bin/voyager" --version
 

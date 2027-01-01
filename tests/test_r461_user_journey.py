@@ -16,6 +16,10 @@ from voyager.model import new_event, new_session
 from voyager.store import Store
 from voyager.verification_harness import ensure_schema
 
+pytestmark = pytest.mark.skipif(
+    not mcp_server.MCP_AVAILABLE, reason="mcp extra not installed"
+)
+
 
 def _call_tool(name: str, **kwargs) -> str:
     """Non-model in-process MCP protocol client: call_tool -> CallToolResult."""

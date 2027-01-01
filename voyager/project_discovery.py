@@ -38,7 +38,7 @@ def _canonical_path(raw: Optional[str]) -> Tuple[str, str]:
     try:
         key = pid.norm_key(text)
     except (OSError, ValueError):
-        key = os.path.normcase(os.path.abspath(text))
+        key = os.path.normcase(os.path.abspath(text)).replace("\\", "/").lower()
     display = text.replace("\\", "/").rstrip("/")
     return key, display
 

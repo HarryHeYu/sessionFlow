@@ -90,8 +90,11 @@ def _payload(sid, turns, directory=ALPHA):
 
 
 def _run(payload, host, tmp_path):
-    return oci.import_into_opencode(payload, directory=ALPHA, exe="opencode",
-                                    runner=host, work_dir=tmp_path)
+    # The requested import directory must exist on every platform: use the
+    # test's own tmp_path instead of a hard-coded Windows drive letter.
+    return oci.import_into_opencode(payload, directory=str(tmp_path),
+                                    exe="opencode", runner=host,
+                                    work_dir=tmp_path)
 
 
 # ---------------------------------------------------------------------------

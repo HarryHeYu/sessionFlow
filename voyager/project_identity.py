@@ -381,8 +381,16 @@ def init_project_schema(target: Any, *, commit: bool = True) -> None:
 # ---------------------------------------------------------------------------
 
 def norm_key(path: str) -> str:
-    """Canonical lookup key for a path (realpath + abspath + normcase)."""
-    return os.path.normcase(os.path.abspath(os.path.realpath(str(path))))
+    """Canonical lookup key for a path (realpath + abspath + normcase).
+
+    Windows and POSIX spellings of the same path resolve to the same key on
+    every platform: separators are normalised to forward slashes before the
+    filesystem walk and the key is lower-cased, so ``E:/code/x`` and
+    ``e:\\code\\x`` agree on Linux and macOS as well as Windows.
+    """
+    text = str(path).replace("\\", "/")
+    key = os.path.normcase(os.path.abspath(os.path.realpath(text)))
+    return key.lower()
 
 
 def path_fingerprint(path: Path, max_entries: int = 200) -> Optional[str]:
