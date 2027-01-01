@@ -186,7 +186,7 @@
 
 - **定向修复**：本轮未发现明确正确性缺陷，**未修改任何源码或测试**；R47.4 Tree SHA 与冻结身份保持一致。
 - **测试**：未重复 920 项广幅回归与 R47.3-A 真实 CLI 验收；采用已冻结的真实统计：R47.4 广幅回归 920 passed / 1 skipped、R47.2 全量回归 2351 passed / 11 skipped / 31 subtests passed、R47.4 新增 15 passed。
-- **临时资源与清理**：仅只读元数据与参考源码/文档快照检查（`E:/sessionflow-scratch/r48/reference/`、`E:/sessionflow-scratch/r48/tmp/`）；报告定稿后已定向删除这两个可重建临时目录，释放 **9,094,659 字节（约 8.67 MiB）**，保留 `E:/sessionflow-scratch/r48/worktrees/` 与 `backup/`。未创建合成数据库或常驻进程，未启动任何真实宿主二进制；未修改真实主库、真实 `~/.workbuddy-ai`、PATH、Hook、Watcher、MCP；未调用外部 Agent 或模型服务；未提交上游 Issue/PR。残留相关进程 0。
+- **临时资源与清理**：仅只读元数据与参考源码/文档快照检查（`E:/sessionflow-scratch/r48/reference/`、`E:/sessionflow-scratch/r48/tmp/`）；报告定稿后已定向删除这两个可重建临时目录，释放 **9,094,659 字节（约 8.67 MiB）**，保留 `E:/sessionflow-scratch/r48/worktrees/` 与 `backup/`。未创建合成数据库或常驻进程，未启动任何真实宿主二进制；未修改真实主库、真实 `~/.workbuddy-ai`、PATH、Hook、Watcher、MCP；未调用外部 Agent 或模型服务；未提交上游 Issue/PR。本轮创建的残留进程 0；进程核查中观察到 1 个用户既有的 Codex Desktop `app-server` 进程（PID 54556），未连接、未停止、未修改。
 
 ---
 
