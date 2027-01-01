@@ -37,15 +37,20 @@ from ..integrations import opencode_import as oci
 #: projector as a native session; ``session.list`` (``GET /api/session``) is a
 #: plain query on ``session_v2`` by project/directory with ``parent_id IS NULL``,
 #: which is exactly what the TUI ``/sessions`` picker and the Desktop/Web home
-#: index call.  Not yet observed on a real host (``real_host_verified`` stays
-#: False until an authorised run).
+#: index call.  Observed in the real native list query on the pinned host
+#: during the R47.3-A authorised isolated run (S2/S3/S9: imported sessions
+#: listed, no duplicate on re-import, project isolation).  The TUI/Desktop
+#: rendering of that list was NOT observed, so ``real_host_verified`` stays
+#: False (evidence layering, R47.4).
 NATIVE_LIST_ENTRY: Dict[str, Any] = {
     "mechanism": "official_session_import",
     "host_version": oci.HOST_CONTRACT["opencode_version"],
     "source_commit": oci.HOST_CONTRACT["source_commit"],
     "extends_default_native_chat_list": True,
-    "evidence": "OPEN_SOURCE_SOURCE",
+    "evidence": "REAL_LIST_QUERY_VERIFIED",
+    "real_evidence_run": "docs/r473/acceptance/evidence/run2-acceptance-result.json#S2,S3,S9",
     "real_host_verified": False,
+    "unverified_aspects": ["GUI/TUI 实际显示", "点击打开与接续", "模型上下文消费", "自动双向同步"],
     "sidebar_slot_min_upstream": "2.6.x (absent in 2.0.29)",
 }
 
@@ -241,7 +246,8 @@ def status(db: Optional[Path] = None) -> Dict[str, Any]:
         "extends_default_native_chat_list": False,
         "sidebar_slot_available_on_pinned_host": False,
         # The official import path (present on the pinned host): the chat IS a
-        # first-class entry in the default native list.  Source-level only.
+        # first-class entry in the default native list -- seen in the real list
+        # query (R47.3-A); its GUI/TUI rendering is not verified.
         "native_list_entry": dict(NATIVE_LIST_ENTRY),
         "import_extends_default_native_chat_list": True,
         "host_contract": dict(oci.HOST_CONTRACT),
@@ -287,7 +293,15 @@ def prepare_native_chat(
                         "message_zh": "未找到该共享聊天"}
             tid = trow["id"]
             events, member_sids = oci.collect_thread_text_events(store, tid)
-            native_sid = oci.deterministic_session_id(tid, events)
+            # Second switch into OpenCode (R47.4).  On the pinned host the
+            # official import never appends to an existing native session, so
+            # a native session that already holds every current turn is the
+            # one to continue -- addressing the import at its id gets the
+            # host's own 409 + export read-back, and mints no duplicate.
+            existing = oci.existing_native_sessions(store, tid, events)
+            current = next((e for e in existing if e["up_to_date"]), None)
+            native_sid = (current["native_session_id"] if current
+                          else oci.deterministic_session_id(tid, events))
             raw = chat_sidebar.shared(store.db_path, thread_id=tid, limit=100)
             disp = (trow["title"] if "title" in trow.keys() else "") or title or tid
             dirpath = directory or (
@@ -295,14 +309,30 @@ def prepare_native_chat(
             payload = oci.build_import_payload(
                 events, session_id=native_sid, title=disp[:80],
                 directory=dirpath or ".")
+            notes = [
+                "原始历史与接续上下文分开：导入仅包含可无损映射的文本消息；工具操作、推理过程与附件不迁移，均在 loss_report 中计数。",
+                "导入使用官方 opencode session import，不写宿主私有数据库，不调用任何模型。",
+                "用户点击后在 OpenCode 宿主内执行；本轮仅准备契约载荷，未真实导入，尚无宿主确认的原生会话身份。",
+            ]
+            if current:
+                notes.append("OpenCode 中已有包含当前全部历史的原生会话 %s，将直接继续该会话，不重复创建。"
+                             % native_sid)
+            elif existing:
+                notes.append(
+                    "OpenCode 中已有该聊天的原生会话 %s，但 %s 的官方导入不能向已有会话追加历史（缺少 %d 轮）。"
+                    "继续将创建新的原生会话（完整快照），原会话保留不变。"
+                    % (existing[0]["native_session_id"],
+                       oci.HOST_CONTRACT["opencode_version"],
+                       existing[0]["missing_turns"]))
             return {
                 "ok": True,
                 "mode": "official_session_import",
                 "model_invoked": False,
                 "executed": False,
                 "thread_id": tid,
-                # Content-addressed planned id for official import idempotency.
-                # It is NOT a host-confirmed native session identity yet.
+                # Content-addressed planned id for official import idempotency,
+                # or the id of an existing native session that is already
+                # current.  It is NOT a host-confirmed native identity yet.
                 "planned_session_id": native_sid,
                 "native_session_id": "",
                 "host_confirmed": False,
@@ -311,15 +341,18 @@ def prepare_native_chat(
                 "planned_resume_display": "opencode --session %s" % native_sid,
                 "member_session_ids": member_sids,
                 "import_payload": payload,
+                "native_sync": {
+                    "host_updates_existing_session": False,
+                    "existing_native_sessions": existing,
+                    "action": ("resume_existing_native_session" if current else
+                               "create_new_native_session" if existing else
+                               "no_existing_native_session"),
+                },
                 "raw_history": {
                     "total": raw.get("total", 0),
                     "contract": raw.get("contract", {}),
                 },
-                "notes_zh": [
-                    "原始历史与接续上下文分开：导入仅包含可无损映射的文本消息，工具事件在 loss_report 中明确标注。",
-                    "导入使用官方 opencode session import，不写宿主私有数据库，不调用任何模型。",
-                    "用户点击后在 OpenCode 宿主内执行；本轮仅准备契约载荷，未真实导入，尚无宿主确认的原生会话身份。",
-                ],
+                "notes_zh": notes,
             }
 
         srow = store.q(

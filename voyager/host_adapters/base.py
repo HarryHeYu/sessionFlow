@@ -12,12 +12,26 @@ Evidence discipline (inherited from the applied `jyy` / `jyy1` /
 
 Evidence classes
 ----------------
-PUBLIC_CONTRACT       Documented official extension/import/CLI/SDK contract.
-OPEN_SOURCE_SOURCE    Observed in repository source (ours or an open host).
-DETERMINISTIC_VERIFIED Verified by isolated non-model deterministic test.
-REAL_HOST_VERIFIED    Observed in a real host run (none in this round).
-UNVERIFIED            Plausible but not verified; do not claim.
-NO_SUPPORT_PATH_FOUND Public docs searched; no supported path found.
+PUBLIC_CONTRACT         Documented official extension/import/CLI/SDK contract.
+OPEN_SOURCE_SOURCE      Observed in repository source (ours or an open host).
+DET_ON_REAL_EXPORT      sessionFlow logic run deterministically over data the
+                        real host exported (our behaviour, not the host's).
+REAL_CLI_VERIFIED       Observed by running the real host CLI (exit code, output).
+REAL_LIST_QUERY_VERIFIED Observed in the host's own native list query on a real
+                        host (data layer; not its GUI/TUI rendering).
+DETERMINISTIC_VERIFIED  Verified by isolated non-model deterministic test.
+REAL_HOST_VERIFIED      The COMPLETE user-visible capability observed on a real
+                        host (GUI/TUI display, click, model context as
+                        applicable).  None anywhere: the layered classes above
+                        are partial real-host evidence and never add up to this.
+UNVERIFIED              Plausible but not verified; do not claim.
+NO_SUPPORT_PATH_FOUND   Public docs searched; no supported path found.
+
+R47.4 evidence layering: the layered classes exist so that real evidence already
+obtained (the R47.3-A authorised isolated OpenCode run) is neither hidden
+behind "every host is unverified" nor inflated into "native chat sharing is
+done".  Every layered cell cites the evidence file and the passing steps it
+rests on in ``source`` (``<path>#S2,S9``); a test pins that citation.
 """
 from __future__ import annotations
 
@@ -26,6 +40,9 @@ from typing import Any, Dict, List, Optional, Tuple
 
 PUBLIC_CONTRACT = "PUBLIC_CONTRACT"
 OPEN_SOURCE_SOURCE = "OPEN_SOURCE_SOURCE"
+DET_ON_REAL_EXPORT = "DET_ON_REAL_EXPORT"
+REAL_CLI_VERIFIED = "REAL_CLI_VERIFIED"
+REAL_LIST_QUERY_VERIFIED = "REAL_LIST_QUERY_VERIFIED"
 DETERMINISTIC_VERIFIED = "DETERMINISTIC_VERIFIED"
 REAL_HOST_VERIFIED = "REAL_HOST_VERIFIED"
 UNVERIFIED = "UNVERIFIED"
@@ -34,11 +51,27 @@ NO_SUPPORT_PATH_FOUND = "NO_SUPPORT_PATH_FOUND"
 EVIDENCE_CLASSES: Tuple[str, ...] = (
     PUBLIC_CONTRACT,
     OPEN_SOURCE_SOURCE,
+    DET_ON_REAL_EXPORT,
+    REAL_CLI_VERIFIED,
+    REAL_LIST_QUERY_VERIFIED,
     DETERMINISTIC_VERIFIED,
     REAL_HOST_VERIFIED,
     UNVERIFIED,
     NO_SUPPORT_PATH_FOUND,
 )
+
+#: Partial real-host evidence, strictly below REAL_HOST_VERIFIED.
+REAL_EVIDENCE_LAYERS: Tuple[str, ...] = (
+    REAL_CLI_VERIFIED, REAL_LIST_QUERY_VERIFIED, DET_ON_REAL_EXPORT)
+
+#: The one authorised real-host run so far (R47.3-A, isolated, non-model).
+REAL_EVIDENCE_RUN = "docs/r473/acceptance/evidence/run2-acceptance-result.json"
+
+#: What no real run has shown for OpenCode yet.  GUI/TUI rendering, the click
+#: and the model step need a human in the loop; automatic sync is not built.
+UNVERIFIED_ASPECTS: Dict[str, Tuple[str, ...]] = {
+    "opencode": ("GUI/TUI 实际显示", "点击打开与接续", "模型上下文消费", "自动双向同步"),
+}
 
 CAPABILITIES: Tuple[str, ...] = (
     "project_list_extension",        # C1 原生项目列表扩展/导入
@@ -69,10 +102,15 @@ N = NO_SUPPORT_PATH_FOUND
 U = UNVERIFIED
 P = PUBLIC_CONTRACT
 O = OPEN_SOURCE_SOURCE
+RC = REAL_CLI_VERIFIED
+RL = REAL_LIST_QUERY_VERIFIED
+DE = DET_ON_REAL_EXPORT
+RUN = REAL_EVIDENCE_RUN
 
 #: Canonical host × native-entry capability matrix.  Every ``source`` is a
 #: public documentation URL or a path in this repository, never a guessed
-#: internal Electron/DB hook.
+#: internal Electron/DB hook.  Layered real-host cells append
+#: ``REAL_EVIDENCE_RUN#<step ids>`` (pinned by tests).
 HOST_MATRIX: Dict[str, Dict[str, Dict[str, str]]] = {
     "workbuddy": {
         "project_list_extension": capability(N, "Desktop 侧栏为任务列表（按文件夹分组），无第三方项目列表扩展契约", "https://www.workbuddy.cn/docs/workbuddy/Overview"),
@@ -186,17 +224,21 @@ HOST_MATRIX: Dict[str, Dict[str, Dict[str, str]]] = {
         # R47.3 version lock: pinned host is OpenCode 2.0.29 (anomalyco/opencode
         # @ 042d0832).  The GUI sidebar slot documented on opencode.ai exists only
         # upstream >= 2.6.x and is ABSENT from 2.0.29; the official session import
-        # IS present there.  Cells below cite the pinned source where R47.3 read it.
-        "project_list_extension": capability(P, "GUI 实验性插件 AddSlot at sidebar.section / sidebar.footer 仅上游 ≥2.6.x 存在（2.0.29 源码无 AddSlot/plugin.toml）；项目归属由官方导入 --directory 经 location.get→project.resolve 写入 session_v2.project_id/directory", "anomalyco/opencode@042d0832 packages/core/src/session/transfer.ts"),
-        "chat_list_extension": capability(O, "官方 session import 经 SessionEvent.Created→projector 写入 session_v2（root，parent_id NULL）；session.list（GET /api/session）是对同一张表按 project/directory + parent_id IS NULL 的查询，TUI /sessions 与 Desktop/Web 首页均调用它：导入会话与原生会话在默认列表模型上不可区分。源码级证据，真实宿主未验证", "anomalyco/opencode@042d0832 packages/core/src/session/{transfer,store,projector}.ts; packages/tui/src/component/dialog-session-list.tsx; packages/app/src/home/sessions/index.ts"),
-        "external_history_import": capability(O, "POST /api/experimental/session/import（CLI opencode session import <json> --standalone --directory）：保留 info.id/title，重写 projectID/location；同 id 已存在→ImportConflictError→HTTP 409，无任何写入，无 force 参数；CLI 对 409 与成功均退出 0，仅文本可区分；未 settled 消息被静默丢弃；Core 仅在本次创建且回验失败时回滚删除", "anomalyco/opencode@042d0832 packages/core/src/session/transfer.ts; packages/cli/src/commands/handlers/session/import.ts; packages/server/src/handlers/session.ts"),
-        "native_chat_identity": capability(O, "导出回验返回 info.id 与 location.directory；仅当两者与计划 id/请求目录一致才 host_confirmed；已存在会话须以前缀内容匹配确认，绝不凭 ses_ 前缀", "voyager/integrations/opencode_import.py"),
-        "click_open_continue": capability(O, "opencode --session <id>（继续，不存在则创建）/ run --session / acp --session；TUI /sessions 选择器与 Desktop/Web 首页点击打开同一会话；继续使用宿主输入框，未发送前不调用模型；2.0.29 无会话深链（仅 opencode://console/authorized）", "anomalyco/opencode@042d0832 packages/cli/src/commands/commands.ts"),
-        "shared_context_consumption": capability(P, "server 插件 ctx.session.hook('context') / ctx.session.hook('prompt') 注入事实；与原始历史严格区分", "https://opencode.ai/docs/build/plugins/server"),
-        "new_history_reflow": capability(O, "durable 会话事件均带 sessionID+seq（GET /api/experimental/session/:id/log SSE、插件 ctx.event.subscribe）；可靠关联回共享聊天依赖 pending attach 记录精确原生 id——R47.3 修复适配器导入路径未记录 pending 的缺口", "anomalyco/opencode@042d0832 packages/schema/src/session-event.ts; voyager/host_adapters/opencode.py"),
-        "official_plugin_or_sdk": capability(O, "2.0.29：JS 插件 {id, setup(ctx)}（ctx.session.hook / ctx.event.subscribe）+ HTTP API（/api/session*，/openapi.json）；plugin.toml contract 1.22 的 GUI 插件仅上游 ≥2.6.x", "anomalyco/opencode@042d0832 packages/plugin/src/promise/adapter.ts"),
-        "reusable_sessionflow_adapter": capability(O, "voyager/chat_sidebar.py、voyager/integrations/opencode_import.py、voyager/adapters/opencode.py、voyager/host_adapters/opencode.py", "voyager/host_adapters/opencode.py"),
-        "chinese_localization": capability(P, "GUI 插件 locales/zh-CN.json + I18n.T（上游 ≥2.6.x）；2.0.29 可用中文会话标题", "https://opencode.ai/docs/build/plugins/gui"),
+        # IS present there.  R47.4 evidence layering: cells graded with a
+        # REAL_* / DET_ON_REAL_EXPORT class cite the R47.3-A authorised isolated
+        # non-model run (REAL_EVIDENCE_RUN#steps).  Nothing is REAL_HOST_VERIFIED:
+        # GUI/TUI display, the click, model context and automatic sync were not
+        # and could not be part of that run (see UNVERIFIED_ASPECTS).
+        "project_list_extension": capability(RL, "官方导入 --directory 经 location.get→project.resolve 写入 session_v2.project_id/directory；真实运行：导入会话出现在该项目自己的 session list（directory/projectId 一致），不出现在其他项目的列表。GUI 项目列表的实际显示未验证；sidebar.section 仅上游 ≥2.6.x", "anomalyco/opencode@042d0832 packages/core/src/session/transfer.ts; " + RUN + "#S2,S9"),
+        "chat_list_extension": capability(RL, "官方 session import 经 SessionEvent.Created→projector 写入 session_v2（root）；session.list（GET /api/session）是同一张表按 project/directory + parent_id IS NULL 的查询，TUI /sessions 与 Desktop/Web 首页均调用它。真实运行：导入会话出现在该原生列表查询，与原生会话在列表模型上不可区分；重复导入不产生第二条；子会话不进根列表。TUI/Desktop 的实际渲染未验证", "anomalyco/opencode@042d0832 packages/core/src/session/{transfer,store,projector}.ts; " + RUN + "#S2,S3,S6,S8,S9"),
+        "external_history_import": capability(RC, "POST /api/experimental/session/import（CLI opencode session import <json> --standalone --directory）。真实 CLI：创建、同 id 409 不覆盖（宿主内已续聊 / 外来内容均不删除）、导出逐字回验（1,000 条无截断）、回验失败只回滚本次创建、并发导入只有一个创建者、删除只限本轮确认创建的会话。不能向已有原生会话追加历史——2.0.29 无增量更新接口（R47.4）", "anomalyco/opencode@042d0832 packages/core/src/session/transfer.ts; " + RUN + "#S2,S3,S4,S5,S6b,S7,S11,S12,S10"),
+        "native_chat_identity": capability(RC, "导出回验返回 info.id 与 location.directory；真实运行中与计划 id / 请求目录一致才 host_confirmed；已存在会话须以前缀内容匹配确认（外来内容 → content_mismatch、不删除），绝不凭 ses_ 前缀", "voyager/integrations/opencode_import.py; " + RUN + "#S2,S5,S12,S13"),
+        "click_open_continue": capability(O, "opencode --session <id>（继续，不存在则创建）/ run --session / acp --session；TUI /sessions 选择器与 Desktop/Web 首页点击打开同一会话——源码级。真实点击打开与恢复未验证（需人工：R47.3-A M1–M4）；2.0.29 无会话深链", "anomalyco/opencode@042d0832 packages/cli/src/commands/commands.ts; docs/r473/R47.3-A-report.md"),
+        "shared_context_consumption": capability(P, "server 插件 ctx.session.hook('context') / ctx.session.hook('prompt') 注入事实；与原始历史严格区分。模型对共享上下文的消费未验证（未授权调用模型）", "https://opencode.ai/docs/build/plugins/server"),
+        "new_history_reflow": capability(DE, "真实导出 → 扫描索引 → resolve_pending_attaches 按精确原生 id 附着到同一 WorkThread → pending 关闭 → 下一载荷不重复：基于真实导出数据的 sessionFlow 确定性链路（不是宿主行为）。宿主内真实续聊后的自动回流、以及自动双向同步均未验证；2.0.29 无原生历史增量追加", "voyager/host_adapters/opencode.py; " + RUN + "#S13"),
+        "official_plugin_or_sdk": capability(O, "2.0.29：JS 插件 {id, setup(ctx)}（ctx.session.hook / ctx.event.subscribe / ctx.rpc.register）+ HTTP API（/api/session*，/openapi.json），其中 import/export/list/delete 已由真实 CLI 执行；plugin.toml contract 1.22 的 GUI 插件仅上游 ≥2.6.x", "anomalyco/opencode@042d0832 packages/plugin/src/promise/adapter.ts; " + RUN + "#S2,S3,S10"),
+        "reusable_sessionflow_adapter": capability(RC, "适配器路径在真实宿主上执行：import_native_chat → host_confirmed（导出回验）→ lease + pending 记录 → 附着；R47.4：B1 已含当前全部历史时续用 B1，不再重复创建", "voyager/host_adapters/opencode.py; " + RUN + "#S13"),
+        "chinese_localization": capability(RC, "中文会话标题经真实导入保留，并在原生列表查询中一致返回（合成中文标题）；宿主 UI 本身无第三方语言包契约，GUI 插件 locales 仅上游 ≥2.6.x", RUN + "#S2"),
     },
 }
 
@@ -251,6 +293,12 @@ class NativeHostAdapter:
             "blocked_capabilities": blocked,
             "official_feature_request": self.official_feature_request,
             "real_host_verified": False,
+            # Partial real-host evidence per capability (never adds up to the
+            # line above) and what no real run has shown yet.
+            "real_evidence_layers": {
+                cap: cell["evidence"] for cap, cell in self.capabilities.items()
+                if cell["evidence"] in REAL_EVIDENCE_LAYERS},
+            "unverified_aspects": list(UNVERIFIED_ASPECTS.get(self.provider, ())),
             "model_invoked": False,
             "host_private_db_modified": False,
         }
@@ -262,9 +310,11 @@ OPENCODE_ADAPTER = NativeHostAdapter(
     surface="OpenCode 原生会话列表（官方 session import）+ Server 插件 + CLI；GUI sidebar.section 仅上游 ≥2.6.x",
     slot_or_entry=("official session import -> default native session list (OpenCode 2.0.29); "
                    "GUI AddSlot at sidebar.section only upstream >= 2.6.x (absent in 2.0.29)"),
-    native_list_injection=("OPEN_SOURCE_SOURCE: official session import lands a first-class root "
-                           "session in the default native list (2.0.29 source-level, real host NOT "
-                           "verified); sidebar.section is a separate plugin section, not the default list"),
+    native_list_injection=("REAL_LIST_QUERY_VERIFIED: official session import lands a first-class "
+                           "root session in the default native list -- observed in the real native "
+                           "list query on 2.0.29 (R47.3-A S2/S3/S9); GUI/TUI rendering NOT "
+                           "verified; sidebar.section is a separate plugin section (upstream >= "
+                           "2.6.x only), not the default list"),
     identity_field="ses_... (opencode session import, host-confirmed by export read-back)",
     resume_entry="opencode --session <id> (continue) / TUI /sessions picker / Desktop home click",
     context_entry="ctx.session.hook('context')",
@@ -287,4 +337,7 @@ def host_matrix_json() -> Dict[str, Any]:
         "matrix": HOST_MATRIX,
         "adapters": {k: v.plan() for k, v in ADAPTERS.items()},
         "real_host_verified": False,
+        "real_evidence_layers": list(REAL_EVIDENCE_LAYERS),
+        "real_evidence_run": REAL_EVIDENCE_RUN,
+        "unverified_aspects": {k: list(v) for k, v in UNVERIFIED_ASPECTS.items()},
     }

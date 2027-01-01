@@ -482,13 +482,50 @@ def _l1_event_line(ev: Any, provider: str, native_id: str) -> str:
     return "\n".join(lines)
 
 
-def _l1_turn_texts(store: Store, session_rows: List[Any]) -> List[str]:
-    """Serialize every turn, oldest first, over the canonical event order."""
+def _imported_copy_ids(store: Store, rows: Any) -> frozenset:
+    """(sid, seq) of text events that are imported copies of a turn in ANOTHER
+    member session.
+
+    After A→B→A a native session imported from this thread (the OpenCode
+    official import) sits in the thread beside the chat it was copied from,
+    holding a copy of the same turns.  Fed to the next agent as L1 "active
+    working context" that copy is one history shown twice, and it spends the
+    bounded window on a duplicate.  The rule is the one the import payload
+    already uses (``opencode_import._drop_imported_copies``: same role and
+    text, different member session, timestamps within 2 ms); two events inside
+    ONE session are always distinct turns and both stay.  Timestamps only
+    identify copies here -- they never decide the order of anything.  The
+    store is only read.
+    """
+    from .integrations import opencode_import as oci
+
+    ordered: List[Tuple[float, int, int, Any]] = []
+    for member_ord, row in enumerate(rows):
+        for r in store.q(
+                "SELECT kind, role, content, ts, seq, sid, tool_name, origin, id "
+                "FROM events WHERE sid=? ORDER BY ts, seq, id", (row["id"],)):
+            ordered.append((float(r["ts"] or 0), int(r["seq"] or 0), member_ord, r))
+    ordered.sort(key=lambda item: item[:3])
+    events = [item[3] for item in ordered]
+    kept = {(r["sid"], r["seq"]) for r in oci._drop_imported_copies(events)}
+    return frozenset((r["sid"], r["seq"]) for r in events
+                     if (r["sid"], r["seq"]) not in kept)
+
+
+def _l1_turn_texts(store: Store, session_rows: List[Any],
+                   skip: Any = frozenset()) -> List[str]:
+    """Serialize every turn, oldest first, over the canonical event order.
+
+    ``skip`` holds (sid, seq) keys of imported copies that must not be shown
+    as history a second time (see :func:`_imported_copy_ids`).
+    """
     turns: List[str] = []
     for row in session_rows:
         provider, native = row["provider"], row["native_id"]
         current: List[str] = []
         for ev in store.events(row["id"]):    # canonical: ORDER BY seq, id
+            if (ev["sid"], ev["seq"]) in skip:
+                continue
             if ev["kind"] == "user" and current:
                 turns.append("\n".join(current))
                 current = []
@@ -543,6 +580,7 @@ def build_working_context(
     session_rows: Any,
     *,
     hard_max: int,
+    skip: Any = frozenset(),
 ) -> str:
     """Bounded L1: the newest complete turns under a hard byte budget.
 
@@ -563,6 +601,9 @@ def build_working_context(
       dropped with ``L1_TRUNCATION_MARKER`` and its tail -- the newest
       evidence -- survives.
 
+    ``skip`` (see :func:`_imported_copy_ids`) removes imported copies from the
+    input; it never reorders what remains.
+
     ``hard_max`` below the fixed header size raises ``ValueError``: there is
     no honest way to honor the bound and keep the banner.
     """
@@ -573,7 +614,7 @@ def build_working_context(
             "hard_max %d is smaller than the fixed L1 header (%d bytes)"
             % (hard_max, header_len))
 
-    turns = _l1_turn_texts(store, list(session_rows or ()))
+    turns = _l1_turn_texts(store, list(session_rows or ()), skip)
     room = hard_max - header_len          # bytes left for the payload
 
     packed: List[str] = []
@@ -599,7 +640,8 @@ def build_working_context(
     return header + payload
 
 
-def _l1_turns_indexed(store: Store, rows: Any) -> List[Tuple[int, int, str]]:
+def _l1_turns_indexed(store: Store, rows: Any,
+                      skip: Any = frozenset()) -> List[Tuple[int, int, str]]:
     """[(row_index, turn_index, turn_text)] oldest-first.
 
     Mirrors ``_l1_turn_texts`` exactly, but keeps the coordinates so the caller
@@ -611,6 +653,8 @@ def _l1_turns_indexed(store: Store, rows: Any) -> List[Tuple[int, int, str]]:
         current: List[str] = []
         ti = 0
         for ev in store.events(row["id"]):        # canonical: ORDER BY seq, id
+            if (ev["sid"], ev["seq"]) in skip:
+                continue
             if ev["kind"] == "user" and current:
                 out.append((ri, ti, "\n".join(current)))
                 current = []
@@ -623,7 +667,8 @@ def _l1_turns_indexed(store: Store, rows: Any) -> List[Tuple[int, int, str]]:
     return out
 
 
-def build_l1_banded(store: Store, rows: Any, *, hard_max: int) -> str:
+def build_l1_banded(store: Store, rows: Any, *, hard_max: int,
+                   skip: Any = frozenset()) -> str:
     """Band-prioritized L1 with a NON-EVICTING reserve.
 
     Invariant: if STRONG content fits in L1, adding a WEAK/UNKNOWN reserve must
@@ -644,7 +689,7 @@ def build_l1_banded(store: Store, rows: Any, *, hard_max: int) -> str:
     """
     row_list = list(rows)
     bands = {r["id"]: session_band(store.con, r["id"])[0] for r in row_list}
-    indexed = _l1_turns_indexed(store, row_list)
+    indexed = _l1_turns_indexed(store, row_list, skip)
 
     header = _l1_header(hard_max)
     room = hard_max - _utf8_len(header)
@@ -708,7 +753,7 @@ def build_l1_banded(store: Store, rows: Any, *, hard_max: int) -> str:
     if not chosen:
         # Nothing fit: fall back to the builder's own newest-turn handling, which
         # keeps the newest evidence behind an explicit truncation marker.
-        return build_working_context(store, row_list, hard_max=hard_max)
+        return build_working_context(store, row_list, hard_max=hard_max, skip=skip)
 
     parts = [texts[key] for key in sorted(chosen)]           # canonical order
     return header + "\n\n".join(parts)
@@ -1333,7 +1378,11 @@ def build_tiered_bundle(
     # `build_l1_banded` reserves one turn each for the newest WEAK and newest
     # UNKNOWN session and then hands the rest to the same builder, so turn
     # boundaries, whole-turn preference and the byte bound are unchanged.
-    l1 = build_l1_banded(store, l1_rows, hard_max=l1_hard_max)
+    # R47.4: a turn copied into an imported native session is not history a
+    # second time; it is dropped from the L1 input by the import payload's
+    # own rule.  The store keeps every row and the Shared Timeline is untouched.
+    l1 = build_l1_banded(store, l1_rows, hard_max=l1_hard_max,
+                         skip=_imported_copy_ids(store, l1_rows))
 
     from .checkpoint_state import (
         latest_checkpoint_state, render_bundle_section,

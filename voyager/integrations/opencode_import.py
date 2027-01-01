@@ -60,6 +60,16 @@ HOST_CONTRACT: Dict[str, Any] = {
 #: trip can move an event by one millisecond.
 COPY_TS_WINDOW_S = 0.002
 
+#: ``origin`` values that say a user-channel record was NOT typed by the human:
+#: AGENTS.md sent through the user channel (``provider_bootstrap``), SessionStart
+#: ``additionalContext`` (``hook_injection``), a child session's prompt
+#: (``provider_synthetic``).  Only USER-kind records are affected; the OpenCode
+#: scanner labels real assistant output ``provider_system``.  NULL / ``unknown``
+#: means "not classified" (``origin`` is filled by ``provenance enrich`` only)
+#: and is kept.
+INJECTED_USER_ORIGINS = frozenset({
+    "provider_bootstrap", "hook_injection", "provider_synthetic"})
+
 
 def parse_import_outcome(completed: Any) -> str:
     """Classify one ``session import`` run: ``created`` / ``already_exists`` /
@@ -142,18 +152,12 @@ def deterministic_session_id(thread_id: Optional[str],
     """
     canon: List[Any] = []
     for ev in events:
-        get = (ev.get if isinstance(ev, dict)
-               else lambda k, d=None: ev[k] if k in ev.keys() else d)
-        kind = (get("kind") or "").lower()
-        role = (get("role") or "").lower()
-        text = (get("content") or "").strip()
-        if kind in ("tool", "tool_call", "tool_result") or get("tool_name"):
+        if _text_turn_role(ev) is None:
             continue
-        is_user = kind == "user" or role == "user"
-        is_asst = kind == "assistant" or role == "assistant"
-        if not (is_user or is_asst) or not text:
+        text = (_field(ev, "content") or "").strip()
+        if not text:
             continue
-        canon.append([get("ts"), bool(is_user), text])
+        canon.append([_field(ev, "ts"), _text_turn_role(ev) is True, text])
     raw = json.dumps([str(thread_id or ""), canon],
                      ensure_ascii=False).encode("utf-8")
     return "ses_" + hashlib.sha256(raw).hexdigest()[:24]
@@ -174,26 +178,32 @@ def build_import_payload(
         "user_messages": 0,
         "assistant_messages": 0,
         "tool_events_not_migrated_as_native_calls": 0,
+        "reasoning_events_not_migrated": 0,
+        "injected_user_records_skipped": 0,
         "other_events_skipped": 0,
         "empty_text_messages_skipped": 0,
     }
     for idx, ev in enumerate(events):
-        get = ev.get if isinstance(ev, dict) else lambda k, d=None: ev[k] if k in ev.keys() else d
-        kind = (get("kind") or "").lower()
-        role = (get("role") or "").lower()
-        text = (get("content") or "").strip()
-        ts = get("ts")
+        kind = (_field(ev, "kind") or "").lower()
+        text = (_field(ev, "content") or "").strip()
+        ts = _field(ev, "ts")
         try:
             ms = int(float(ts) * 1000) if ts else base_ms + idx * 1000
         except (TypeError, ValueError):
             ms = base_ms + idx * 1000
-        if kind in ("tool", "tool_call", "tool_result") or get("tool_name"):
-            loss["tool_events_not_migrated_as_native_calls"] += 1
-            continue
-        is_user = kind == "user" or role == "user"
-        is_asst = kind == "assistant" or role == "assistant"
-        if not (is_user or is_asst):
-            loss["other_events_skipped"] += 1
+        is_user = _text_turn_role(ev)
+        if is_user is None:
+            # Never migrated, never forged: a tool operation stays a tool
+            # operation in sessionFlow, reasoning stays reasoning, and an
+            # injected user-channel record is not a turn the human typed.
+            if kind in ("tool", "tool_call", "tool_result") or _field(ev, "tool_name"):
+                loss["tool_events_not_migrated_as_native_calls"] += 1
+            elif kind == "user":
+                loss["injected_user_records_skipped"] += 1
+            elif kind == "reasoning":
+                loss["reasoning_events_not_migrated"] += 1
+            else:
+                loss["other_events_skipped"] += 1
             continue
         if not text:
             loss["empty_text_messages_skipped"] += 1
@@ -401,17 +411,23 @@ def _field(row: Any, key: str) -> Any:
 
 
 def _text_turn_role(row: Any) -> Optional[bool]:
-    """True for a user text turn, False for an assistant one, None otherwise
-    (same classification as :func:`build_import_payload`)."""
-    if _field(row, "tool_name"):
-        return None
+    """True for a human text turn, False for an assistant reply, None otherwise.
+
+    ONE classification for the planned id, the copy detector and the payload
+    (R47.4).  ``kind`` decides: every adapter tags a real message ``user`` or
+    ``assistant`` and everything else ``reasoning`` / ``tool_call`` / ``file`` /
+    ..., even when the record carries the ``assistant`` or ``user`` role
+    (reasoning blocks, file parts).  Classifying by role imported a model's
+    reasoning as a reply and a file part's text as something the human said.
+    A user record whose ``origin`` says it was injected is not a human turn;
+    an unclassified one (NULL / ``unknown``) is kept.
+    """
     kind = (_field(row, "kind") or "").lower()
-    role = (_field(row, "role") or "").lower()
-    if kind in ("tool", "tool_call", "tool_result"):
+    if kind in ("tool", "tool_call", "tool_result") or _field(row, "tool_name"):
         return None
-    if kind == "user" or role == "user":
-        return True
-    if kind == "assistant" or role == "assistant":
+    if kind == "user":
+        return None if _field(row, "origin") in INJECTED_USER_ORIGINS else True
+    if kind == "assistant":
         return False
     return None
 
@@ -467,9 +483,55 @@ def collect_thread_text_events(store: Any, thread_id: str) -> tuple:
     all_events: List[Any] = []
     for member_ord, sid in enumerate(sids):
         rows = store.q(
-            "SELECT kind, role, content, ts, seq, sid, tool_name "
+            "SELECT kind, role, content, ts, seq, sid, tool_name, origin "
             "FROM events WHERE sid=? ORDER BY ts, seq, id", (sid,))
         all_events.extend((member_ord, r) for r in rows)
     all_events.sort(key=lambda item: ((_field(item[1], "ts") or 0),
                                       (_field(item[1], "seq") or 0), item[0]))
     return _drop_imported_copies([r for _, r in all_events]), sids
+
+
+def _turn_list(events: Sequence[Any]) -> List[tuple]:
+    """(is_user, text) of the text turns, in the given order."""
+    return [(_text_turn_role(ev) is True, (_field(ev, "content") or "").strip())
+            for ev in events
+            if _text_turn_role(ev) is not None and (_field(ev, "content") or "").strip()]
+
+
+def existing_native_sessions(store: Any, thread_id: str,
+                             thread_events: Sequence[Any]) -> List[Dict[str, Any]]:
+    """Indexed OpenCode member sessions of the thread, newest first, each with
+    whether it already holds every current turn of the shared chat.
+
+    Decides what a second switch into OpenCode can do (R47.4).  On the pinned
+    host (2.0.29) the official import never appends to an existing native
+    session (same id -> 409 before any write), so a native session that is
+    already current must be RESUMED, not duplicated by a fresh snapshot, and a
+    stale one cannot be updated -- only a new snapshot can carry the newer
+    turns.  ``missing_turns`` counts the thread's turns the native session
+    lacks after the common prefix.  The store is only read.
+    """
+    rows = store.q(
+        "SELECT s.id, s.native_id FROM thread_sessions ts "
+        "JOIN sessions s ON s.id = ts.session_id "
+        "WHERE ts.thread_id=? AND s.provider='opencode' ORDER BY ts.ord DESC",
+        (thread_id,))
+    thread_turns = _turn_list(thread_events)
+    out: List[Dict[str, Any]] = []
+    for r in rows:
+        native = store.q(
+            "SELECT kind, role, content, ts, seq, sid, tool_name, origin "
+            "FROM events WHERE sid=? ORDER BY ts, seq, id", (r["id"],))
+        native_turns = _turn_list(native)
+        common = 0
+        for want, have in zip(thread_turns, native_turns):
+            if want != have:
+                break
+            common += 1
+        out.append({
+            "native_session_id": r["native_id"],
+            "member_session_id": r["id"],
+            "up_to_date": _is_prefix(thread_turns, native_turns),
+            "missing_turns": len(thread_turns) - common,
+        })
+    return out
