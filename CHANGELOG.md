@@ -53,6 +53,12 @@ not the core continuation entry. Store schema has **no destructive migration**
   `provider_synthetic`), cross-session import copies do not re-enter the
   continuation window, and loss reports count every unmapped event type.
   (R47.4)
+- **Import-copy provenance (R50-A).** Copy detection now requires the existing
+  official-import pending record: ordinary sessions are never deduplicated on
+  matching text/role/timestamp alone, confirmed copies are still removed with
+  timestamp offsets, host rounding or re-index drift, and the original turn
+  wins when rounding sorts a copy first. No schema change; raw history and
+  Shared Timeline keep every row. (R50-A)
 - **Native identity trust boundary.** A native session id is reported only
   after official import plus export verification and project-directory match;
   a content-addressed planned id or another agent's `native_id` is never

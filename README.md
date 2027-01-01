@@ -106,7 +106,7 @@ A locally prepared, **unpublished** `v1.11.0` candidate adds:
 | Project discovery | read-only `voyager_projects` across indexed providers | no Project/WorkThread creation, no history body, no auto-injection |
 | Shared timeline | one WorkThread's original events across agents, switch boundaries, cursor pagination, stable event identity | read-only projection; duplicate `seq` preserved and labelled |
 | WorkBuddy MCP | shared index path via `VOYAGER_DB`, idempotent UTF-8 Skill rewrite, config/protocol status split | no private DB, no UI injection |
-| Storage and fidelity | read-only SQLite handle closed on every exit; injected records and import copies excluded from continuation; loss report counts unmapped events | heuristic copy rule documented, not a host provenance marker |
+| Storage and fidelity | read-only SQLite handle closed on every exit; injected records and import copies excluded from continuation; loss report counts unmapped events | import-copy dedupe is provenance-gated by the existing official-import record; unconfirmed sessions keep every turn |
 | OpenCode native import | **experimental** official `session import` with export read-back, rollback and host-confirmed identity | real CLI verified only; GUI/TUI, click, model and reflow NOT VERIFIED |
 | Bridge | additive `sidebar_*` and `native_host_*` ops | Bridge schema stays `1`; Plugin v1.5.0 compatible |
 

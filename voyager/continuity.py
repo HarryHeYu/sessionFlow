@@ -482,7 +482,7 @@ def _l1_event_line(ev: Any, provider: str, native_id: str) -> str:
     return "\n".join(lines)
 
 
-def _imported_copy_ids(store: Store, rows: Any) -> frozenset:
+def _imported_copy_ids(store: Store, rows: Any, thread_id: str = "") -> frozenset:
     """(sid, seq) of text events that are imported copies of a turn in ANOTHER
     member session.
 
@@ -490,12 +490,11 @@ def _imported_copy_ids(store: Store, rows: Any) -> frozenset:
     official import) sits in the thread beside the chat it was copied from,
     holding a copy of the same turns.  Fed to the next agent as L1 "active
     working context" that copy is one history shown twice, and it spends the
-    bounded window on a duplicate.  The rule is the one the import payload
-    already uses (``opencode_import._drop_imported_copies``: same role and
-    text, different member session, timestamps within 2 ms); two events inside
-    ONE session are always distinct turns and both stay.  Timestamps only
-    identify copies here -- they never decide the order of anything.  The
-    store is only read.
+    bounded window on a duplicate.  R50-A: only a session recorded by the
+    official import pending record is a copy candidate; two ordinary sessions
+    with coincidentally equal text/role/timestamp are both kept.  The rule is
+    the one the import payload uses (``opencode_import._drop_imported_copies``).
+    Timestamps never decide the order of anything.  The store is only read.
     """
     from .integrations import opencode_import as oci
 
@@ -507,7 +506,8 @@ def _imported_copy_ids(store: Store, rows: Any) -> frozenset:
             ordered.append((float(r["ts"] or 0), int(r["seq"] or 0), member_ord, r))
     ordered.sort(key=lambda item: item[:3])
     events = [item[3] for item in ordered]
-    kept = {(r["sid"], r["seq"]) for r in oci._drop_imported_copies(events)}
+    kept = {(r["sid"], r["seq"]) for r in oci._drop_imported_copies(
+        events, oci.import_records(store, thread_id))}
     return frozenset((r["sid"], r["seq"]) for r in events
                      if (r["sid"], r["seq"]) not in kept)
 
@@ -1381,14 +1381,14 @@ def build_tiered_bundle(
     # R47.4: a turn copied into an imported native session is not history a
     # second time; it is dropped from the L1 input by the import payload's
     # own rule.  The store keeps every row and the Shared Timeline is untouched.
+    tid = thread["id"] if hasattr(thread, "keys") else str(thread)
     l1 = build_l1_banded(store, l1_rows, hard_max=l1_hard_max,
-                         skip=_imported_copy_ids(store, l1_rows))
+                         skip=_imported_copy_ids(store, l1_rows, tid))
 
     from .checkpoint_state import (
         latest_checkpoint_state, render_bundle_section,
     )
 
-    tid = thread["id"] if hasattr(thread, "keys") else str(thread)
     live_head = get_git_snapshot(repo_hint)["commit"] or None
     cp_section = ""
     if checkpoint_state is not None:

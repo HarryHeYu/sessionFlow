@@ -60,6 +60,12 @@ HOST_CONTRACT: Dict[str, Any] = {
 #: trip can move an event by one millisecond.
 COPY_TS_WINDOW_S = 0.002
 
+#: Marker written by both official OpenCode import paths into the existing
+#: pending-attach record (``bind_native_session`` and the handoff branch).
+#: It is the provenance that a member session's history is an imported copy of
+#: this thread, not an independent chat (R50-A).
+IMPORT_NOTE_PREFIX = "opencode official session import ("
+
 #: ``origin`` values that say a user-channel record was NOT typed by the human:
 #: AGENTS.md sent through the user channel (``provider_bootstrap``), SessionStart
 #: ``additionalContext`` (``hook_injection``), a child session's prompt
@@ -432,44 +438,148 @@ def _text_turn_role(row: Any) -> Optional[bool]:
     return None
 
 
-def _drop_imported_copies(events: List[Any]) -> List[Any]:
-    """Remove cross-session copies of the same text turn (R47.3).
+def import_records(store: Any, thread_id: str) -> Dict[str, Optional[float]]:
+    """Confirmed official-import member sessions of a thread (R50-A).
+
+    Returns ``{session_id: import_recorded_at}`` for OpenCode member sessions
+    that the existing pending-attach records identify as the target of an
+    official ``session import`` for this thread (note marker written by
+    ``host_adapters.opencode.bind_native_session`` and the handoff branch).
+    No new table or column is added: the evidence is already persisted there.
+
+    A session not returned here is NOT a confirmed copy; its text turns are
+    never deduplicated against another session (only text, role and timestamp
+    matching is not proof of a copy).
+    """
+    if not store or not thread_id:
+        return {}
+    pattern = IMPORT_NOTE_PREFIX + "%"
+    rows: List[Any] = []
+    for table in ("thread_pending_sessions", "thread_pending"):
+        try:
+            rows.extend(store.q(
+                "SELECT native_session_id, resolved_sid, created_at "
+                "FROM " + table + " WHERE thread_id=? AND provider='opencode' "
+                "AND note LIKE ?", (thread_id, pattern)))
+        except Exception:
+            continue
+    by_native: Dict[str, Optional[float]] = {}
+    by_sid: Dict[str, Optional[float]] = {}
+    for r in rows:
+        native = _field(r, "native_session_id") or ""
+        sid = _field(r, "resolved_sid") or ""
+        created = _field(r, "created_at")
+        if native:
+            prev = by_native.get(native)
+            by_native[native] = (max(created or 0.0, prev or 0.0)
+                                 if (created is not None or prev is not None)
+                                 else None)
+        if sid:
+            prev = by_sid.get(sid)
+            by_sid[sid] = (max(created or 0.0, prev or 0.0)
+                           if (created is not None or prev is not None)
+                           else None)
+    if not by_native and not by_sid:
+        return {}
+    out: Dict[str, Optional[float]] = {}
+    try:
+        members = store.q(
+            "SELECT id, native_id FROM sessions WHERE provider='opencode'")
+    except Exception:
+        return {}
+    for s in members:
+        sid = _field(s, "id")
+        native = _field(s, "native_id") or ""
+        if sid in by_sid:
+            out[sid] = by_sid[sid]
+        elif native and native in by_native:
+            out[sid] = by_native[native]
+    return out
+
+
+def _copy_pair(a: tuple, b: tuple) -> bool:
+    """True when two text turns are an original/copy pair (R50-A).
+
+    ``a``/``b`` are ``(ts, sid, imported, import_at)``.  Only an event from a
+    confirmed official-import session may pair with another session's event:
+    two ordinary sessions are independent messages and never deduplicate.
+    Within the host round-trip window a pair is a copy even if the import
+    record's clock is skewed; outside the window the imported event must
+    predate its own import record and the other event must predate it too --
+    an official import only carries history that already existed when it ran.
+    """
+    ts_a, sid_a, imp_a, at_a = a
+    ts_b, sid_b, imp_b, at_b = b
+    if sid_a == sid_b:
+        return False
+    if abs(ts_a - ts_b) <= COPY_TS_WINDOW_S and (imp_a or imp_b):
+        return True
+    if imp_a and at_a is not None and ts_a <= at_a and ts_b <= at_a:
+        return True
+    if imp_b and at_b is not None and ts_b <= at_b and ts_a <= at_b:
+        return True
+    return False
+
+
+def _drop_imported_copies(events: List[Any],
+                          import_records: Optional[Dict[str, Optional[float]]] = None
+                          ) -> List[Any]:
+    """Remove copies of a text turn that an official OpenCode import created.
 
     An official OpenCode import copies a thread's text turns into a native
     session; once that session is indexed and attached to the same thread, the
-    copy sits beside its original with the same role, the same text and (within
-    a millisecond) the same timestamp.  Left in place it would be copied AGAIN
-    into the next import payload, every further switch would double the
-    duplicates, and the model would be fed repeated turns.  Only a copy from a
-    DIFFERENT member session is dropped: two events inside one session are
-    always distinct turns and both stay.  ``events`` must already be in ts
-    order; the row seen first is the one kept.
+    copy sits beside its original.  Left in place it would be copied AGAIN
+    into the next import payload and the model would be fed repeated turns.
+
+    R50-A provenance rule: only a session recorded by :func:`import_records`
+    is a copy candidate.  Two independent messages in ordinary sessions that
+    share role, text and a timestamp within the window are BOTH kept -- that
+    coincidence is not proof either is a copy.  When an original and a copy
+    collide the original is kept whatever their timestamp order (host
+    millisecond rounding can put the copy first).  Two events inside one
+    session are always distinct turns and both stay.  ``events`` must already
+    be in ts order; a missing/empty provenance map keeps every row.
     """
-    kept_by_key: Dict[tuple, List[tuple]] = {}
-    out: List[Any] = []
+    records = import_records or {}
+    if not records:
+        return list(events)
+    kept_by_key: Dict[tuple, List[list]] = {}
+    entries: List[list] = []          # [row, alive]
     for row in events:
         is_user = _text_turn_role(row)
         text = (_field(row, "content") or "").strip()
         if is_user is None or not text:
-            out.append(row)
+            entries.append([row, True])
             continue
         ts = float(_field(row, "ts") or 0)
         sid = _field(row, "sid")
+        imported = sid in records
+        import_at = records.get(sid)
+        current = (ts, sid, imported, import_at)
         copies = kept_by_key.get((is_user, text), [])
-        is_copy = False
-        # Kept timestamps are non-decreasing, so only the tail can be in range.
-        for other_ts, other_sid in reversed(copies):
-            if other_ts < ts - COPY_TS_WINDOW_S:
+        match = None
+        for ent in reversed(copies):
+            if ent[1] and _copy_pair(ent[0], current):
+                match = ent
                 break
-            if other_sid != sid and abs(other_ts - ts) <= COPY_TS_WINDOW_S:
-                is_copy = True
-                break
-        if is_copy:
+        if match is None:
+            entries.append([row, True])
+            copies.append([current, True, len(entries) - 1])
+            kept_by_key[(is_user, text)] = copies
+        elif imported and not match[0][2]:
+            # Current is the confirmed copy; the original stays.
             continue
-        copies.append((ts, sid))
-        kept_by_key[(is_user, text)] = copies
-        out.append(row)
-    return out
+        elif (not imported) and match[0][2]:
+            # The copy sorted first (rounding); keep the original instead.
+            entries[match[2]][1] = False
+            match[1] = False
+            entries.append([row, True])
+            copies.append([current, True, len(entries) - 1])
+            kept_by_key[(is_user, text)] = copies
+        else:
+            # Both confirmed imports: keep the earliest, drop the later copy.
+            continue
+    return [row for row, alive in entries if alive]
 
 
 def collect_thread_text_events(store: Any, thread_id: str) -> tuple:
@@ -488,7 +598,8 @@ def collect_thread_text_events(store: Any, thread_id: str) -> tuple:
         all_events.extend((member_ord, r) for r in rows)
     all_events.sort(key=lambda item: ((_field(item[1], "ts") or 0),
                                       (_field(item[1], "seq") or 0), item[0]))
-    return _drop_imported_copies([r for _, r in all_events]), sids
+    return _drop_imported_copies(
+        [r for _, r in all_events], import_records(store, thread_id)), sids
 
 
 def _turn_list(events: Sequence[Any]) -> List[tuple]:

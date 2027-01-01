@@ -110,6 +110,9 @@ def test_copy_one_millisecond_apart_in_another_session_is_dropped(synthetic_db):
     fx = synthetic_db
     st = Store(fx["db"])
     _index_opencode_session(fx, "ses_copy", [("user", 1767000000.001, "Alpha 需求一")])
+    st.pending_record(
+        fx["thread_id"], "opencode", native_session_id="ses_copy",
+        note="opencode official session import (ses_copy)")
     st.thread_attach(fx["thread_id"], "opencode:ses_copy")
 
     events, _ = oci.collect_thread_text_events(st, fx["thread_id"])
@@ -127,6 +130,15 @@ def test_native_turn_repeating_an_earlier_text_is_not_a_copy(synthetic_db):
         ("user", 1767000000.0, "Alpha 需求一"),      # imported copy of H1
         ("user", 1767000300.0, "Alpha 需求一"),      # said again in OpenCode
         ("assistant", 1767000301.0, "再次答复")])
+    st.pending_record(
+        fx["thread_id"], "opencode", native_session_id="ses_again",
+        note="opencode official session import (ses_again)")
+    for table in ("thread_pending_sessions", "thread_pending"):
+        st.con.execute(
+            "UPDATE " + table + " SET created_at=? "
+            "WHERE thread_id=? AND native_session_id=?",
+            (1767000100.0, fx["thread_id"], "ses_again"))
+    st.con.commit()
     st.thread_attach(fx["thread_id"], "opencode:ses_again")
 
     events, _ = oci.collect_thread_text_events(st, fx["thread_id"])
@@ -155,6 +167,9 @@ def test_l1_window_shows_an_imported_copy_once(synthetic_db):
         ("assistant", 1767000001.0, "Alpha 答复一"),     # copy of codex:a1 #2
         ("user", 1767000100.0, "OpenCode 续聊需求"),      # B1's own turn
         ("assistant", 1767000101.0, "OpenCode 续聊答复")])
+    st.pending_record(
+        tid, "opencode", native_session_id="ses_b1",
+        note="opencode official session import (ses_b1)")
     st.thread_attach(tid, "opencode:ses_b1")
     bundle = continuity.build_tiered_bundle(
         store=st, thread=st.thread_get(tid), members=st.thread_member_sessions(tid),
@@ -180,6 +195,9 @@ def test_l1_window_keeps_every_turn_of_the_original_chat(synthetic_db):
     _index_opencode_session(fx, "ses_b1", [
         ("user", 1767000000.0, "Alpha 需求一"),
         ("assistant", 1767000001.0, "Alpha 答复一")])
+    st.pending_record(
+        tid, "opencode", native_session_id="ses_b1",
+        note="opencode official session import (ses_b1)")
     st.thread_attach(tid, "opencode:ses_b1")
     bundle = continuity.build_tiered_bundle(
         store=st, thread=st.thread_get(tid), members=st.thread_member_sessions(tid),

@@ -336,6 +336,10 @@ def test_reflowed_import_copy_is_not_duplicated_in_next_payload(synthetic_db):
         ("assistant", 1767000101.0, "OpenCode 续聊答复"),
     ]
     _index_opencode_session(fx, "ses_copy1", continued)
+    # The official import path records the pending attach (R50-A provenance).
+    st.pending_record(
+        tid, "opencode", native_session_id="ses_copy1",
+        note="opencode official session import (ses_copy1)")
     st.thread_attach(tid, "opencode:ses_copy1")
 
     events2, _ = oci.collect_thread_text_events(st, tid)
@@ -353,6 +357,9 @@ def test_reflowed_import_copy_is_not_duplicated_in_next_payload(synthetic_db):
 
     # Second round trip: still linear, not doubling.
     _index_opencode_session(fx, "ses_copy2", _message_events(p2["messages"]))
+    st.pending_record(
+        tid, "opencode", native_session_id="ses_copy2",
+        note="opencode official session import (ses_copy2)")
     st.thread_attach(tid, "opencode:ses_copy2")
     events3, _ = oci.collect_thread_text_events(st, tid)
     p3 = oci.build_import_payload(

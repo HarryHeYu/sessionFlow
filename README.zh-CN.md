@@ -71,7 +71,7 @@ sessionFlow 把它们归并成**一份本地索引**——纯本地运行，无�
 | 项目发现 | 只读 `voyager_projects`，按 Provider 汇总历史项目 | 不创建 Project / WorkThread、不返回正文、不自动注入 |
 | 共享时间线 | 同一 WorkThread 跨 Agent 原始事件、切换边界、游标分页、稳定事件身份 | 只读投影；重复 `seq` 保留并标注 |
 | WorkBuddy MCP | 通过 `VOYAGER_DB` 统一索引路径、UTF-8 幂等重写 Skill、区分配置与协议状态 | 不写私有数据库、不做界面注入 |
-| 存储与保真 | 只读 SQLite 句柄每次退出即关闭；注入记录与导入副本不进入接续；损失报告逐类计数 | 副本规则为受约束启发式，非宿主来源标记 |
+| 存储与保真 | 只读 SQLite 句柄每次退出即关闭；注入记录与导入副本不进入接续；损失报告逐类计数 | 副本去重以既有官方导入记录为来源依据；未确认会话保留全部轮次 |
 | OpenCode 原生导入 | **实验性**官方 `session import`，含导出回验、回滚与宿主确认身份 | 仅真实 CLI 已验证；GUI/TUI、点击、模型消费与回流未验证 |
 | Bridge | 增量 `sidebar_*` 与 `native_host_*` ops | Bridge schema 仍为 `1`，Plugin v1.5.0 兼容 |
 
