@@ -328,8 +328,13 @@ def discover_projects(
                 # A value containing a path separator is an explicit project
                 # path: exact canonical match only, so a sibling whose path
                 # merely starts with this one (proj vs proj-zero-touch-test)
-                # is never pulled in, for either slash style.
-                if it["key"] != repo_key:
+                # is never pulled in, for either slash style. A case-variant
+                # spelling of the same POSIX path is accepted as a query
+                # alias (documented "case-insensitive"); the canonical keys
+                # themselves stay case-sensitive on POSIX, so distinct
+                # case-differing directories are never merged.
+                if (it["key"] != repo_key
+                        and it["key"].lower() != repo_key.lower()):
                     continue
             elif repo_q not in it["path"].lower() \
                     and repo_q not in it["name"].lower():

@@ -164,9 +164,13 @@ def voyager_list(platform: str = "", repo: str = "", limit: int = 15) -> str:
                 if not path:
                     return False
                 try:
-                    return pid.norm_key(path) == exact_key
+                    key = pid.norm_key(path)
                 except (OSError, ValueError):
                     return False
+                # Exact canonical match, plus the documented case-variant
+                # alias; canonical keys stay case-sensitive on POSIX, so
+                # case-differing directories are never merged.
+                return key == exact_key or key.lower() == exact_key.lower()
             return needle in path.replace("\\", "/").lower()
 
         rows = [r for r in rows if _match(r)]
