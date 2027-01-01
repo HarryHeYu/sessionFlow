@@ -3,6 +3,68 @@
 All notable changes to Voyager are documented here. Format loosely follows
 [Keep a Changelog](https://keepachangelog.com/); versions are dated.
 
+## [1.11.0] — 2027-01-01
+
+Core `v1.11.0` is a cumulative minor release: read-only project discovery,
+shared conversation timeline with cursor pagination and stable event identity,
+WorkBuddy MCP configuration correctness, read-only SQLite connection lifecycle
+fixes, history-fidelity and injected-record isolation, and backward-compatible
+Bridge additive ops. OpenCode's official native session import is included as
+an **experimental** capability verified only through its real CLI; the Chinese
+VS Code shared-chat panel and Dashboard remain **optional auxiliary surfaces**,
+not the core continuation entry. Store schema has **no destructive migration**
+(R47.1/R46.1 tables are additive where present) and Bridge schema remains `1`.
+
+### Added
+
+- **Read-only project discovery.** `voyager_projects` / `project_discovery.py`
+  lists historical projects across indexed providers with provider, path and
+  WorkThread counts, without creating projects, authorizing continuation or
+  injecting history. (R45.1)
+- **Shared conversation timeline and switch boundaries.** `shared_timeline.py`
+  projects one WorkThread's original events across agents, records immutable
+  confirmed switch boundaries, and keeps WorkBuddy-first continuity read-only.
+  (R46.1)
+- **Full-history cursor pagination and consistent project path filters.**
+  Cursor pagination returns complete history pages without silent truncation;
+  project path filters normalise consistently. (R46.2 B1)
+- **Chinese shared-chat read-only sidebar (optional auxiliary surface).**
+  `chat_sidebar.py`, Bridge `sidebar_*` ops, and a VS Code webview sidebar with
+  Simplified Chinese UI. Stable event identity distinguishes `entry_id` from
+  `logical_event_id` and preserves duplicate `seq` occurrences instead of
+  dropping them. Not the core continuation entry. (R47.1)
+- **Native host adapter contract and OpenCode experimental adapter.**
+  `voyager/host_adapters/` records a 10-host × 10-capability matrix with graded
+  evidence; OpenCode GUI plugin (`sidebar.section`) and Server RPC bridge use
+  official `opencode session import` with export read-back, rollback and
+  host-confirmed native identity. (R47.2–R47.4)
+
+### Fixed
+
+- **WorkBuddy MCP configuration correctness.** The MCP entry resolves the same
+  index path as the CLI (`VOYAGER_DB`), the managed Skill block is rewritten
+  idempotently with UTF-8, and status distinguishes config from protocol
+  probing. (R45.1)
+- **SQLite read-only connection lifecycle.** The shared-timeline projection
+  closes its read-only handle on every exit, so the index file is not held
+  open until garbage collection. (R47.3-A)
+- **History fidelity and injected-record isolation.** Continuation and import
+  exclude injected user records (`provider_bootstrap`, `hook_injection`,
+  `provider_synthetic`), cross-session import copies do not re-enter the
+  continuation window, and loss reports count every unmapped event type.
+  (R47.4)
+- **Native identity trust boundary.** A native session id is reported only
+  after official import plus export verification and project-directory match;
+  a content-addressed planned id or another agent's `native_id` is never
+  claimed as the host's native session. (R47.2, R47.4)
+
+### Changed
+
+- **Packaging:** `voyager.host_adapters` is included in wheel/sdist builds.
+- **Not included as supported features:** Codex native incremental injection
+  (`thread/inject_items` is source-level only), native list sharing for the
+  other nine hosts, and any fixed-panel replacement for native chat lists.
+
 ## [1.10.0] — 2026-12-29
 
 Core `v1.10.0` is a cumulative minor release: desktop host integration

@@ -97,6 +97,26 @@ natural acceptance steps are in [docs/DESKTOP_HOSTS.md](docs/DESKTOP_HOSTS.md)
 ([中文](docs/DESKTOP_HOSTS.zh-CN.md)); the product-oriented plan is in
 [docs/ROADMAP.md](docs/ROADMAP.md).
 
+## Shared history — v1.11.0 candidate (unpublished)
+
+A locally prepared, **unpublished** `v1.11.0` candidate adds:
+
+| Area | What the candidate adds | Boundary |
+|---|---|---|
+| Project discovery | read-only `voyager_projects` across indexed providers | no Project/WorkThread creation, no history body, no auto-injection |
+| Shared timeline | one WorkThread's original events across agents, switch boundaries, cursor pagination, stable event identity | read-only projection; duplicate `seq` preserved and labelled |
+| WorkBuddy MCP | shared index path via `VOYAGER_DB`, idempotent UTF-8 Skill rewrite, config/protocol status split | no private DB, no UI injection |
+| Storage and fidelity | read-only SQLite handle closed on every exit; injected records and import copies excluded from continuation; loss report counts unmapped events | heuristic copy rule documented, not a host provenance marker |
+| OpenCode native import | **experimental** official `session import` with export read-back, rollback and host-confirmed identity | real CLI verified only; GUI/TUI, click, model and reflow NOT VERIFIED |
+| Bridge | additive `sidebar_*` and `native_host_*` ops | Bridge schema stays `1`; Plugin v1.5.0 compatible |
+
+The Chinese VS Code shared-chat panel and Dashboard are **optional auxiliary
+surfaces**, not the core continuation entry and not a replacement for native
+host sidebars. `REAL_HOST_VERIFIED` remains `0` for every host and capability.
+Codex `thread/inject_items` is a source-level candidate only and is **not**
+implemented. Published install pins stay on `v1.10.0` until the candidate is
+approved and tagged. Details: [releases/v1.11.0.md](docs/releases/v1.11.0.md).
+
 [中文说明](https://github.com/HarryHeYu/sessionFlow/blob/main/README.zh-CN.md)
 
 ## A day with sessionFlow
