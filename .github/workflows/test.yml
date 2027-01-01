@@ -584,7 +584,7 @@ jobs:
           # Run outside the checkout: `python -c` puts CWD first on sys.path,
           # so the repo's own voyager/ package would shadow the installed wheel.
           cd "$RUNNER_TEMP"
-          "$RUNNER_TEMP/venv/bin/python" -c "import voyager, importlib.metadata as m; assert 'site-packages' in voyager.__file__, voyager.__file__; assert m.version('sessionflow') == '1.11.0', m.version('sessionflow')"
+          "$RUNNER_TEMP/venv/bin/python" -c "import voyager, importlib.metadata as m; assert 'site-packages' in voyager.__file__, voyager.__file__; assert m.version('sessionflow') == '1.11.1', m.version('sessionflow')"
           "$RUNNER_TEMP/venv/bin/voyager" --version
 
       - uses: actions/checkout@v4
@@ -598,7 +598,7 @@ jobs:
         env:
           SESSIONFLOW_CORE_CONTRACT: "1"
           CORE_LANE: main
-          EXPECTED_CORE_VERSION: "1.11.0"
+          EXPECTED_CORE_VERSION: "1.11.1"
           EXPECTED_SCHEMA: "1"
           VOYAGER_PYTHON: python
         run: |

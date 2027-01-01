@@ -479,7 +479,7 @@ class TestMaintenanceGuide(unittest.TestCase):
         rows = self.rows()
         self.assertTrue(rows, "no compatibility rows found in MAINTENANCE.md")
         self.assertEqual(
-            rows[0][:3], ["v1.11.0", "v1.5.0", "1"],
+            rows[0][:3], ["v1.11.1", "v1.5.0", "1"],
             "the first compatibility row must name the current released pairing")
         self.assertIn(
             "seven", rows[0][3].lower(),
@@ -552,15 +552,17 @@ class TestMaintenanceGuide(unittest.TestCase):
         self.assertNotIn("**not in CI**", row)
 
 class TestCoreV1110ReleaseCandidate(unittest.TestCase):
-    """R49: the candidate tree must tell one coherent 1.11.0 story.
+    """R49/R50: the release tree must tell one coherent published story.
 
-    These checks deliberately stay true in both states of the two-phase
-    release: before the tag the maintained pins still name v1.10.0, and after
-    the final pin patch they name v1.11.0. They pin the facts that must not
-    drift while the release is being prepared.
+    These checks deliberately stay true in both states of the release
+    procedure: before the tag the maintained pins name the version being
+    released while its tag does not exist yet (the release-in-preparation
+    state the consistency checker accepts), and after the tag is pushed they
+    name an existing tag. They pin the facts that must not drift while a
+    release is being prepared.
     """
 
-    VERSION = "1.11.0"
+    VERSION = "1.11.1"
     PREVIOUS = "1.10.0"
 
     def test_package_version_is_the_candidate(self):
@@ -574,18 +576,18 @@ class TestCoreV1110ReleaseCandidate(unittest.TestCase):
         headings = re.findall(r"^## \[([^\]]+)\]", text, re.M)
         self.assertEqual(
             headings.count(self.VERSION), 1,
-            "1.11.0 must appear as exactly one CHANGELOG section")
+            "1.11.1 must appear as exactly one CHANGELOG section")
         released = [h for h in headings if h.lower() != "unreleased"]
         self.assertTrue(released, "no released heading in CHANGELOG")
         self.assertEqual(released[0], self.VERSION,
-                         "the newest released section must be 1.11.0")
+                         "the newest released section must be 1.11.1")
 
     def test_release_notes_name_the_candidate_and_its_boundaries(self):
         notes = ROOT / "docs" / "releases" / ("v%s.md" % self.VERSION)
         self.assertTrue(notes.is_file(), "%s is missing" % notes.name)
         text = notes.read_text(encoding="utf-8")
         for phrase in (
-            "# Release v1.11.0",
+            "# Release v1.11.1",
             "no destructive Store migration and Bridge schema remains `1`",
             "Plugin v1.5.0",
             "Not verified:",
@@ -613,7 +615,7 @@ class TestCoreV1110ReleaseCandidate(unittest.TestCase):
                          "compatibility matrix")
         self.assertIn("| v1.9.0 | v1.5.0 | 1 |", guide)
         self.assertIn(
-            "**Published release:** Core `v1.11.0` / Plugin `v1.5.0`", guide)
+            "**Published release:** Core `v1.11.1` / Plugin `v1.5.0`", guide)
         self.assertNotIn("Prepared candidate (unpublished)", guide)
 
     def test_bridge_schema_is_still_one(self):

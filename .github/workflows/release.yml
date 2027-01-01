@@ -61,6 +61,40 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
+      - name: Refuse a tag whose commit did not pass the tests workflow
+        run: |
+          # CI-first tagging (added after the v1.11.0 incident, where a tag was
+          # pushed together with its commit before the commit's full CI ran).
+          # The tag may only be released when the commit it points at has a
+          # completed `tests` (push) run with every job green. This is the
+          # workflow-side twin of check_release_ready.py's --require-green-ci
+          # precondition. Fail-closed: no run, a still-running run, a failed
+          # run or one non-green job all refuse the release.
+          RUN_ID="$(gh api \
+            "repos/${GITHUB_REPOSITORY}/actions/runs?head_sha=${GITHUB_SHA}&per_page=100" \
+            --jq '.workflow_runs[] | select(.name == "tests" and .event == "push") | .id' | head -1)"
+          if [ -z "$RUN_ID" ]; then
+            echo "no 'tests' (push) workflow run for commit ${GITHUB_SHA} — refusing to release an unverified tag" >&2
+            exit 1
+          fi
+          STATUS="$(gh api "repos/${GITHUB_REPOSITORY}/actions/runs/${RUN_ID}" --jq .status)"
+          if [ "$STATUS" != "completed" ]; then
+            echo "tests run ${RUN_ID} is still ${STATUS} — let it finish, then re-run this release" >&2
+            exit 1
+          fi
+          CONCLUSION="$(gh api "repos/${GITHUB_REPOSITORY}/actions/runs/${RUN_ID}" --jq .conclusion)"
+          if [ "$CONCLUSION" != "success" ]; then
+            echo "tests run ${RUN_ID} concluded ${CONCLUSION} — refusing to release" >&2
+            exit 1
+          fi
+          BAD_JOBS="$(gh api "repos/${GITHUB_REPOSITORY}/actions/runs/${RUN_ID}/jobs?per_page=100" \
+            --jq '[.jobs[] | select(.conclusion != "success")] | length')"
+          if [ "$BAD_JOBS" != "0" ]; then
+            echo "tests run ${RUN_ID} has ${BAD_JOBS} non-success job(s) — refusing to release" >&2
+            exit 1
+          fi
+          echo "tests run ${RUN_ID} for ${GITHUB_SHA}: completed, success, all jobs green"
+
       - name: Set up Python
         uses: actions/setup-python@v5
         with:

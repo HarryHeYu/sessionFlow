@@ -3,6 +3,53 @@
 All notable changes to Voyager are documented here. Format loosely follows
 [Keep a Changelog](https://keepachangelog.com/); versions are dated.
 
+## [1.11.1] — 2027-01-01
+
+Core `v1.11.1` publishes the v1.11.0 product content. The `v1.11.0` tag was
+pushed together with its commit before the commit's full CI had run — a
+release-procedure defect, since corrected. Its Release workflow failed at
+suite verification on one stale docs version assertion, so **no v1.11.0
+Release was ever published and no public artifacts exist for it**; the
+immutable `v1.11.0` tag is kept untouched. `v1.11.1` points at the verified
+tree: the product code is identical to the `v1.11.0` tag tree, and the
+difference is the corrected docs assertion, the corrected release procedure
+and this documentation.
+
+Cumulative product changes since `v1.10.0` (the latest published release
+before this one): read-only project discovery, shared conversation timeline
+with cursor pagination and stable event identity, WorkBuddy MCP
+configuration correctness, read-only SQLite connection lifecycle fixes,
+history-fidelity and injected-record isolation, backward-compatible Bridge
+additive ops, and cross-platform project path-identity hardening. OpenCode's
+official native session import ships as an **experimental** capability
+verified only through its real CLI (`REAL_HOST_VERIFIED` remains `0` for
+every host; GUI/TUI, click-to-resume, model consumption and new-history
+reflow are `NOT VERIFIED`). The Chinese VS Code shared-chat panel and
+Dashboard remain **optional auxiliary surfaces**, not the core continuation
+entry. Store schema has **no destructive migration** (R47.1/R46.1 tables are
+additive where present) and Bridge schema remains `1`; Plugin
+`dsh-sessionflow` stays `v1.5.0` with seven tools. The complete feature
+detail below under **[1.11.0]** applies verbatim to 1.11.1.
+
+### Fixed
+
+- **Release procedure (R50-C.1).** MAINTENANCE now mandates CI-first
+  tagging: the final release commit is pushed to main alone, its entire
+  required CI matrix must finish green, and only then is the annotated tag
+  pushed — alone, never together with the commit. Enforcement points:
+  `check_consistency.py` accepts exactly one coherent release-in-preparation
+  state (pyproject == CHANGELOG newest == release notes == every install
+  pin, strictly newer than the newest existing tag); `check_release_ready.py`
+  gains fail-closed `--remote`, `--expect-commit` and `--require-green-ci`
+  preconditions (remote main must equal the expected commit and that commit
+  must have a completed `tests` run with every job green); `release.yml`
+  refuses a tag whose commit has no green `tests` run; and the pre-tag gate
+  queries the real GitHub remote instead of a possibly stale `origin`.
+- **Docs assertion follow-through.** The R27 docs-consistency check names
+  the maintained previous release (`v1.10.0`) instead of a hard-coded
+  `v1.9.0` string, and the release-boundary, compatibility-matrix and
+  distribution tests now pin 1.11.1.
+
 ## [1.11.0] — 2027-01-01
 
 Core `v1.11.0` is a cumulative minor release: read-only project discovery,

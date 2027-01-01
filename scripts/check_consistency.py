@@ -10,7 +10,11 @@ What is authoritative for what:
 * ``pyproject.toml`` — the version being built. May be ahead of the last tag
   while a release is being prepared.
 * ``CHANGELOG.md`` — the newest heading must equal that version.
-* git tags — the versions actually released. README must name the newest one.
+* git tags — the versions actually released. README must name the newest one,
+  or — under the CI-first tagging procedure — the single coherent *pending*
+  release (pyproject == CHANGELOG newest == notes == all pins, strictly newer
+  than every existing tag); the tag itself is pushed only after this commit's
+  full CI has passed.
 * ``docs/releases/v<version>.md`` — must exist for the version being built, because
   ``release.yml`` reads that file for the tag it publishes.
 * ``voyager integration-info --json`` — the bridge schema, the only runtime
@@ -149,7 +153,8 @@ def git_tags(root: Path) -> Optional[List[str]]:
     return [t[1:] for t in out.stdout.split() if t.startswith("v")]
 
 
-def _remote_tag_state(root: Path, version: str) -> str:
+def _remote_tag_state(root: Path, version: str,
+                      remote: str = "origin") -> str:
     """'present' / 'absent' / 'unknown' for exactly ``refs/tags/v<version>``.
 
     Asking for one exact ref (not a pattern) is important: ``git ls-remote
@@ -159,7 +164,7 @@ def _remote_tag_state(root: Path, version: str) -> str:
     ref = "refs/tags/v%s" % version
     try:
         out = subprocess.run(
-            ["git", "-C", str(root), "ls-remote", "--tags", "origin", ref],
+            ["git", "-C", str(root), "ls-remote", "--tags", remote, ref],
             capture_output=True, text=True, timeout=30,
         )
     except (OSError, subprocess.SubprocessError):
@@ -282,11 +287,38 @@ def check(root: Path, plugin_root: Optional[Path] = None,
     elif en and zh:
         r.ok("README en/zh agree", en.group(1))
 
+    # Release-in-preparation allowance (CI-first tagging procedure).
+    #
+    # The maintained procedure pushes the final release commit to main and
+    # waits for its full CI BEFORE the tag exists, then pushes the tag alone.
+    # That final commit necessarily pins the version the tag will carry while
+    # the tag is still absent. When pyproject, the CHANGELOG newest heading,
+    # the release notes and every install pin agree on one version that is
+    # strictly newer than the newest existing tag, that is a coherent pending
+    # release, not drift, and the strict checks accept it. Anything else — a
+    # stale README, mixed pins, a version at or below the newest tag, missing
+    # notes — still requires a real tag. The tag push itself is guarded by the
+    # pre-tag gate (`check_release_ready.py --expect-commit --require-green-ci`).
+    pending = None
+    if known is not None and en and zh:
+        newest_known = _newest(known)
+        def _vkey(v):
+            return tuple(int(x) for x in v.split("."))
+        if (version not in known and version == en.group(1) == zh.group(1)
+                and cl and cl[0] == version
+                and (root / "docs" / "releases" / ("v%s.md" % version)).exists()
+                and (newest_known is None
+                     or _vkey(version) > _vkey(newest_known))):
+            pending = version
+
     if known is None:
         r.needs_online("README current release vs tags", "git unavailable")
     elif en:
         newest = _newest(known)
-        if en.group(1) not in known:
+        if en.group(1) == pending:
+            r.ok("README names the pending release",
+                 "v%s (tag is pushed only after this commit's CI)" % en.group(1))
+        elif en.group(1) not in known:
             r.fail("README current release is a real tag",
                    "v%s not in %s" % (en.group(1), sorted(known)))
         elif newest and en.group(1) != newest:
@@ -300,9 +332,15 @@ def check(root: Path, plugin_root: Optional[Path] = None,
     if known is None:
         r.needs_online("install pins are released", "git unavailable")
     else:
-        bad = sorted(p for p in pins if p not in known)
+        bad = sorted(p for p in pins if p not in known and p != pending)
         if bad:
             r.fail("install pins are released", "unknown: %s" % bad)
+        elif pending and pins != {pending}:
+            r.fail("install pins agree with the pending release",
+                   "pending v%s but pins are %s" % (pending, sorted(pins)))
+        elif pins == {pending}:
+            r.ok("install pins are released",
+                 "v%s (pending release: tag follows green CI)" % pending)
         elif pins:
             r.ok("install pins are released", ",".join(sorted(pins)))
 

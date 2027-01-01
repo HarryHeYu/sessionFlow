@@ -282,3 +282,61 @@ def test_ci_does_not_need_a_flag_to_be_strict():
     assert "check_consistency.py" in workflow
     assert "--no-strict" not in workflow, (
         "CI must not opt out of strict mode")
+
+
+# --- release-in-preparation allowance (CI-first tagging procedure) ----------
+
+def test_pending_release_state_is_allowed(tmp_path):
+    """CI-first tagging: the final main commit pins the version the tag will
+    carry, while the tag still does not exist (the tag is pushed only after
+    this commit's full CI has passed). When pyproject, the CHANGELOG newest
+    heading, the release notes and every install pin agree on one version
+    strictly newer than the newest existing tag, that is a coherent pending
+    release and must pass strict mode.
+    """
+    root = make_repo(tmp_path, version="1.4.0", changelog="1.4.0",
+                     readme="1.4.0", readme_zh="1.4.0", pin="1.4.0")
+    r = cc.check(root, tags=["1.2.0", "1.3.0"])
+    assert failures(r) == [], r.lines
+    assert r.exit_code(strict=True) == 0
+
+
+def test_pending_release_does_not_rescue_a_version_below_the_newest_tag(tmp_path):
+    """A pending version must be strictly newer than every existing tag;
+    otherwise a renamed pyproject could fake a release that was never cut."""
+    root = make_repo(tmp_path, version="1.2.5", changelog="1.2.5",
+                     readme="1.2.5", readme_zh="1.2.5", pin="1.2.5")
+    r = cc.check(root, tags=["1.2.0", "1.3.0"])
+    assert any("install pins" in l for l in failures(r))
+    assert any("README" in l for l in failures(r))
+
+
+def test_pending_release_requires_release_notes(tmp_path):
+    root = make_repo(tmp_path, version="1.4.0", changelog="1.4.0",
+                     readme="1.4.0", readme_zh="1.4.0", pin="1.4.0", notes=False)
+    r = cc.check(root, tags=["1.2.0", "1.3.0"])
+    assert any(l.startswith("FAIL") for l in r.lines), r.lines
+
+
+def test_pending_release_does_not_rescue_mixed_pins(tmp_path):
+    """Pending state must be all-or-nothing: pins naming the previous tag next
+    to a pending README row is drift, not preparation."""
+    root = make_repo(tmp_path, version="1.4.0", changelog="1.4.0",
+                     readme="1.4.0", readme_zh="1.4.0", pin="1.3.0")
+    r = cc.check(root, tags=["1.2.0", "1.3.0"])
+    assert any(l.startswith("FAIL") and "pin" in l.lower() for l in r.lines), \
+        r.lines
+
+
+def test_pending_release_allowance_does_not_rescue_mixed_pins_from_readme(tmp_path):
+    """If only the install pins name the pending version while the README row
+    still names the newest existing tag, the pins must fail: the allowance is
+    all-or-nothing (the pre-tag gate separately requires the README row to
+    equal the pending version).
+    """
+    root = make_repo(tmp_path, version="1.4.0", changelog="1.4.0",
+                     readme="1.3.0", readme_zh="1.3.0", pin="1.4.0")
+    r = cc.check(root, tags=["1.2.0", "1.3.0"])
+    assert any("install pins" in l for l in failures(r))
+    assert not any(l.startswith("FAIL") and "README" in l for l in r.lines), \
+        r.lines

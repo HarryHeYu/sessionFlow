@@ -2,12 +2,12 @@
 
 **Ten minutes, from nothing to continuing another agent's work — and nothing
 reads your own history until step 4.** Every command below is exercised against
-v1.11.0; the sample output is from that build.
+v1.11.1; the sample output is from that build.
 
-> **Published release:** Core `v1.11.0` adds read-only project discovery,
+> **Published release:** Core `v1.11.1` adds read-only project discovery,
 > shared timeline and an **experimental** OpenCode native import. This guide's
-> install pins name the immutable `v1.11.0` tag. See
-> [releases/v1.11.0.md](releases/v1.11.0.md).
+> install pins name the immutable `v1.11.1` tag. See
+> [releases/v1.11.1.md](releases/v1.11.1.md).
 
 - **sessionFlow** (this repo, CLI command `voyager`) — indexes and searches your
   local agent history.
@@ -22,16 +22,16 @@ see your agents. Step 4 is the first one that opens your own session files.
 ## 1. Install the core (1 min)
 
 ```sh
-pipx install "sessionflow[all] @ git+https://github.com/HarryHeYu/sessionFlow.git@v1.11.0"
+pipx install "sessionflow[all] @ git+https://github.com/HarryHeYu/sessionFlow.git@v1.11.1"
 ```
 
 `[all]` pulls in the DSH (`zstandard`) and MCP (`mcp`) extras. Drop it for a bare
-install. The `@v1.11.0` pins a release tag so a reinstall reproduces the same
+install. The `@v1.11.1` pins a release tag so a reinstall reproduces the same
 build; drop it to follow `main`. No `pipx`? Use pip — `python -m pip` on
 Windows, where `pip` is often not on `PATH`:
 
 ```sh
-python -m pip install "sessionflow[all] @ git+https://github.com/HarryHeYu/sessionFlow.git@v1.11.0"
+python -m pip install "sessionflow[all] @ git+https://github.com/HarryHeYu/sessionFlow.git@v1.11.1"
 ```
 
 **Not yet on PyPI.** The `voyager` name there is an unrelated library, so a bare
@@ -205,7 +205,7 @@ add `--bundle` (or use `merge`) when you want the compiled package even so:
 voyager continue --thread <thread> --bundle --no-launch -o ./handoff-<thread>.md
 ```
 
-What `continue` does, in this order, in v1.11.0:
+What `continue` does, in this order, in v1.11.1:
 
 1. **refreshes the index first** — an incremental scan of your provider
    directories. `VOYAGER_NO_SYNC=1` in the environment skips it, which is what you
@@ -423,7 +423,7 @@ calling the install healthy. Run `scan` (or `demo`) first.
   stronger on some agents than others. See the platform table in the README.
 
 Version relationship: the core and the plugin are **versioned independently** —
-this page installs the published core **v1.11.0**, and the corresponding published
+this page installs the published core **v1.11.1**, and the corresponding published
 plugin is **v1.5.0**. They
 are not required to share a number; what binds them is **bridge schema 1**, which
 the plugin declares and the core reports (`voyager integration-info --json`). A
@@ -432,9 +432,9 @@ refuses an older core by name rather than misbehaving.
 
 ---
 
-## Upgrade and rollback limits (v1.11.0)
+## Upgrade and rollback limits (v1.11.1)
 
-- v1.11.0 opens a v1.10.0 index in place; all R46.1/R47.1 additions
+- v1.11.1 opens a v1.10.0 index in place; all R46.1/R47.1 additions
   (`thread_events`, pending-attach extensions and related indexes) are additive
   and no existing row is rewritten or deleted.
 - **Do not run old and new Writers against the same database.** Stop old CLI,
@@ -473,7 +473,7 @@ refuses an older core by name rather than misbehaving.
 ## 12. Desktop hosts (v1.10.0)
 
 Desktop host integration landed in `v1.10.0` and is included in the
-published `v1.11.0` install above; it is
+published `v1.11.1` install above; it is
 documented in [DESKTOP_HOSTS.md](DESKTOP_HOSTS.md)
 ([中文](DESKTOP_HOSTS.zh-CN.md)): Codex Desktop, WorkBuddy Desktop and
 Antigravity install/status/remove commands, state interpretation, bind safety

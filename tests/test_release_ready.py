@@ -64,8 +64,9 @@ def make_tree(tmp_path, *, version=VERSION, pin=VERSION, extra_pin=None,
 def prepare(monkeypatch, *, local=None, remote="absent"):
     monkeypatch.setattr(rr.cc, "git_tags",
                         lambda root: ["1.2.0", "1.3.0", "1.3.1"] if local is None else local)
-    monkeypatch.setattr(rr.cc, "_remote_tag_state", lambda root, v: remote)
-    # `check_consistency.check()` probes the tree for the bridge schema; a
+    _state = remote
+    monkeypatch.setattr(rr.cc, "_remote_tag_state",
+                        lambda root, v, remote="origin", **_kw: _state)    # `check_consistency.check()` probes the tree for the bridge schema; a
     # synthetic tree has no runnable CLI, so answer the same way CI would.
     monkeypatch.setattr(rr.cc, "_integration_info_schema", lambda root: 1)
 
@@ -82,9 +83,12 @@ def test_a_coherent_tree_passes(tmp_path, monkeypatch):
     assert gate.report() == 0
 
 
-def test_the_default_strict_check_still_requires_a_real_tag(tmp_path, monkeypatch):
-    """The gate must not have weakened CI: without the pending tag it is red."""
-    root, plugin = make_tree(tmp_path)
+def test_the_default_strict_check_still_requires_a_coherent_release(tmp_path, monkeypatch):
+    """The gate must not have weakened CI: a tree whose README row names the
+    pending version but whose install pins still name the previous tag is not
+    a coherent release-in-preparation, and the strict default check stays red.
+    """
+    root, plugin = make_tree(tmp_path, pin="1.3.1")
     prepare(monkeypatch)
     r = rr.cc.check(root, plugin_root=plugin,
                     tags=["1.2.0", "1.3.0", "1.3.1"], online=False,
@@ -153,3 +157,77 @@ def test_unreadable_local_tags_fail_closed(tmp_path, monkeypatch):
     prepare(monkeypatch, local=None)
     monkeypatch.setattr(rr.cc, "git_tags", lambda root: None)
     assert any("local tags readable" in line for line in failures(rr.run(root, VERSION, plugin_root=plugin)))
+
+
+# --- CI-first tagging: expected commit and green-CI precondition ------------
+
+SHA_A = "a" * 40
+SHA_B = "b" * 40
+
+
+def test_remote_main_mismatch_fails(tmp_path, monkeypatch):
+    """The tag may only be cut after the expected commit is really on remote
+    main — a stale local view must not count."""
+    root, plugin = make_tree(tmp_path)
+    prepare(monkeypatch)
+    monkeypatch.setattr(rr, "_remote_main_head", lambda root, remote: SHA_A)
+    gate = rr.run(root, VERSION, plugin_root=plugin, expect_commit=SHA_B,
+                  require_green_ci=False)
+    assert any("remote main" in line for line in failures(gate))
+
+
+def test_remote_main_match_passes(tmp_path, monkeypatch):
+    root, plugin = make_tree(tmp_path)
+    prepare(monkeypatch)
+    monkeypatch.setattr(rr, "_remote_main_head", lambda root, remote: SHA_A)
+    gate = rr.run(root, VERSION, plugin_root=plugin, expect_commit=SHA_A)
+    assert not any("remote main" in line for line in failures(gate)), gate.lines
+
+
+def test_remote_main_unknown_fails_closed(tmp_path, monkeypatch):
+    root, plugin = make_tree(tmp_path)
+    prepare(monkeypatch)
+    monkeypatch.setattr(rr, "_remote_main_head", lambda root, remote: None)
+    gate = rr.run(root, VERSION, plugin_root=plugin, expect_commit=SHA_A)
+    assert any("ls-remote failed" in line for line in failures(gate))
+
+
+def test_green_ci_requires_expect_commit(tmp_path, monkeypatch):
+    root, plugin = make_tree(tmp_path)
+    prepare(monkeypatch)
+    gate = rr.run(root, VERSION, plugin_root=plugin, require_green_ci=True)
+    assert any("green CI" in line for line in failures(gate))
+
+
+def test_green_ci_fails_without_a_green_run(tmp_path, monkeypatch):
+    root, plugin = make_tree(tmp_path)
+    prepare(monkeypatch)
+    monkeypatch.setattr(rr, "_remote_main_head", lambda root, remote: SHA_A)
+    monkeypatch.setattr(rr, "_repo_slug", lambda root, remote: "o/r")
+    monkeypatch.setattr(rr, "_green_tests_run", lambda slug, sha: None)
+    gate = rr.run(root, VERSION, plugin_root=plugin, expect_commit=SHA_A,
+                  require_green_ci=True)
+    assert any("green CI" in line for line in failures(gate))
+
+
+def test_green_ci_passes_with_a_green_run(tmp_path, monkeypatch):
+    root, plugin = make_tree(tmp_path)
+    prepare(monkeypatch)
+    monkeypatch.setattr(rr, "_remote_main_head", lambda root, remote: SHA_A)
+    monkeypatch.setattr(rr, "_repo_slug", lambda root, remote: "o/r")
+    monkeypatch.setattr(rr, "_green_tests_run",
+                        lambda slug, sha: (12345, "https://ci/run/12345"))
+    gate = rr.run(root, VERSION, plugin_root=plugin, expect_commit=SHA_A,
+                  require_green_ci=True)
+    assert not any("green CI" in line for line in failures(gate)), gate.lines
+
+
+def test_repo_slug_accepts_github_urls():
+    assert rr._repo_slug_of_url("https://github.com/o/r.git") == "o/r"
+    assert rr._repo_slug_of_url("https://github.com/o/r") == "o/r"
+    assert rr._repo_slug_of_url("git@github.com:o/r.git") == "o/r"
+
+
+def test_repo_slug_rejects_non_github_urls():
+    assert rr._repo_slug_of_url("E:/some/local/path") is None
+    assert rr._repo_slug_of_url("https://gitlab.com/o/r.git") is None

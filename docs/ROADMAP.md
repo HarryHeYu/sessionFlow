@@ -4,8 +4,8 @@
 > agent actually needs. This roadmap is organised by **what users can install,
 > use and maintain** — not by internal engineering rounds.
 
-**Published release (installable today):** Core `v1.11.0` / Plugin `v1.5.0` /
-Bridge schema `1`. Install pins in this repository name the immutable `v1.11.0`
+**Published release (installable today):** Core `v1.11.1` / Plugin `v1.5.0` /
+Bridge schema `1`. Install pins in this repository name the immutable `v1.11.1`
 tag. See [Maintenance Guide](MAINTENANCE.md) for the compatibility matrix and
 [Canonical verification matrix](verification-matrix.md) for the exact evidence
 boundary of every claim. The release adds read-only project discovery, shared
@@ -20,7 +20,7 @@ only and is not implemented. Desktop integration behaviour has been verified
 with deterministic isolated tests and synthetic provider histories only; real
 host consumption is `NOT VERIFIED — REAL PROVIDER EXECUTION PROHIBITED`. The
 `v1.10.0` tag remains the previous published release. See
-[releases/v1.11.0.md](releases/v1.11.0.md).
+[releases/v1.11.1.md](releases/v1.11.1.md).
 
 The historical engineering phase record is preserved as an archive:
 [legacy continuity-engine roadmap](archive/roadmap-legacy-continuity-engine.md)
@@ -98,7 +98,7 @@ natural acceptance steps.
 ### A. Product delivery
 
 1. **Keep the published tag reproducible.** The published install pins name the
-   immutable `v1.11.0` tag; future candidates stay off the pinned surface until
+   immutable `v1.11.1` tag; future candidates stay off the pinned surface until
    they are reviewed, tagged and published.
 2. **Release v1.10.0 with Plugin v1.5.0 unchanged.** Bridge schema stays `1`;
    Store schema gains an additive migration (project identity tables and

@@ -26,10 +26,25 @@ What this tool never does
 
 * It never creates, moves or pushes a tag.
 * It never creates or publishes a Release, and it never builds an artefact.
-* It refuses to run when the tag already exists locally or on origin, and when
-  the remote state cannot be determined (unknown is not "absent").
+* It refuses to run when the tag already exists locally or on the selected
+  remote (``--remote``, default ``origin``), and when the remote state cannot
+  be determined (unknown is not "absent").
 * It never relaxes ``check_consistency.py``: a pre-tag run of *this* tool is
   not a substitute for the post-tag strict check in CI.
+
+CI-first tagging (the maintained procedure since the v1.11.0 incident)
+----------------------------------------------------------------------
+
+The final release commit is pushed to main ALONE and must finish its full CI
+before the tag exists. Before cutting the tag, run this gate with::
+
+    --expect-commit <full sha of the release commit> --require-green-ci \
+    --remote <the real GitHub remote>
+
+It then proves (both fail-closed): remote ``main`` points at exactly that
+commit, and that commit has a completed ``tests`` (push) workflow run whose
+every job concluded ``success``. No simulated, ancestor or merge-commit CI
+result substitutes for the real one.
 
 Exit code 0 means the tree is ready to be tagged, NOT that the version is
 released.
@@ -43,9 +58,13 @@ from __future__ import annotations
 
 import argparse
 import importlib.util
+import json
+import re
+import subprocess
 import sys
+import urllib.request
 from pathlib import Path
-from typing import List, Optional, Sequence
+from typing import List, Optional, Sequence, Tuple
 
 HERE = Path(__file__).resolve()
 ROOT = HERE.parents[1]
@@ -68,6 +87,10 @@ class Gate:
     def fail(self, what: str, detail: str) -> None:
         self.failures += 1
         self.lines.append("FAIL %-46s %s" % (what, detail))
+
+    def skip(self, what: str, detail: str = "") -> None:
+        """Visible but not a pass: the check was not requested."""
+        self.lines.append("SKIP %-46s %s" % (what, detail))
 
     def report(self) -> int:
         print("\n".join(self.lines))
@@ -92,8 +115,92 @@ def all_install_pins(root: Path, checker=cc) -> dict:
     return out
 
 
+_GITHUB_URL = re.compile(
+    r"^(?:https://github\.com/|git@github\.com:)([^/]+/[^/.]+?)(?:\.git)?/?$")
+
+
+def _repo_slug_of_url(url: str) -> Optional[str]:
+    m = _GITHUB_URL.match(url.strip())
+    return m.group(1) if m else None
+
+
+def _repo_slug(root: Path, remote: str) -> Optional[str]:
+    """owner/repo for a github.com remote, or None (fail-closed)."""
+    try:
+        out = subprocess.run(
+            ["git", "-C", str(root), "remote", "get-url", remote],
+            capture_output=True, text=True, timeout=30,
+        )
+    except (OSError, subprocess.SubprocessError):
+        return None
+    if out.returncode != 0:
+        return None
+    return _repo_slug_of_url(out.stdout)
+
+
+def _remote_main_head(root: Path, remote: str) -> Optional[str]:
+    """The commit remote ``main`` points at, or None when it cannot be proven."""
+    ref = "refs/heads/main"
+    try:
+        out = subprocess.run(
+            ["git", "-C", str(root), "ls-remote", remote, ref],
+            capture_output=True, text=True, timeout=30,
+        )
+    except (OSError, subprocess.SubprocessError):
+        return None
+    if out.returncode != 0:
+        return None
+    for line in out.stdout.splitlines():
+        parts = line.split("\t")
+        if len(parts) == 2 and parts[1] == ref:
+            return parts[0] or None
+    return None
+
+
+_API_HEADERS = {
+    "Accept": "application/vnd.github+json",
+    "User-Agent": "check_release_ready",
+}
+
+
+def _green_tests_run(slug: str, sha: str) -> Optional[Tuple[int, str]]:
+    """(run_id, html_url) of a completed ``tests`` (push) run for ``sha`` with
+    every job green, or None when that cannot be proven.
+
+    Fail-closed by design: a network error, an API change or an empty job list
+    all read as None, and the caller refuses to tag on None.
+    """
+    runs_url = ("https://api.github.com/repos/%s/actions/runs"
+                "?head_sha=%s&per_page=100" % (slug, sha))
+    try:
+        req = urllib.request.Request(runs_url, headers=_API_HEADERS)
+        with urllib.request.urlopen(req, timeout=30) as resp:
+            data = json.loads(resp.read().decode("utf-8"))
+        for run in data.get("workflow_runs", []):
+            if (run.get("name") == "tests" and run.get("event") == "push"
+                    and run.get("head_sha") == sha
+                    and run.get("status") == "completed"
+                    and run.get("conclusion") == "success"):
+                jobs_url = run.get("jobs_url") or (
+                    "https://api.github.com/repos/%s/actions/runs/%s/jobs"
+                    % (slug, run["id"]))
+                sep = "&" if "?" in jobs_url else "?"
+                req2 = urllib.request.Request(
+                    jobs_url + "%sper_page=100" % sep, headers=_API_HEADERS)
+                with urllib.request.urlopen(req2, timeout=30) as resp2:
+                    jdata = json.loads(resp2.read().decode("utf-8"))
+                jobs = jdata.get("jobs", [])
+                if jobs and all(j.get("conclusion") == "success" for j in jobs):
+                    return (run["id"], run.get("html_url") or "")
+        return None
+    except Exception:
+        return None
+
+
 def run(root: Path, version: str, plugin_root: Optional[Path] = None,
-        checker=cc, gate: Optional[Gate] = None) -> Gate:
+        checker=cc, gate: Optional[Gate] = None,
+        remote: str = "origin", expect_commit: Optional[str] = None,
+        require_green_ci: bool = False) -> Gate:
     """Run every pre-tag assertion. ``checker`` is injectable for unit tests."""
     g = gate or Gate()
 
@@ -144,14 +251,58 @@ def run(root: Path, version: str, plugin_root: Optional[Path] = None,
     else:
         g.ok("local tag v%s is unused" % version, "not present")
 
-    state = checker._remote_tag_state(root, version)
+    state = checker._remote_tag_state(root, version, remote=remote)
     if state == "absent":
-        g.ok("remote tag v%s is unused" % version, "not on origin")
+        g.ok("remote tag v%s is unused" % version, "not on %s" % remote)
     elif state == "present":
-        g.fail("remote tag v%s is unused" % version, "already on origin")
+        g.fail("remote tag v%s is unused" % version, "already on %s" % remote)
     else:
         g.fail("remote tag v%s is unused" % version,
                "ls-remote failed; unknown is not 'absent'")
+
+    # --- 3b. CI-first tagging preconditions ---------------------------------
+    #
+    # The tag may only be cut when the expected release commit is really on
+    # remote main AND that exact commit has a completed 'tests' workflow run
+    # with every job green. Both checks fail closed: an unresolvable remote
+    # or an API problem is a refusal, never a pass. (The wrong-remote trap is
+    # real: this worktree's `origin` once pointed at a stale local path, so
+    # the tag check silently queried the wrong repository — --remote makes
+    # the target explicit.)
+    if expect_commit:
+        head = _remote_main_head(root, remote)
+        if head is None:
+            g.fail("remote main matches the expected commit",
+                   "ls-remote failed on %r; unknown is not a match" % remote)
+        elif head.lower() != expect_commit.lower():
+            g.fail("remote main matches the expected commit",
+                   "%s != %s" % (head, expect_commit))
+        else:
+            g.ok("remote main matches the expected commit", head[:12])
+    else:
+        g.skip("remote main matches the expected commit",
+               "--expect-commit not given")
+
+    if require_green_ci:
+        if not expect_commit:
+            g.fail("green CI precondition",
+                   "--require-green-ci needs --expect-commit")
+        else:
+            slug = _repo_slug(root, remote)
+            if slug is None:
+                g.fail("green CI precondition",
+                       "remote %r is not a github.com checkout" % remote)
+            else:
+                found = _green_tests_run(slug, expect_commit)
+                if found is None:
+                    g.fail("green CI precondition",
+                           "no completed 'tests' (push) run with every job "
+                           "green for %s" % expect_commit[:12])
+                else:
+                    g.ok("green CI precondition",
+                         "run %s — all jobs green" % found[0])
+    else:
+        g.skip("green CI precondition", "--require-green-ci not given")
 
     # --- 4. simulate the post-tag consistency check, without changing CI ---
     simulated = sorted(set(local or []) | {version})
@@ -175,13 +326,26 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
     ap.add_argument("--repo", default=".", help="core repository root")
     ap.add_argument("--plugin-root", default=None,
                     help="plugin checkout, to verify the bridge schema")
+    ap.add_argument("--remote", default="origin",
+                    help="git remote the tag state and main head are checked "
+                         "against (default: origin; make this explicit when "
+                         "origin is not the real GitHub remote)")
+    ap.add_argument("--expect-commit", default=None,
+                    help="full SHA that remote main must point at before the "
+                         "tag may be cut (the CI-verified release commit)")
+    ap.add_argument("--require-green-ci", action="store_true",
+                    help="query the GitHub API and refuse unless the expected "
+                         "commit has a completed 'tests' (push) run with every "
+                         "job green")
     args = ap.parse_args(argv)
 
     root = Path(args.repo).resolve()
     plugin = Path(args.plugin_root).resolve() if args.plugin_root else None
     print("PRE-TAG GATE for v%s — simulation only, no tag/Release is created\n"
           % args.version)
-    return run(root, args.version, plugin_root=plugin).report()
+    return run(root, args.version, plugin_root=plugin,
+               remote=args.remote, expect_commit=args.expect_commit,
+               require_green_ci=args.require_green_ci).report()
 
 
 if __name__ == "__main__":

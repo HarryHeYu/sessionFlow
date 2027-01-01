@@ -3,8 +3,8 @@
 > sessionFlow 将分散在本机的 Agent 历史编译成下一个 Agent 真正需要的上下文。
 > 本路线图按**用户可安装、可使用、可维护**的主线组织，不再以内部工程阶段编号为主线。
 
-**当前正式发布版本（可直接安装）：** Core `v1.11.0` / Plugin `v1.5.0` /
-Bridge schema `1`。仓库内安装命令固定指向不可变的 `v1.11.0` tag。本版本新增
+**当前正式发布版本（可直接安装）：** Core `v1.11.1` / Plugin `v1.5.0` /
+Bridge schema `1`。仓库内安装命令固定指向不可变的 `v1.11.1` tag。本版本新增
 只读项目发现、共享时间线与游标分页、稳定事件身份、WorkBuddy MCP 配置正确性、
 只读 SQLite 句柄生命周期修复、历史保真与注入记录隔离、增量 Bridge ops，以及
 **实验性** OpenCode 官方原生导入（仅真实 CLI 已验证；GUI/TUI、点击续接、模型
@@ -12,9 +12,10 @@ Bridge schema `1`。仓库内安装命令固定指向不可变的 `v1.11.0` tag�
 辅助功能。Codex `thread/inject_items` 仅为源码级候选，尚未实现。桌面接入行为
 只在隔离环境通过确定性测试与合成 provider 历史验证；真实宿主消费统一为
 `NOT VERIFIED — REAL PROVIDER EXECUTION PROHIBITED`。`v1.10.0` 仍为上一正式
-版本。兼容矩阵见 [维护指南](MAINTENANCE.md)，每项声明的证据边界见
+版本（`v1.11.0` tag 存在但其 Release 未发布，由 v1.11.1 顶替）。兼容矩阵见
+[维护指南](MAINTENANCE.md)，每项声明的证据边界见
 [权威验证矩阵](verification-matrix.md)。详见
-[releases/v1.11.0.md](releases/v1.11.0.md)。
+[releases/v1.11.1.md](releases/v1.11.1.md)。
 
 历史工程阶段记录已归档：
 [旧版 Continuity Engine 路线图](archive/roadmap-legacy-continuity-engine.zh-CN.md)
@@ -77,7 +78,7 @@ Full Context。桌面宿主是否在真实模型轮次中消费并使用了该�
 
 ### A. 产品交付
 
-1. **保持已发布 tag 可复现。** 在 v1.11.0 候选审核、打 tag 并发布之前，`v1.10.0` 仍是固定安装目标。
+1. **保持已发布 tag 可复现。** 正式安装 pin 指向不可变的 `v1.11.1` tag；后续候选版本在审核、打 tag 并发布之前，不进入固定安装面。
 2. **发布 v1.10.0，Plugin 保持 v1.5.0。** Bridge schema 保持 `1`；Store schema
    有只增不减的迁移（项目身份表与 `threads.project_id` / `origin`）。Plugin v1.5.0
    与 Core v1.10.0 功能兼容。版本递增面向桌面能力与使用清晰度，不是协议破坏。

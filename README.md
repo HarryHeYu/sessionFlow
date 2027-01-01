@@ -62,13 +62,13 @@ See the [causal continuity protocol](docs/causal-continuity-benchmark.md) and th
 
 | Start here | |
 |---|---|
-| **Install** | `pipx install "sessionflow[all] @ git+https://github.com/HarryHeYu/sessionFlow.git@v1.11.0"` — [details](#install) |
-| **Current release** | [v1.11.0](https://github.com/HarryHeYu/sessionFlow/releases/tag/v1.11.0) · Python ≥ 3.10 · Windows / macOS / Linux |
+| **Install** | `pipx install "sessionflow[all] @ git+https://github.com/HarryHeYu/sessionFlow.git@v1.11.1"` — [details](#install) |
+| **Current release** | [v1.11.1](https://github.com/HarryHeYu/sessionFlow/releases/tag/v1.11.1) · Python ≥ 3.10 · Windows / macOS / Linux |
 | **Verification truth** | [Canonical verification matrix](docs/verification-matrix.md) separates UNIT, INTEGRATION, historical live, R16/R17-only, BLOCKED and NOT VERIFIED claims. |
 | **Maintaining it** | [Known issues, compatibility matrix, release checklist](docs/MAINTENANCE.md) |
 | **Try / feedback** | [5-minute path](docs/TRY-SESSIONFLOW.md) · [issue forms](https://github.com/HarryHeYu/sessionFlow/issues/new/choose) |
 
-> **Current release:** Core 1.11.0 is published as tag `v1.11.0` with wheel and sdist assets. The pins above install that immutable tag. Work still in development lives on `main` or a candidate branch and is never represented here as the published release.
+> **Current release:** Core 1.11.1 is published as tag `v1.11.1` with wheel and sdist assets. The pins above install that immutable tag. Work still in development lives on `main` or a candidate branch and is never represented here as the published release.
 
 ## Verification boundary
 
@@ -79,7 +79,7 @@ See the [causal continuity protocol](docs/causal-continuity-benchmark.md) and th
 
 ## Desktop host integration — v1.10.0
 
-Desktop host integration landed in `v1.10.0`; the published `v1.11.0`
+Desktop host integration landed in `v1.10.0`; the published `v1.11.1`
 install above still does **not** provide a verified
 zero-touch desktop journey. It adds minimal desktop host integration for three
 hosts:
@@ -98,11 +98,11 @@ natural acceptance steps are in [docs/DESKTOP_HOSTS.md](docs/DESKTOP_HOSTS.md)
 ([中文](docs/DESKTOP_HOSTS.zh-CN.md)); the product-oriented plan is in
 [docs/ROADMAP.md](docs/ROADMAP.md).
 
-## Shared history — v1.11.0
+## Shared history — v1.11.1
 
-The published `v1.11.0` release adds:
+The published `v1.11.1` release adds:
 
-| Area | What v1.11.0 adds | Boundary |
+| Area | What v1.11.1 adds | Boundary |
 |---|---|---|
 | Project discovery | read-only `voyager_projects` across indexed providers | no Project/WorkThread creation, no history body, no auto-injection |
 | Shared timeline | one WorkThread's original events across agents, switch boundaries, cursor pagination, stable event identity | read-only projection; duplicate `seq` preserved and labelled |
@@ -115,7 +115,7 @@ The Chinese VS Code shared-chat panel and Dashboard are **optional auxiliary
 surfaces**, not the core continuation entry and not a replacement for native
 host sidebars. `REAL_HOST_VERIFIED` remains `0` for every host and capability.
 Codex `thread/inject_items` is a source-level candidate only and is **not**
-implemented. Published install pins name the immutable `v1.11.0` tag. Details: [releases/v1.11.0.md](docs/releases/v1.11.0.md).
+implemented. Published install pins name the immutable `v1.11.1` tag. Details: [releases/v1.11.1.md](docs/releases/v1.11.1.md).
 
 [中文说明](https://github.com/HarryHeYu/sessionFlow/blob/main/README.zh-CN.md)
 
@@ -181,10 +181,10 @@ Voyager makes that history *one* thing you can query.
 
 ```sh
 # isolated CLI install — no virtualenv juggling (recommended)
-pipx install "sessionflow[all] @ git+https://github.com/HarryHeYu/sessionFlow.git@v1.11.0"
+pipx install "sessionflow[all] @ git+https://github.com/HarryHeYu/sessionFlow.git@v1.11.1"
 
 # or with pip (user-level); `python -m pip` on Windows, where `pip` may not be on PATH
-python -m pip install "sessionflow[all] @ git+https://github.com/HarryHeYu/sessionFlow.git@v1.11.0"
+python -m pip install "sessionflow[all] @ git+https://github.com/HarryHeYu/sessionFlow.git@v1.11.1"
 ```
 
 **Voyager is not yet published on PyPI.** The `voyager` name there belongs to an
@@ -194,13 +194,13 @@ PyPI distribution name is `sessionflow`; see the
 [distribution contract](docs/distribution.md). The maintained install command
 changes only after the production package has been verified.
 
-The `@v1.11.0` pins the currently published release tag, which is what makes a
+The `@v1.11.1` pins the currently published release tag, which is what makes a
 reinstall reproducible and is what the released DSH plugin recommends. Drop the
-`@v1.11.0` to follow `main` (which may carry unpublished changes) instead. Check the
+`@v1.11.1` to follow `main` (which may carry unpublished changes) instead. Check the
 installed version with:
 
 ```sh
-voyager --version        # must print 1.11.0
+voyager --version        # must print 1.11.1
 ```
 
 > **Upgrading from v1.2.0 (or v1.1.0) needs no migration.** Your index is read as-is: no
@@ -208,14 +208,14 @@ voyager --version        # must print 1.11.0
 > own speed. Rolling back is safe because nothing was migrated — v1.1.0 reads
 > the same database and ignores the extra index.
 
-> **Core 1.11.0 is the current published release.** It adds read-only project
+> **Core 1.11.1 is the current published release.** It adds read-only project
 > discovery, shared history with cursor pagination and stable event identity,
 > provenance-gated import-copy isolation and the **experimental** OpenCode
 > official native import (real CLI verified only; GUI/TUI, model consumption
 > and reflow are NOT VERIFIED). Store schema has **no destructive migration**
 > and Bridge schema remains `1`; Plugin v1.5.0 remains functionally
-> compatible. The change list is under `[1.11.0]` in `CHANGELOG.md` and
-> `docs/releases/v1.11.0.md`. See [Upgrade and rollback
+> compatible. The change list is under `[1.11.1]` in `CHANGELOG.md` and
+> `docs/releases/v1.11.1.md`. See [Upgrade and rollback
 > limits](docs/QUICKSTART.md#upgrade-and-rollback-limits) before upgrading
 > from v1.10.0; do not mix old and new Writers on one database.
 
@@ -223,9 +223,9 @@ voyager --version        # must print 1.11.0
 optional and only needed for those features:
 
 ```sh
-pip install "sessionflow @ git+https://github.com/HarryHeYu/sessionFlow.git@v1.11.0"          # core
-pip install "sessionflow[dsh] @ git+https://github.com/HarryHeYu/sessionFlow.git@v1.11.0"     # + DSH
-pip install "sessionflow[mcp] @ git+https://github.com/HarryHeYu/sessionFlow.git@v1.11.0"     # + MCP server
+pip install "sessionflow @ git+https://github.com/HarryHeYu/sessionFlow.git@v1.11.1"          # core
+pip install "sessionflow[dsh] @ git+https://github.com/HarryHeYu/sessionFlow.git@v1.11.1"     # + DSH
+pip install "sessionflow[mcp] @ git+https://github.com/HarryHeYu/sessionFlow.git@v1.11.1"     # + MCP server
 ```
 
 Working on Voyager itself:
@@ -797,7 +797,7 @@ DeepSeek Harness integration: <https://github.com/HarryHeYu/dsh-sessionflow>
 plugin that exposes search, current work, continuation, merge and evidence
 verification as seven `sessionflow_*` tools, so a DSH agent can pick up work
 from Codex, Claude Code, Grok and the rest without leaving the harness. Its
-current release is **plugin v1.5.0**, tested against **core v1.11.0** over
+current release is **plugin v1.5.0**, tested against **core v1.11.1** over
 **bridge schema 1** — the two repos are versioned independently, and the schema
 is what actually binds them.
 

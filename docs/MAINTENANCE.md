@@ -31,13 +31,14 @@ known, what is supported, and what a maintainer should check.
 | Python | 3.10 – 3.13 (CI covers all four on both OS families) |
 | OS | Windows, Linux, macOS. Core CI has **PARTIAL** macOS coverage: package/install smoke on py3.13 is green; the full pytest matrix is not present on macOS. |
 | Agents indexed | Codex, Claude Code, DSH, Grok CLI, ZCode, Kiro, Cursor, Antigravity, OpenCode, WorkBuddy |
-| Distribution | GitHub tag install (`@v1.11.0`). **Not on PyPI** — the name `voyager` there is an unrelated library. |
+| Distribution | GitHub tag install (`@v1.11.1`). **Not on PyPI** — the name `voyager` there is an unrelated library. |
 
 ## Compatibility Matrix
 
 | Core | Plugin | Bridge schema | Notes |
 |---|---|---|---|
-| v1.11.0 | v1.5.0 | 1 | **current released pairing** (tag `v1.11.0`); plugin v1.5.0 has seven tools; minor release with read-only project discovery, shared timeline with cursor pagination and stable event identity, WorkBuddy MCP configuration correctness, read-only SQLite handle lifecycle fixes, history-fidelity and injected-record isolation, backward-compatible Bridge additive ops, cross-platform path-identity hardening and the **experimental** OpenCode official native session import (real CLI verified only; `REAL_HOST_VERIFIED` remains `0` for every host); additive Store schema only; Bridge schema unchanged; Plugin v1.5.0 remains functionally compatible |
+| v1.11.1 | v1.5.0 | 1 | **current released pairing** (tag `v1.11.1`); plugin v1.5.0 has seven tools; minor release with read-only project discovery, shared timeline with cursor pagination and stable event identity, WorkBuddy MCP configuration correctness, read-only SQLite handle lifecycle fixes, history-fidelity and injected-record isolation, backward-compatible Bridge additive ops, cross-platform path-identity hardening and the **experimental** OpenCode official native session import (real CLI verified only; `REAL_HOST_VERIFIED` remains `0` for every host); additive Store schema only; Bridge schema unchanged; Plugin v1.5.0 remains functionally compatible |
+| v1.11.0 | v1.5.0 | 1 | tagged but **not released**: the immutable tag exists but its Release workflow failed at suite verification, so no Release or artifacts were published; product content identical to v1.11.1, which supersedes it (see [releases/v1.11.0.md](releases/v1.11.0.md)) |
 | v1.10.0 | v1.5.0 | 1 | previous released pairing (tag `v1.10.0`); plugin v1.5.0 has seven tools; minor release with desktop host integration (Codex Desktop, WorkBuddy Desktop MCP-assisted, Antigravity), persistent project identity with opt-in default project thread, receiver-scoped delivery and cross-platform identity hardening; additive Store schema migration; Bridge schema unchanged; Plugin v1.5.0 remains functionally compatible |
 | v1.9.0 | v1.5.0 | 1 | previous released pairing (tag `v1.9.0`); plugin v1.5.0 has seven tools; minor release with thread-scoped search, optional delta continuation on the read operations, param-level capability tokens and strict context authority (an ambiguous request returns no default continuation), storage operations and two adapter fixes; no Store schema change; Bridge schema unchanged; Plugin v1.4.1 remains functionally compatible |
 | v1.8.1 | v1.4.1 | 1 | previous released pairing (tag `v1.8.1`); plugin v1.4.1 has seven tools; minor release with Explainable / Capability-aware Continuation Planning, read-only `--plan` and explicit `--strategy`; no Store schema change; Bridge schema unchanged; Plugin v1.4.0 remains functionally compatible |
@@ -58,8 +59,8 @@ known, what is supported, and what a maintainer should check.
 
 Current plugin contract: `dsh-sessionflow` v1.5.0 exposes **seven** `sessionflow_*` tools; bridge schema is still 1. Indexing/continuation and native resume are separate capabilities; no native resume is claimed as LIVE_VERIFIED.
 
-**Published release:** Core `v1.11.0` / Plugin `v1.5.0` /
-Bridge schema `1`. Install pins name the immutable `v1.11.0` tag. Store schema
+**Published release:** Core `v1.11.1` / Plugin `v1.5.0` /
+Bridge schema `1`. Install pins name the immutable `v1.11.1` tag. Store schema
 has no destructive migration (shared-timeline and sidebar additions are
 additive); Plugin v1.5.0 remains functionally compatible. The release adds
 read-only project discovery, shared timeline with cursor pagination and stable
@@ -73,11 +74,11 @@ every host). The Chinese VS Code panel and Dashboard are optional auxiliary
 surfaces, not the core continuation entry. Codex `thread/inject_items` is a
 source-level candidate only and is not implemented. Real desktop host
 consumption is still `NOT VERIFIED`. See [DESKTOP_HOSTS.md](DESKTOP_HOSTS.md),
-[ROADMAP.md](ROADMAP.md) and [releases/v1.11.0.md](releases/v1.11.0.md).
+[ROADMAP.md](ROADMAP.md) and [releases/v1.11.1.md](releases/v1.11.1.md).
 
-### Upgrade and rollback limits (v1.11.0)
+### Upgrade and rollback limits (v1.11.1)
 
-- Opening a v1.10.0 index with v1.11.0 reads it in place; additions from
+- Opening a v1.10.0 index with v1.11.1 reads it in place; additions from
   R46.1/R47.1 are additive and no existing row is rewritten or deleted.
 - **Do not run old and new Writers against the same database.** A v1.10.0
   Writer does not know the new additive tables; stop old CLI, hook, MCP,
@@ -159,49 +160,76 @@ Core 1.9.0 is **tagged and published** as `v1.9.0`; the published install comman
 Release mechanics — the `release` workflow is **automatic**:
 
 `on: push: tags: v*` runs `.github/workflows/release.yml`. It checks out the
-exact tag, runs the full suite, builds wheel + sdist, runs `twine check` and the
-distribution check, creates the Release as a **draft**, attaches both assets and
-then **publishes** it (`gh release edit --draft=false --latest` for a stable
-tag). There is no manual approval step and no hand-written `gh release create`.
-PyPI publishing is NOT part of the workflow. **Pushing a tag publishes publicly
-— verify the tag tree before you push it.**
+exact tag, **refuses the release when the tag's commit has no completed `tests`
+(push) run with every job green**, runs the full suite, builds wheel + sdist,
+runs `twine check` and the distribution check, creates the Release as a
+**draft**, attaches both assets and then **publishes** it
+(`gh release edit --draft=false --latest` for a stable tag). There is no manual
+approval step and no hand-written `gh release create`. PyPI publishing is NOT
+part of the workflow. **Pushing a tag publishes publicly — verify the tag tree
+before you push it.**
 
-1. bump `pyproject.toml` **and** the CHANGELOG heading together; add
-   `docs/releases/vX.Y.Z.md` and the compatibility-matrix row.
-2. Push the release-candidate branch and get CI green on that commit. The
-   default consistency check requires every README install pin and the "current
-   release" row to name a **tag that exists**. `vX.Y.Z` does not exist yet, so
-   those pins still name the previous release and the strict check passes.
-3. **Before tagging**, apply the prepared pin patch (both READMEs and the
-   distribution row above) and commit it **locally**. Do not push that commit by
-   itself.
-4. Run the pre-tag gate, which simulates the post-tag consistency state without
-   weakening CI's strict check, refuses if the tag already exists locally or on
-   origin, fails closed when the remote state is unknown, and creates nothing:
+1. Bump `pyproject.toml` **and** the CHANGELOG heading together; add
+   `docs/releases/vX.Y.Z.md` and the compatibility-matrix row. Update every
+   maintained install pin, README "current release" row and any version-bound
+   test or CI assertion **in the same commit**. That final release commit is
+   the only tree the tag will ever point at.
+2. Commit the final release commit and push **main alone**
+   (`git push <remote> main`). **Never push the tag with the commit** — a tag
+   pushed before its commit's CI has finished publishes an unverified tree
+   (this exact mistake made the `v1.11.0` tag un-releasable).
+3. Wait for that commit's **entire** required CI matrix to finish
+   (py3.10–3.13 Linux/Windows, macOS smoke, core-only, mutation gates,
+   distribution contract, install acceptance, build/isolated install, DSH
+   contract, docs/privacy checks). Record the Run ID and verify the run's
+   head SHA equals the pushed commit SHA. Any required job failure stops the
+   release: fix minimally, make a NEW final commit, and start over at step 2.
+   Ancestor, merge-commit, branch or simulated CI results never substitute
+   for the final commit's own run.
+4. Confirm the target tag exists nowhere: not locally (`git tag -l vX.Y.Z`),
+   not on the real remote (`git ls-remote --tags <remote> vX.Y.Z`).
+5. Run the pre-tag gate with the CI-first preconditions, naming the real
+   remote explicitly:
 
    ```sh
    python scripts/check_release_ready.py --version X.Y.Z --repo . \
-       --plugin-root ../dsh-sessionflow
+       --plugin-root ../dsh-sessionflow \
+       --remote <real-remote> \
+       --expect-commit <full sha of the final release commit> \
+       --require-green-ci
    ```
 
-5. `git tag -a vX.Y.Z -m "..."` on that pin commit.
-6. Push **the commit and the tag together in one command** so the tag exists
-   when `test.yml` runs `check_consistency.py`: `git push origin main vX.Y.Z`.
-   The tag tree then carries the correct vX.Y.Z install instructions **and**
-   the strict check passes. Pushing only the commit first turns CI red; pushing
-   only the tag first publishes from a tree whose README still names the old
-   version.
+   The gate simulates the post-tag consistency state, proves remote `main`
+   points at exactly the expected commit, and queries the GitHub API for a
+   completed `tests` (push) run with every job green on that commit. Both new
+   checks fail closed.
+6. Create the annotated tag and push **the tag alone**:
+   `git tag -a vX.Y.Z -m "..."` then `git push <remote> vX.Y.Z`. The tag tree
+   carries the correct vX.Y.Z install instructions, the strict consistency
+   check passes against the now-existing tag, and the release workflow's own
+   CI precondition re-verifies the same run.
 7. Watch the `release` workflow run to completion, then verify the notes and
    both assets before announcing. Re-running is safe once a Release is
    published (it is left untouched), but the first run is a full public
    publish. The artefacts come from the tag tree, never the worktree.
+8. Download the published wheel and sdist and accept them outside the source
+   tree (SHA-256, `twine check`, isolated install, CLI smoke) before treating
+   the release as done.
 
-**Why the ordering matters.** A tag cannot be moved. If the tagged tree's README
-still says `@v1.3.1`, the published source tells users to install 1.3.1, and
-`release.yml` only compares `pyproject` with the tag — nothing in the workflow
-detects that. The only remedy is a new patch tag, never a moved one. Older
-instructions to "repoint the READMEs only after tagging" described the manual
-release era and produced exactly this mismatch; do not follow them.
+**Why the ordering matters.** A tag cannot be moved. The retired procedure
+("push the commit and the tag together in one command") made the tag exist
+before the commit's CI could run, so one stale docs assertion released nothing
+but still burned an immutable public tag — that is exactly what happened to
+`v1.11.0`, whose Release failed at suite verification and whose tag must now
+be superseded by a patch tag instead of moved. The CI-first procedure exists
+so that the only tree a tag can point at is one the full required matrix has
+already passed. `check_consistency.py` accepts a single coherent
+*release-in-preparation* state (pyproject == CHANGELOG newest == release notes
+== every install pin, strictly newer than the newest existing tag) precisely
+so the final commit can sit on main with its pins ahead of the tag while CI
+runs; every other mismatch still requires a real tag. The pre-tag gate's
+`--expect-commit` / `--require-green-ci` and release.yml's own precondition
+are the two enforcement points — neither can be skipped by editing one line.
 
 Never: move or delete a published tag, edit a published release's assets, or
 `--force` push.
@@ -238,8 +266,8 @@ kind of operation and `continue` is a write.
 
 ```sh
 # --- stage 1: synthetic only, nothing real is opened ---
-pipx install "sessionflow[all] @ git+https://github.com/HarryHeYu/sessionFlow.git@v1.11.0"
-voyager --version        # must print 1.11.0
+pipx install "sessionflow[all] @ git+https://github.com/HarryHeYu/sessionFlow.git@v1.11.1"
+voyager --version        # must print 1.11.1
 voyager demo             # seeds ~/.voyager/demo.db, separate from the real index
 voyager --db ~/.voyager/demo.db search "authentication"
 voyager --db ~/.voyager/demo.db show codex:demo-auth-01
@@ -273,7 +301,7 @@ real usage and long-term maintenance: [ROADMAP.md](ROADMAP.md)
 ([中文](ROADMAP.zh-CN.md)). The historical internal-phase list is archived at
 [archive/roadmap-legacy-continuity-engine.md](archive/roadmap-legacy-continuity-engine.md).
 
-Open maintenance topics beyond the published v1.11.0 release:
+Open maintenance topics beyond the published v1.11.1 release:
 
 1. **Dashboard whole-history search.** Today the page filters its snapshot. Real
    search needs either a generated search index or a small read-only localhost
