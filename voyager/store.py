@@ -1248,6 +1248,23 @@ class Store:
                 (tid,)).fetchone()
             nxt = (row["m"] or 0) + 1
             now = _time.time()
+            # R46.1/B: capture the pending intent BEFORE closing it, then
+            # append an immutable confirmed switch boundary in the same
+            # transaction. Pending slots can be cleaned, retried or cancelled;
+            # the confirmed fact must survive in thread_events.
+            slot_id = self._pending_slot_id(rid)
+            psrc = None
+            if slot_id is not None:
+                prow = self.con.execute(
+                    "SELECT provider, source_provider, source_session "
+                    "FROM thread_pending_sessions WHERE id=?", (slot_id,)
+                ).fetchone()
+            else:
+                prow = self.con.execute(
+                    "SELECT provider, source_provider, source_session "
+                    "FROM thread_pending WHERE rowid=?", (rid,)
+                ).fetchone()
+            target_provider = prow[0] if prow else sid.split(":", 1)[0]
             self.con.execute(
                 "INSERT OR IGNORE INTO thread_sessions VALUES (?,?,?,?)",
                 (tid, sid, now, nxt))
@@ -1256,6 +1273,14 @@ class Store:
                 self._apply_pending_status(other, "resolved", sid, now)
             self.con.execute(
                 "UPDATE threads SET updated_at=? WHERE id=?", (now, tid))
+            self.thread_event_record(
+                tid, "SWITCH_CONFIRMED", provider=target_provider,
+                session_id=sid, ts=now, commit=False,
+                detail={"from": prow[1] if prow else None,
+                        "source_session": prow[2] if prow else None,
+                        "to": target_provider, "target_session": sid,
+                        "stage": "switch_confirmed",
+                        "slot_id": slot_id})
             self.con.commit()
             return True
         except Exception:

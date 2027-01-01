@@ -137,12 +137,43 @@ def voyager_search(query: str, limit: int = 10, thread_id: str = "") -> str:
 def voyager_list(platform: str = "", repo: str = "", limit: int = 15) -> str:
     """List indexed sessions, newest first. Optionally filter by platform
     (codex/claude/zcode/dsh/grok/cursor/kiro/antigravity) or a repo/cwd
-    substring."""
+    substring.
+
+    ``repo`` accepts a Windows or POSIX path: a value containing a path
+    separator is matched as an exact canonical project path (same
+    normalization as project discovery: ``E:\\code\\x`` equals ``e:/code/x``
+    and junctions resolve to their target), never as a substring of a sibling
+    project.  A bare token without a separator keeps the substring behavior.
+    """
+    from . import project_identity as pid
     store = Store()
     rows = store.sessions(platform or None)
-    if repo:
-        rows = [r for r in rows if repo.lower() in
-                (r["repo_root"] or r["cwd"] or "").lower().replace("\\", "/")]
+    if repo and repo.strip():
+        raw = repo.strip()
+        needle = raw.replace("\\", "/").lower()
+        exact_key = None
+        if "/" in raw or "\\" in raw:
+            try:
+                exact_key = pid.norm_key(raw)
+            except (OSError, ValueError):
+                exact_key = None
+
+        def _match(r):
+            path = r["repo_root"] or r["cwd"] or ""
+            if exact_key is not None:
+                if not path:
+                    return False
+                try:
+                    key = pid.norm_key(path)
+                except (OSError, ValueError):
+                    return False
+                # Exact canonical match, plus the documented case-variant
+                # alias; canonical keys stay case-sensitive on POSIX, so
+                # case-differing directories are never merged.
+                return key == exact_key or key.lower() == exact_key.lower()
+            return needle in path.replace("\\", "/").lower()
+
+        rows = [r for r in rows if _match(r)]
     out = []
     for r in rows[:limit]:
         out.append(f"[{r['provider']}] {r['native_id']}  "
@@ -256,6 +287,104 @@ def voyager_merge(session_ids: list[str], target: str = "claude", goal: str = ""
     return (f"Continuation bundle written to {res['context_path']} "
             f"({res['context_chars']} chars). Target agent ({target}) should "
             f"read this file and continue the task.")
+
+
+@mcp.tool()
+def voyager_projects(repo: str = "", provider: str = "", name: str = "",
+                     identity: str = "", limit: int = 50,
+                     offset: int = 0) -> str:
+    """Discover indexed projects across all Agents (read-only).
+
+    Returns a bounded inventory of historically discovered project directories
+    with provider distribution, session counts, last activity, persisted
+    identity status, continuity status and WorkThread summaries.  Never creates
+    a Project or WorkThread, never reads full history text, never delivers
+    context.  Use voyager_thread_show / voyager_context after the user picks a
+    project and (when ambiguous) a thread_id.
+    """
+    from .project_discovery import discover_projects
+    store = Store()
+    try:
+        res = discover_projects(store, repo=repo, provider=provider,
+                                name=name, identity=identity,
+                                limit=limit, offset=offset)
+    finally:
+        store.close()
+    compact = []
+    for p in res["projects"]:
+        compact.append({
+            "name": p["name"],
+            "path": p["path"],
+            "providers": p["providers"],
+            "session_count": p["session_count"],
+            "last_activity": p["last_activity"],
+            "identity_status": p["identity_status"],
+            "project_id": p["project_id"],
+            "candidate_project_ids": p["candidate_project_ids"],
+            "path_exists": p["path_exists"],
+            "continuity_enabled": p["continuity_enabled"],
+            "continuity_status": p["continuity_status"],
+            "thread_count": p["thread_count"],
+            "active_thread_count": p["active_thread_count"],
+            "ambiguous_threads": p["ambiguous_threads"],
+            "threads": [
+                {k: t[k] for k in ("id", "title", "status", "members")}
+                for t in p["threads"][:5]
+            ],
+        })
+    return json.dumps({
+        "total": res["total"],
+        "returned": res["returned"],
+        "limit": res["limit"],
+        "offset": res["offset"],
+        "truncated": res["truncated"],
+        "projects": compact,
+    }, ensure_ascii=False, indent=2, default=str)
+
+
+@mcp.tool()
+def voyager_shared_timeline(thread_id: str, limit: int = 100, offset: int = 0,
+                            cursor: str = "",
+                            include_tools: bool = True,
+                            include_system: bool = False) -> str:
+    """Browse one WorkThread's raw shared history (bounded, read-only).
+
+    Returns canonical raw events with Provider, native session id,
+    ``logical_event_id``, ``content_version``, provenance and confirmed switch
+    boundaries in stable pages.  Pass the opaque ``next_cursor`` from the
+    previous page as ``cursor`` for consistent paging across tail appends; if
+    history at or before the cursor was inserted/rewritten/deleted the call
+    returns ``stale_cursor`` with ``refresh_required=true`` (restart without a
+    cursor).  ``offset`` is kept for compatibility and is stable only on
+    static history.  Compiled Continuation text, hook injections and summaries
+    are NEVER presented as raw chat (system injections are excluded unless
+    ``include_system=True``).  This tool does not create, attach or modify any
+    Project, WorkThread or membership, and does not send anything to a model.
+    """
+    from .shared_timeline import build_shared_timeline
+    store = Store()
+    try:
+        res = build_shared_timeline(
+            store, thread_id, limit=limit, offset=offset, cursor=cursor,
+            include_tools=include_tools, include_system=include_system)
+    finally:
+        store.close()
+    if res.get("error"):
+        if str(res.get("error")).startswith("no such WorkThread"):
+            return res["error"]
+        return json.dumps(res, ensure_ascii=False, indent=2, default=str)
+    max_chars = 1200
+    compact_entries = []
+    for e in res["entries"]:
+        ce = dict(e)
+        for key in ("content", "tool_output", "command", "detail"):
+            val = ce.get(key)
+            if isinstance(val, str) and len(val) > max_chars:
+                ce[key] = val[:max_chars]
+                ce[key + "_truncated"] = True
+        compact_entries.append(ce)
+    res["entries"] = compact_entries
+    return json.dumps(res, ensure_ascii=False, indent=2, default=str)
 
 
 @mcp.tool()
@@ -389,6 +518,11 @@ def voyager_context(cwd: str = "", provider: str = "",
     from .api import continue_context as api_continue_context
     from .store import default_db_path
     from .auto import get_continuation_context
+    if not (cwd or "").strip() and not (thread_id or "").strip():
+        return ("no cwd or thread_id: pass cwd=<project path> or "
+                "thread_id=<id>; call voyager_projects to discover projects. "
+                "Unscoped automatic continuation is refused so one project's "
+                "context is never delivered to another by accident.")
     store = Store()
 
     if thread_id:
@@ -443,6 +577,9 @@ def voyager_context(cwd: str = "", provider: str = "",
                 head.append("scope_ambiguous: {0} session(s) in this repo were "
                             "excluded, so this is a subset".format(
                                 out.get("excluded_session_count")))
+                if out.get("selected_session_ids"):
+                    head.append("compiled: {0}".format(
+                        ", ".join(out["selected_session_ids"])))
             if out.get("candidate_session_ids"):
                 head.append("candidates: {0}".format(
                     ", ".join(out["candidate_session_ids"])))

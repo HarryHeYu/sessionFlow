@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "sessionflow"
-version = "1.10.0"
+version = "1.11.0"
 description = "Local-first session index and continuity CLI for AI coding agents"
 readme = "README.md"
 requires-python = ">=3.10"
@@ -47,7 +47,7 @@ voyager = "voyager.cli:main"
 voyager-mcp = "voyager.mcp_server:main"
 
 [tool.setuptools]
-packages = ["voyager", "voyager.adapters", "voyager.integrations"]
+packages = ["voyager", "voyager.adapters", "voyager.integrations", "voyager.host_adapters"]
 
 [tool.setuptools.package-data]
 voyager = ["SKILL.md", "integrations/*.ps1", "integrations/grok_shim.exe"]

@@ -1,0 +1,20 @@
+{
+  "title": "共享聊天",
+  "section": "sessionFlow 跨 Agent 共享聊天",
+  "projects": "项目",
+  "chats": "历史聊天",
+  "provider_all": "全部 Agent",
+  "shared": "共享会话",
+  "independent": "独立聊天",
+  "refresh": "刷新共享聊天",
+  "empty": "当前项目暂无共享聊天",
+  "loading": "正在读取共享索引…",
+  "error": "读取共享索引失败，请重试",
+  "open": "在 OpenCode 中继续",
+  "raw_history": "原始历史（未导入）",
+  "compiled": "接续上下文 ≠ 原始聊天",
+  "no_list_injection": "此宿主无原生聊天列表扩展接口",
+  "no_model_call": "仅准备原生会话，不调用模型",
+  "imported": "已准备官方原生会话：",
+  "import_failed": "准备原生会话失败："
+}

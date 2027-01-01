@@ -4,6 +4,11 @@
 reads your own history until step 4.** Every command below is exercised against
 v1.10.0; the sample output is from that build.
 
+> **Prepared candidate (unpublished):** Core `v1.11.0` adds read-only project
+> discovery, shared timeline and an **experimental** OpenCode native import.
+> This guide's install pins stay on the published `v1.10.0` tag until the
+> candidate is approved and tagged. See [releases/v1.11.0.md](releases/v1.11.0.md).
+
 - **sessionFlow** (this repo, CLI command `voyager`) — indexes and searches your
   local agent history.
 - **dsh-sessionflow** — a DeepSeek Harness plugin that exposes that history as seven

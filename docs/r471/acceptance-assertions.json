@@ -1,0 +1,145 @@
+{
+  "assertions": [
+    {
+      "label": "中文界面标题与执行边界",
+      "pass": true,
+      "detail": "只读索引 · 真实执行未接入"
+    },
+    {
+      "label": "中文边界提示明确非真实模型",
+      "pass": true,
+      "detail": "原型演示已完成；当前为正式侧栏：仅浏览历史，发送为确定性模拟演示，不调用模型、不写入历史。"
+    },
+    {
+      "label": "多项目隔离-项目列表含两个合成项目",
+      "pass": true,
+      "detail": "[\"▸ proj-alpha\",\"▸ proj-beta\"]"
+    },
+    {
+      "label": "原生项目树提供两个项目",
+      "pass": true,
+      "detail": "[\"proj-alpha  (3 个聊天)\",\"proj-beta  (1 个聊天)\"]"
+    },
+    {
+      "label": "多项目隔离-Alpha 仅显示本项目 3 条聊天",
+      "pass": true,
+      "detail": "[\"Alpha 主开发（分页）\",\"Alpha 重复序号与系统注入\",\"Alpha 接续设计\"]"
+    },
+    {
+      "label": "同一项目多 Provider",
+      "pass": true,
+      "detail": "[\"全部 3\",\"Claude 1\",\"Codex 1\",\"Grok 1\"]"
+    },
+    {
+      "label": "来源 Agent 筛选生效",
+      "pass": true,
+      "detail": "[{\"title\":\"Alpha 重复序号与系统注入\",\"text\":\"Alpha 重复序号与系统注入Grok2025-12-29 17:207 条消息共享会话\",\"active\":false}]"
+    },
+    {
+      "label": "多项目隔离-Beta 仅显示独立聊天",
+      "pass": true,
+      "detail": "[{\"title\":\"Beta 独立聊天\",\"text\":\"Beta 独立聊天WorkBuddy2025-12-29 17:203 条消息独立聊天\",\"active\":false}]"
+    },
+    {
+      "label": "切换项目右侧回到选择提示",
+      "pass": true,
+      "detail": ""
+    },
+    {
+      "label": "点击聊天打开完整原始历史首页 50 条",
+      "pass": true,
+      "detail": ""
+    },
+    {
+      "label": "原始历史存在分页入口",
+      "pass": true,
+      "detail": ""
+    },
+    {
+      "label": "原始历史渲染键 entry_id 唯一",
+      "pass": true,
+      "detail": ""
+    },
+    {
+      "label": "原始历史完整分页-追加后共 60 条不丢已加载页",
+      "pass": true,
+      "detail": "count=60"
+    },
+    {
+      "label": "原始历史分页末条可见",
+      "pass": true,
+      "detail": ""
+    },
+    {
+      "label": "重复 seq 不丢失事件-7 条全部渲染且 entry_id 唯一",
+      "pass": true,
+      "detail": "count=7"
+    },
+    {
+      "label": "重复 seq 显式标注 occurrence 与未去重",
+      "pass": true,
+      "detail": "[\"Grok2025-12-29 17:20用户序号重复 1/2（未去重） · seq 2 · 版本 #dcadc881\",\"Grok2025-12-29 17:20助手序号重复 2/2（未去重） · seq 2 · 版本 #aff1ecce\",\"Grok2025-12-29 17:20用户序号重复 1/3（未去重） · seq 3 · 版本 #68b1bf61\",\"Grok2025-12-29 17:20用户序号重复 2/3（未去重） · seq 3 · 版本 #68b1bf61\",\"Grok2025-12-29 17:20助手序号重复 3/3（未去重） · seq 3 · 版本 #3b8495b7\"]"
+    },
+    {
+      "label": "原始聊天头部显示项目与来源而不含 undefined",
+      "pass": true,
+      "detail": "Grok项目 E:/sessionflow-scratch/r471/tmp/acceptance/proj-alpha7 条事件更新于 2025-12-29 17:20共享会话"
+    },
+    {
+      "label": "无更多历史时隐藏加载更多按钮",
+      "pass": true,
+      "detail": ""
+    },
+    {
+      "label": "共享会话标签可见",
+      "pass": true,
+      "detail": ""
+    },
+    {
+      "label": "共享会话视图默认隐藏系统注入",
+      "pass": true,
+      "detail": ""
+    },
+    {
+      "label": "共享会话全部历史完整分页与重复 seq 保留",
+      "pass": true,
+      "detail": "count=68"
+    },
+    {
+      "label": "系统注入以非原始聊天标签展示",
+      "pass": true,
+      "detail": ""
+    },
+    {
+      "label": "并发历史更新提示刷新且拒绝使用旧游标",
+      "pass": true,
+      "detail": "加载失败：history changed before this cursor (insert, rewrite, delete or re-index); restart without a cursor重试"
+    },
+    {
+      "label": "刷新后恢复视图",
+      "pass": true,
+      "detail": ""
+    },
+    {
+      "label": "Agent 切换不改变逻辑聊天身份",
+      "pass": true,
+      "detail": "已选择执行 Agent：Claude · 逻辑聊天身份不变（模拟演示）"
+    },
+    {
+      "label": "模拟执行与真实执行明确区分",
+      "pass": true,
+      "detail": "只读索引 · 真实执行未接入"
+    },
+    {
+      "label": "模拟回复进入同一逻辑聊天",
+      "pass": true,
+      "detail": ""
+    },
+    {
+      "label": "模拟失败分支可验证",
+      "pass": true,
+      "detail": ""
+    }
+  ],
+  "treeProjectCount": 2
+}

@@ -10,6 +10,15 @@ Bridge schema `1`。仓库内安装命令固定指向不可变的 `v1.10.0` tag�
 合成 provider 历史验证；真实宿主消费统一为
 `NOT VERIFIED — REAL PROVIDER EXECUTION PROHIBITED`。`v1.9.0` 仍为上一正式版本。
 
+**已准备的候选版本（尚未发布）：** Core `v1.11.0` / Plugin `v1.5.0` /
+Bridge schema `1`。新增只读项目发现、共享时间线与游标分页、稳定事件身份、
+WorkBuddy MCP 配置正确性、只读 SQLite 句柄生命周期修复、历史保真与注入记录隔离、
+增量 Bridge ops，以及**实验性** OpenCode 官方原生导入（仅真实 CLI 已验证；
+GUI/TUI、点击、模型消费与新历史回流均 `NOT VERIFIED`）。中文 VS Code 面板与
+Dashboard 为可选辅助功能。Codex `thread/inject_items` 仅为源码级候选，尚未实现。
+候选版获批并打 tag 前，正式安装 pin 保持 `v1.10.0`。详见
+[releases/v1.11.0.md](releases/v1.11.0.md)。
+
 历史工程阶段记录已归档：
 [旧版 Continuity Engine 路线图](archive/roadmap-legacy-continuity-engine.zh-CN.md)
 ([English](archive/roadmap-legacy-continuity-engine.md))。它属于历史档案，不是当前计划。
@@ -71,7 +80,7 @@ Full Context。桌面宿主是否在真实模型轮次中消费并使用了该�
 
 ### A. 产品交付
 
-1. **保持已发布 tag 可复现。** 在候选审核、打 tag 并发布之前，`v1.9.0` 仍是固定安装目标。
+1. **保持已发布 tag 可复现。** 在 v1.11.0 候选审核、打 tag 并发布之前，`v1.10.0` 仍是固定安装目标。
 2. **发布 v1.10.0，Plugin 保持 v1.5.0。** Bridge schema 保持 `1`；Store schema
    有只增不减的迁移（项目身份表与 `threads.project_id` / `origin`）。Plugin v1.5.0
    与 Core v1.10.0 功能兼容。版本递增面向桌面能力与使用清晰度，不是协议破坏。

@@ -494,6 +494,16 @@ def test_workbuddy_c4_install_status_uninstall_preserves_user_config(r43, monkey
     skill_file.parent.mkdir(parents=True, exist_ok=True)
     skill_file.write_text("# My custom skill\n\nuser notes\n", encoding="utf-8")
 
+    # In a source checkout the configured interpreter is sys.executable, which
+    # imports Core via pytest's rootdir rather than site-packages.  Mirror an
+    # installed Core for the read-only interpreter probe launched from an
+    # isolated cwd; mcp_entry() itself still pins only VOYAGER_DB.
+    import voyager
+    core_parent = str(Path(voyager.__file__).resolve().parent.parent)
+    old_pythonpath = os.environ.get("PYTHONPATH", "")
+    monkeypatch.setenv("PYTHONPATH", core_parent + (
+        os.pathsep + old_pythonpath if old_pythonpath else ""))
+
     wb = WorkBuddyIntegration(home=r43["home"])
     r1 = wb.install()
     assert r1["status"] == "installed"

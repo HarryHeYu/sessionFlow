@@ -62,6 +62,21 @@ sessionFlow 把它们归并成**一份本地索引**——纯本地运行，无�
 [docs/ROADMAP.zh-CN.md](docs/ROADMAP.zh-CN.md)，后续计划见
 [docs/POST-1.0.md](docs/POST-1.0.md)。
 
+## 共享历史 —— v1.11.0 候选版（尚未发布）
+
+本地准备、**尚未发布**的 `v1.11.0` 候选版新增：
+
+| 领域 | 候选版内容 | 边界 |
+|---|---|---|
+| 项目发现 | 只读 `voyager_projects`，按 Provider 汇总历史项目 | 不创建 Project / WorkThread、不返回正文、不自动注入 |
+| 共享时间线 | 同一 WorkThread 跨 Agent 原始事件、切换边界、游标分页、稳定事件身份 | 只读投影；重复 `seq` 保留并标注 |
+| WorkBuddy MCP | 通过 `VOYAGER_DB` 统一索引路径、UTF-8 幂等重写 Skill、区分配置与协议状态 | 不写私有数据库、不做界面注入 |
+| 存储与保真 | 只读 SQLite 句柄每次退出即关闭；注入记录与导入副本不进入接续；损失报告逐类计数 | 副本去重以既有官方导入记录为来源依据；未确认会话保留全部轮次 |
+| OpenCode 原生导入 | **实验性**官方 `session import`，含导出回验、回滚与宿主确认身份 | 仅真实 CLI 已验证；GUI/TUI、点击、模型消费与回流未验证 |
+| Bridge | 增量 `sidebar_*` 与 `native_host_*` ops | Bridge schema 仍为 `1`，Plugin v1.5.0 兼容 |
+
+中文 VS Code 共享聊天面板与 Dashboard 仅作为**可选辅助功能**，不是核心接续入口，也不替代宿主原生侧栏。全部宿主与能力的 `REAL_HOST_VERIFIED` 仍为 `0`。Codex `thread/inject_items` 仅为源码级候选，**未实现**。在候选版获批并打 tag 前，正式安装 pin 保持 `v1.10.0`。详见 [releases/v1.11.0.md](docs/releases/v1.11.0.md)。
+
 [English](README.md)
 
 ## 和 sessionFlow 一起过一天

@@ -34,6 +34,8 @@ SESSION_ATTACHED = "SESSION_ATTACHED"
 HANDOFF = "HANDOFF"
 PROVIDER_SWITCHED = "PROVIDER_SWITCHED"
 PENDING_ATTACH_RESOLVED = "PENDING_ATTACH_RESOLVED"
+SWITCH_CONFIRMED = "SWITCH_CONFIRMED"
+SWITCH_FAILED = "SWITCH_FAILED"
 CHECKPOINT_CREATED = "CHECKPOINT_CREATED"
 THREAD_CLOSED = "THREAD_CLOSED"
 THREAD_REOPENED = "THREAD_REOPENED"
@@ -48,7 +50,8 @@ BLOCKER_RESOLVED = "BLOCKER_RESOLVED"
 
 ALL_TYPES = (
     THREAD_CREATED, SESSION_ATTACHED, HANDOFF, PROVIDER_SWITCHED,
-    PENDING_ATTACH_RESOLVED, CHECKPOINT_CREATED, THREAD_CLOSED,
+    PENDING_ATTACH_RESOLVED, SWITCH_CONFIRMED, SWITCH_FAILED,
+    CHECKPOINT_CREATED, THREAD_CLOSED,
     THREAD_REOPENED, THREAD_ARCHIVED,
     SOURCE_MISSING, SOURCE_RETURNED, SOURCE_ARCHIVED,
     COMMIT_OBSERVED, TEST_GATE, BLOCKER_ADDED, BLOCKER_RESOLVED,
@@ -59,6 +62,7 @@ ALL_TYPES = (
 SOURCE_THREADS = "threads"
 SOURCE_THREAD_SESSIONS = "thread_sessions"
 SOURCE_THREAD_PENDING = "thread_pending"
+SOURCE_THREAD_PENDING_SESSIONS = "thread_pending_sessions"
 SOURCE_CHECKPOINTS = "checkpoints"
 SOURCE_THREAD_EVENTS = "thread_events"
 #: the retention backfill derives from the session's *current* state column
@@ -69,6 +73,7 @@ _SOURCE_PRIORITY = {
     SOURCE_THREADS: 0,
     SOURCE_THREAD_SESSIONS: 1,
     SOURCE_THREAD_PENDING: 2,
+    SOURCE_THREAD_PENDING_SESSIONS: 2,
     SOURCE_CHECKPOINTS: 3,
     SOURCE_THREAD_EVENTS: 4,
     SOURCE_SESSION_STATE: 5,
@@ -194,46 +199,90 @@ def _attachments(store, thread_id: str) -> List[Dict[str, Any]]:
 
 
 def _handoffs(store, thread_id: str) -> List[Dict[str, Any]]:
-    """A pending-attach record IS the handoff: it carries the source provider,
-    the source session and the time.  `source_provider != provider` is a
-    provider switch; the same provider is a plain handoff (a forced bundle).
+    """Switch *requests* and their outcomes, oldest first.
 
-    A row with `resolved_at` also yields a derived PENDING_ATTACH_RESOLVED
-    event — the resolution time is a real transition timestamp the row
-    already carries, so deriving it costs no extra storage.  (The row's
-    PRIMARY KEY is (thread_id, provider), so a re-created pending overwrites
-    the previous one: only the latest episode is derivable, which is the
-    schema's honest limit — no synthetic history is invented for older ones.)
+    R46.1/B: every pending slot in ``thread_pending_sessions`` is one switch
+    request.  The legacy ``thread_pending`` representative overwrites earlier
+    slots of the same provider, so it can never serve as the source of
+    complete round-trip history.  Confirmed switch *completions* are appended
+    to ``thread_events`` as ``SWITCH_CONFIRMED`` by
+    ``Store.thread_attach_resolve_pending`` in the same transaction that
+    attaches the target session; they are durable facts, not pending-derived
+    guesses.  A slot creation alone is never a completed switch.
     """
-    out = []
-    # ORDER BY created_at, provider: the PK (thread_id, provider) gives a
-    # stable secondary key, so same-second pendings cannot swap between runs
-    for r in store.q(
-            "SELECT * FROM thread_pending WHERE thread_id=?"
-            " ORDER BY created_at, provider", (thread_id,)):
+    out: List[Dict[str, Any]] = []
+    try:
+        raw_rows = list(store.q(
+            "SELECT * FROM thread_pending_sessions WHERE thread_id=?",
+            (thread_id,)))
+        legacy = {}
+        try:
+            for lr in store.q(
+                    "SELECT provider, native_session_id, created_at "
+                    "FROM thread_pending WHERE thread_id=?", (thread_id,)):
+                legacy[(lr["provider"], lr["native_session_id"] or "")] = \
+                    lr["created_at"]
+        except Exception:
+            pass
+        rows = []
+        for r in raw_rows:
+            d = dict(r)
+            key = (r["provider"], r["native_session_id"] or "")
+            if key in legacy and legacy[key] is not None:
+                d["created_at"] = legacy[key]
+            rows.append(d)
+        rows.sort(key=lambda r: (r["created_at"] or 0.0,
+                                 r["provider"] or "", r["id"]))
+        src_table = SOURCE_THREAD_PENDING_SESSIONS
+    except Exception:
+        rows = [dict(r) for r in store.q(
+            "SELECT rowid AS id, * FROM thread_pending WHERE thread_id=?"
+            " ORDER BY created_at, provider", (thread_id,))]
+        src_table = SOURCE_THREAD_PENDING
+    seen_ids = set()
+    for r in rows:
         src, dst = r["source_provider"], r["provider"]
         switched = bool(src) and bool(dst) and src != dst
         kind = PROVIDER_SWITCHED if switched else HANDOFF
+        eid = "pending:%s:%s:%s" % (thread_id, dst, r["created_at"])
+        if eid in seen_ids:
+            eid = "%s:%s" % (eid, r["id"])
+        seen_ids.add(eid)
+        status = r["status"] or "open"
+        meta = {"from": src, "to": dst, "goal": r["goal"],
+                "note": r["note"], "status": status,
+                "resolved_sid": r["resolved_sid"],
+                "stage": "switch_request",
+                "native_session_id": r["native_session_id"],
+                "slot_id": r["id"]}
         out.append(_ev(
-            kind, r["created_at"],
-            eid="pending:%s:%s:%s" % (thread_id, r["provider"], r["created_at"]),
+            kind, r["created_at"], eid=eid,
             thread_id=thread_id, provider=dst, session_id=r["source_session"],
-            source=SOURCE_THREAD_PENDING, order=dst,
+            source=src_table, order=(r["provider"] or "", r["id"]),
             summary=("%s → %s" % (src, dst) if switched
                      else "handoff to %s" % dst),
-            metadata={"from": src, "to": dst, "goal": r["goal"],
-                      "note": r["note"], "status": r["status"],
-                      "resolved_sid": r["resolved_sid"]}))
-        if r["resolved_at"] is not None:
+            metadata=meta))
+        if status in ("stale", "failed", "cancelled"):
+            out.append(_ev(
+                SWITCH_FAILED, r["resolved_at"] or r["created_at"],
+                eid="switch-failed:%s:%s" % (thread_id, r["id"]),
+                thread_id=thread_id, provider=dst,
+                session_id=r["source_session"],
+                source=src_table, order=(r["provider"] or "", r["id"]),
+                summary="switch to %s %s" % (dst, status),
+                metadata={"status": status, "from": src, "to": dst,
+                          "stage": "switch_failed", "slot_id": r["id"]}))
+        if r["resolved_at"] is not None and status == "resolved":
             out.append(_ev(
                 PENDING_ATTACH_RESOLVED, r["resolved_at"],
-                eid="pending-resolved:%s:%s" % (thread_id, r["provider"]),
+                eid="pending-resolved:%s:%s" % (thread_id, r["id"]),
                 thread_id=thread_id, provider=dst,
                 session_id=r["resolved_sid"] or r["source_session"],
-                source=SOURCE_THREAD_PENDING, order=dst,
-                summary="pending attach %s (%s)" % (r["status"], dst),
-                metadata={"status": r["status"], "resolved_sid":
-                          r["resolved_sid"], "from": src, "to": dst}))
+                source=src_table, order=(r["provider"] or "", r["id"]),
+                summary="pending attach %s (%s)" % (status, dst),
+                metadata={"status": status, "resolved_sid":
+                          r["resolved_sid"], "from": src, "to": dst,
+                          "stage": "target_confirmed", "slot_id": r["id"]}))
     return out
 
 
@@ -376,6 +425,8 @@ def _logged(store, thread_id: str) -> List[Dict[str, Any]]:
             SOURCE_MISSING: SOURCE_MISSING_SUMMARY,
             SOURCE_RETURNED: SOURCE_RETURNED_SUMMARY,
             SOURCE_ARCHIVED: SOURCE_ARCHIVED_SUMMARY,
+            SWITCH_CONFIRMED: "Switch confirmed and target session attached",
+            SWITCH_FAILED: "Switch failed",
         }.get(kind, kind.replace("_", " ").title())
         # The state the event leaves the session in -- the same vocabulary the
         # derived events use, so a filter on 'retained' catches both.

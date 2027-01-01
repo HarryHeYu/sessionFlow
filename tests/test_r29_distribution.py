@@ -31,6 +31,21 @@ def test_pyproject_declares_the_final_distribution_identity():
     assert re.search(r'^packages\s*=\s*\["voyager",', pyproject, re.MULTILINE)
 
 
+def test_every_voyager_subpackage_is_included_in_wheel_and_sdist():
+    """R49: a new subpackage omitted from [tool.setuptools].packages is not
+    packaged, yet ``voyager.api`` imports it unconditionally at import time."""
+    pyproject = read("pyproject.toml")
+    match = re.search(r'^packages\s*=\s*\[(.*?)\]', pyproject, re.MULTILINE | re.DOTALL)
+    assert match, "pyproject.toml has no [tool.setuptools] packages list"
+    listed = set(re.findall(r'"([^"]+)"', match.group(1)))
+    found = set()
+    for init in (ROOT / "voyager").rglob("__init__.py"):
+        parts = init.parent.relative_to(ROOT).parts
+        found.add(".".join(parts))
+    assert found <= listed, "unpackaged voyager subpackages: %s" % sorted(found - listed)
+    assert "voyager.host_adapters" in listed
+
+
 def test_import_package_cli_and_local_state_are_not_renamed():
     contract = read("docs/distribution.md")
     for label, value in (

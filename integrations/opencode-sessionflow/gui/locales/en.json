@@ -1,0 +1,20 @@
+{
+  "title": "Shared chats",
+  "section": "sessionFlow cross-agent shared chats",
+  "projects": "Projects",
+  "chats": "Chat history",
+  "provider_all": "All agents",
+  "shared": "Shared thread",
+  "independent": "Independent chat",
+  "refresh": "Refresh shared chats",
+  "empty": "No shared chats for this project",
+  "loading": "Reading shared index...",
+  "error": "Failed to read shared index; retry",
+  "open": "Continue in OpenCode",
+  "raw_history": "Original history (not imported)",
+  "compiled": "Continuation context != raw chat",
+  "no_list_injection": "This host has no native chat list extension API",
+  "no_model_call": "Prepares a native session only; no model call",
+  "imported": "Native session prepared: ",
+  "import_failed": "Native session preparation failed: "
+}

@@ -32,6 +32,7 @@ from __future__ import annotations
 import hashlib
 import json
 import os
+import re
 import sqlite3
 import subprocess
 import time
@@ -380,9 +381,34 @@ def init_project_schema(target: Any, *, commit: bool = True) -> None:
 # Filesystem / Git read-only anchors
 # ---------------------------------------------------------------------------
 
+_WIN_DRIVE_RE = re.compile(r"^[A-Za-z]:[\\/]")
+
+
 def norm_key(path: str) -> str:
-    """Canonical lookup key for a path (realpath + abspath + normcase)."""
-    return os.path.normcase(os.path.abspath(os.path.realpath(str(path))))
+    """Canonical lookup key for a path (realpath + abspath + normcase).
+
+    Windows-origin spellings (drive letters, backslash separators) map to one
+    lower-cased forward-slash key on every host, so ``E:/code/x`` and
+    ``e:\\code\\x`` agree even when the index is read on Linux or macOS.
+
+    POSIX paths keep their exact case and their literal backslash bytes: a
+    directory named ``weird\\name`` is never merged with ``weird/name``, and
+    two case-differing POSIX directories stay two projects. Query surfaces
+    (project discovery, ``voyager_list``) additionally fall back to a
+    case-insensitive key comparison so a case-variant repo alias still finds
+    the project without merging persisted identity.
+    """
+    text = str(path)
+    if os.name != "nt":
+        if _WIN_DRIVE_RE.match(text):
+            # Windows-origin spelling: the POSIX filesystem cannot hold it.
+            return text.replace("\\", "/").lower()
+        if "\\" in text and not os.path.exists(text):
+            # Backslash separators on a POSIX host: Windows alias spelling of
+            # a POSIX path (e.g. "\\home\\u\\proj" for /home/u/proj).
+            return os.path.normcase(os.path.abspath(os.path.realpath(
+                text.replace("\\", "/"))))
+    return os.path.normcase(os.path.abspath(os.path.realpath(text)))
 
 
 def path_fingerprint(path: Path, max_entries: int = 200) -> Optional[str]:

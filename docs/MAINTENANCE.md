@@ -66,6 +66,36 @@ integration for Codex Desktop, WorkBuddy Desktop and Antigravity has real host
 consumption still `NOT VERIFIED`. See [DESKTOP_HOSTS.md](DESKTOP_HOSTS.md)
 and [ROADMAP.md](ROADMAP.md).
 
+**Prepared candidate (unpublished):** Core `v1.11.0` / Plugin `v1.5.0` /
+Bridge schema `1`. It is prepared locally for review and has **not** been
+tagged or published. Store schema has no destructive migration (shared-timeline
+and sidebar additions are additive); Plugin v1.5.0 remains functionally
+compatible. The candidate adds read-only project discovery, shared timeline
+with cursor pagination and stable event identity, WorkBuddy MCP configuration
+correctness, read-only SQLite handle lifecycle fixes, history-fidelity and
+injected-record isolation, backward-compatible Bridge additive ops, and the
+**experimental** OpenCode official native session import (real CLI verified
+only; GUI/TUI, click-to-resume, model consumption and new-history reflow are
+`NOT VERIFIED`; `REAL_HOST_VERIFIED` remains `0` for every host). The Chinese
+VS Code panel and Dashboard are optional auxiliary surfaces, not the core
+continuation entry. Codex `thread/inject_items` is a source-level candidate
+only and is not implemented. Published install pins stay on the immutable
+`v1.10.0` tag until the candidate is approved and its final pin patch is
+applied. See [releases/v1.11.0.md](releases/v1.11.0.md).
+
+### Upgrade and rollback limits (v1.11.0)
+
+- Opening a v1.10.0 index with v1.11.0 reads it in place; additions from
+  R46.1/R47.1 are additive and no existing row is rewritten or deleted.
+- **Do not run old and new Writers against the same database.** A v1.10.0
+  Writer does not know the new additive tables; stop old CLI, hook, MCP,
+  watcher and plugin Writers first.
+- **In-place downgrade after using shared-timeline or sidebar features is not
+  guaranteed to preserve business semantics.** Prefer restoring a consistent
+  pre-upgrade backup.
+- **Large-index migration performance is not verified.** Rehearse on a copy
+  first.
+
 ### Upgrade and rollback limits (v1.10.0)
 
 - Opening a v1.9.0 index with v1.10.0 applies the additive migration in place;
