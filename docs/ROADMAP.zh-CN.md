@@ -3,20 +3,17 @@
 > sessionFlow 将分散在本机的 Agent 历史编译成下一个 Agent 真正需要的上下文。
 > 本路线图按**用户可安装、可使用、可维护**的主线组织，不再以内部工程阶段编号为主线。
 
-**当前正式发布版本（可直接安装）：** Core `v1.10.0` / Plugin `v1.5.0` /
-Bridge schema `1`。仓库内安装命令固定指向不可变的 `v1.10.0` tag。兼容矩阵见
-[维护指南](MAINTENANCE.md)，每项声明的证据边界见
-[权威验证矩阵](verification-matrix.md)。桌面接入行为只在隔离环境通过确定性测试与
-合成 provider 历史验证；真实宿主消费统一为
-`NOT VERIFIED — REAL PROVIDER EXECUTION PROHIBITED`。`v1.9.0` 仍为上一正式版本。
-
-**已准备的候选版本（尚未发布）：** Core `v1.11.0` / Plugin `v1.5.0` /
-Bridge schema `1`。新增只读项目发现、共享时间线与游标分页、稳定事件身份、
-WorkBuddy MCP 配置正确性、只读 SQLite 句柄生命周期修复、历史保真与注入记录隔离、
-增量 Bridge ops，以及**实验性** OpenCode 官方原生导入（仅真实 CLI 已验证；
-GUI/TUI、点击、模型消费与新历史回流均 `NOT VERIFIED`）。中文 VS Code 面板与
-Dashboard 为可选辅助功能。Codex `thread/inject_items` 仅为源码级候选，尚未实现。
-候选版获批并打 tag 前，正式安装 pin 保持 `v1.10.0`。详见
+**当前正式发布版本（可直接安装）：** Core `v1.11.0` / Plugin `v1.5.0` /
+Bridge schema `1`。仓库内安装命令固定指向不可变的 `v1.11.0` tag。本版本新增
+只读项目发现、共享时间线与游标分页、稳定事件身份、WorkBuddy MCP 配置正确性、
+只读 SQLite 句柄生命周期修复、历史保真与注入记录隔离、增量 Bridge ops，以及
+**实验性** OpenCode 官方原生导入（仅真实 CLI 已验证；GUI/TUI、点击续接、模型
+消费与新历史回流均 `NOT VERIFIED`）。中文 VS Code 面板与 Dashboard 为可选
+辅助功能。Codex `thread/inject_items` 仅为源码级候选，尚未实现。桌面接入行为
+只在隔离环境通过确定性测试与合成 provider 历史验证；真实宿主消费统一为
+`NOT VERIFIED — REAL PROVIDER EXECUTION PROHIBITED`。`v1.10.0` 仍为上一正式
+版本。兼容矩阵见 [维护指南](MAINTENANCE.md)，每项声明的证据边界见
+[权威验证矩阵](verification-matrix.md)。详见
 [releases/v1.11.0.md](releases/v1.11.0.md)。
 
 历史工程阶段记录已归档：

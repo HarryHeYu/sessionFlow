@@ -4,26 +4,23 @@
 > agent actually needs. This roadmap is organised by **what users can install,
 > use and maintain** — not by internal engineering rounds.
 
-**Published release (installable today):** Core `v1.10.0` / Plugin `v1.5.0` /
-Bridge schema `1`. Install pins in this repository name the immutable `v1.10.0`
+**Published release (installable today):** Core `v1.11.0` / Plugin `v1.5.0` /
+Bridge schema `1`. Install pins in this repository name the immutable `v1.11.0`
 tag. See [Maintenance Guide](MAINTENANCE.md) for the compatibility matrix and
 [Canonical verification matrix](verification-matrix.md) for the exact evidence
-boundary of every claim. Desktop integration behaviour has been verified with
-deterministic isolated tests and synthetic provider histories only; real host
-consumption is `NOT VERIFIED — REAL PROVIDER EXECUTION PROHIBITED`. The v1.9.0
-tag remains the previous published release.
-
-**Prepared candidate (unpublished):** Core `v1.11.0` / Plugin `v1.5.0` /
-Bridge schema `1`. It adds read-only project discovery, shared timeline with
-cursor pagination and stable event identity, WorkBuddy MCP configuration
-correctness, read-only SQLite handle lifecycle fixes, history-fidelity and
-injected-record isolation, additive Bridge ops, and the **experimental**
-OpenCode official native import (real CLI verified only; GUI/TUI, click,
-model consumption and new-history reflow are `NOT VERIFIED`). The Chinese
-VS Code panel and Dashboard are optional auxiliary surfaces. Codex
-`thread/inject_items` is a source-level candidate only and is not implemented.
-Published install pins stay on `v1.10.0` until the candidate is approved and
-tagged. See [releases/v1.11.0.md](releases/v1.11.0.md).
+boundary of every claim. The release adds read-only project discovery, shared
+timeline with cursor pagination and stable event identity, WorkBuddy MCP
+configuration correctness, read-only SQLite handle lifecycle fixes,
+history-fidelity and injected-record isolation, additive Bridge ops, and the
+**experimental** OpenCode official native import (real CLI verified only;
+GUI/TUI, click-to-resume, model consumption and new-history reflow are
+`NOT VERIFIED`). The Chinese VS Code panel and Dashboard are optional
+auxiliary surfaces. Codex `thread/inject_items` is a source-level candidate
+only and is not implemented. Desktop integration behaviour has been verified
+with deterministic isolated tests and synthetic provider histories only; real
+host consumption is `NOT VERIFIED — REAL PROVIDER EXECUTION PROHIBITED`. The
+`v1.10.0` tag remains the previous published release. See
+[releases/v1.11.0.md](releases/v1.11.0.md).
 
 The historical engineering phase record is preserved as an archive:
 [legacy continuity-engine roadmap](archive/roadmap-legacy-continuity-engine.md)
@@ -100,8 +97,9 @@ natural acceptance steps.
 
 ### A. Product delivery
 
-1. **Keep the published tag reproducible.** `v1.10.0` remains the pinned install
-   target until the v1.11.0 candidate is reviewed, tagged and published.
+1. **Keep the published tag reproducible.** The published install pins name the
+   immutable `v1.11.0` tag; future candidates stay off the pinned surface until
+   they are reviewed, tagged and published.
 2. **Release v1.10.0 with Plugin v1.5.0 unchanged.** Bridge schema stays `1`;
    Store schema gains an additive migration (project identity tables and
    `threads.project_id` / `origin`). Plugin v1.5.0 remains functionally

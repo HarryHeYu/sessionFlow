@@ -479,7 +479,7 @@ class TestMaintenanceGuide(unittest.TestCase):
         rows = self.rows()
         self.assertTrue(rows, "no compatibility rows found in MAINTENANCE.md")
         self.assertEqual(
-            rows[0][:3], ["v1.10.0", "v1.5.0", "1"],
+            rows[0][:3], ["v1.11.0", "v1.5.0", "1"],
             "the first compatibility row must name the current released pairing")
         self.assertIn(
             "seven", rows[0][3].lower(),
@@ -612,7 +612,9 @@ class TestCoreV1110ReleaseCandidate(unittest.TestCase):
                          "all maintained install pins must agree with the "
                          "compatibility matrix")
         self.assertIn("| v1.9.0 | v1.5.0 | 1 |", guide)
-        self.assertIn("**Prepared candidate (unpublished):** Core `v1.11.0`", guide)
+        self.assertIn(
+            "**Published release:** Core `v1.11.0` / Plugin `v1.5.0`", guide)
+        self.assertNotIn("Prepared candidate (unpublished)", guide)
 
     def test_bridge_schema_is_still_one(self):
         core = (ROOT / "voyager" / "api.py").read_text(encoding="utf-8")

@@ -31,13 +31,14 @@ known, what is supported, and what a maintainer should check.
 | Python | 3.10 – 3.13 (CI covers all four on both OS families) |
 | OS | Windows, Linux, macOS. Core CI has **PARTIAL** macOS coverage: package/install smoke on py3.13 is green; the full pytest matrix is not present on macOS. |
 | Agents indexed | Codex, Claude Code, DSH, Grok CLI, ZCode, Kiro, Cursor, Antigravity, OpenCode, WorkBuddy |
-| Distribution | GitHub tag install (`@v1.10.0`). **Not on PyPI** — the name `voyager` there is an unrelated library. |
+| Distribution | GitHub tag install (`@v1.11.0`). **Not on PyPI** — the name `voyager` there is an unrelated library. |
 
 ## Compatibility Matrix
 
 | Core | Plugin | Bridge schema | Notes |
 |---|---|---|---|
-| v1.10.0 | v1.5.0 | 1 | **current released pairing** (tag `v1.10.0`); plugin v1.5.0 has seven tools; minor release with desktop host integration (Codex Desktop, WorkBuddy Desktop MCP-assisted, Antigravity), persistent project identity with opt-in default project thread, receiver-scoped delivery and cross-platform identity hardening; additive Store schema migration; Bridge schema unchanged; Plugin v1.5.0 remains functionally compatible |
+| v1.11.0 | v1.5.0 | 1 | **current released pairing** (tag `v1.11.0`); plugin v1.5.0 has seven tools; minor release with read-only project discovery, shared timeline with cursor pagination and stable event identity, WorkBuddy MCP configuration correctness, read-only SQLite handle lifecycle fixes, history-fidelity and injected-record isolation, backward-compatible Bridge additive ops, cross-platform path-identity hardening and the **experimental** OpenCode official native session import (real CLI verified only; `REAL_HOST_VERIFIED` remains `0` for every host); additive Store schema only; Bridge schema unchanged; Plugin v1.5.0 remains functionally compatible |
+| v1.10.0 | v1.5.0 | 1 | previous released pairing (tag `v1.10.0`); plugin v1.5.0 has seven tools; minor release with desktop host integration (Codex Desktop, WorkBuddy Desktop MCP-assisted, Antigravity), persistent project identity with opt-in default project thread, receiver-scoped delivery and cross-platform identity hardening; additive Store schema migration; Bridge schema unchanged; Plugin v1.5.0 remains functionally compatible |
 | v1.9.0 | v1.5.0 | 1 | previous released pairing (tag `v1.9.0`); plugin v1.5.0 has seven tools; minor release with thread-scoped search, optional delta continuation on the read operations, param-level capability tokens and strict context authority (an ambiguous request returns no default continuation), storage operations and two adapter fixes; no Store schema change; Bridge schema unchanged; Plugin v1.4.1 remains functionally compatible |
 | v1.8.1 | v1.4.1 | 1 | previous released pairing (tag `v1.8.1`); plugin v1.4.1 has seven tools; minor release with Explainable / Capability-aware Continuation Planning, read-only `--plan` and explicit `--strategy`; no Store schema change; Bridge schema unchanged; Plugin v1.4.0 remains functionally compatible |
 | v1.7.0 | v1.4.1 | 1 | previous released pairing (tag `v1.7.0`); plugin v1.4.1 has seven tools; minor release with WorkThread checkpoints, structured current state and checkpoint-based Delta Continuation; additive Store migration (`state_json`, `through_ts`, `frontier_json`); Bridge schema unchanged; Plugin v1.4.0 remains functionally compatible |
@@ -57,31 +58,22 @@ known, what is supported, and what a maintainer should check.
 
 Current plugin contract: `dsh-sessionflow` v1.5.0 exposes **seven** `sessionflow_*` tools; bridge schema is still 1. Indexing/continuation and native resume are separate capabilities; no native resume is claimed as LIVE_VERIFIED.
 
-**Published release:** Core `v1.10.0` / Plugin `v1.5.0` /
-Bridge schema `1`. Install pins name the immutable `v1.10.0` tag. Store schema
-has an **additive** migration (`projects`, `project_aliases`,
-`thread_pending_sessions`, `threads.project_id`, `threads.origin` and
-indexes); Plugin v1.5.0 remains functionally compatible. Desktop host
-integration for Codex Desktop, WorkBuddy Desktop and Antigravity has real host
-consumption still `NOT VERIFIED`. See [DESKTOP_HOSTS.md](DESKTOP_HOSTS.md)
-and [ROADMAP.md](ROADMAP.md).
-
-**Prepared candidate (unpublished):** Core `v1.11.0` / Plugin `v1.5.0` /
-Bridge schema `1`. It is prepared locally for review and has **not** been
-tagged or published. Store schema has no destructive migration (shared-timeline
-and sidebar additions are additive); Plugin v1.5.0 remains functionally
-compatible. The candidate adds read-only project discovery, shared timeline
-with cursor pagination and stable event identity, WorkBuddy MCP configuration
-correctness, read-only SQLite handle lifecycle fixes, history-fidelity and
-injected-record isolation, backward-compatible Bridge additive ops, and the
-**experimental** OpenCode official native session import (real CLI verified
-only; GUI/TUI, click-to-resume, model consumption and new-history reflow are
-`NOT VERIFIED`; `REAL_HOST_VERIFIED` remains `0` for every host). The Chinese
-VS Code panel and Dashboard are optional auxiliary surfaces, not the core
-continuation entry. Codex `thread/inject_items` is a source-level candidate
-only and is not implemented. Published install pins stay on the immutable
-`v1.10.0` tag until the candidate is approved and its final pin patch is
-applied. See [releases/v1.11.0.md](releases/v1.11.0.md).
+**Published release:** Core `v1.11.0` / Plugin `v1.5.0` /
+Bridge schema `1`. Install pins name the immutable `v1.11.0` tag. Store schema
+has no destructive migration (shared-timeline and sidebar additions are
+additive); Plugin v1.5.0 remains functionally compatible. The release adds
+read-only project discovery, shared timeline with cursor pagination and stable
+event identity, WorkBuddy MCP configuration correctness, read-only SQLite
+handle lifecycle fixes, history-fidelity and injected-record isolation,
+backward-compatible Bridge additive ops, cross-platform path-identity
+hardening, and the **experimental** OpenCode official native session import
+(real CLI verified only; GUI/TUI, click-to-resume, model consumption and
+new-history reflow are `NOT VERIFIED`; `REAL_HOST_VERIFIED` remains `0` for
+every host). The Chinese VS Code panel and Dashboard are optional auxiliary
+surfaces, not the core continuation entry. Codex `thread/inject_items` is a
+source-level candidate only and is not implemented. Real desktop host
+consumption is still `NOT VERIFIED`. See [DESKTOP_HOSTS.md](DESKTOP_HOSTS.md),
+[ROADMAP.md](ROADMAP.md) and [releases/v1.11.0.md](releases/v1.11.0.md).
 
 ### Upgrade and rollback limits (v1.11.0)
 
@@ -246,8 +238,8 @@ kind of operation and `continue` is a write.
 
 ```sh
 # --- stage 1: synthetic only, nothing real is opened ---
-pipx install "sessionflow[all] @ git+https://github.com/HarryHeYu/sessionFlow.git@v1.10.0"
-voyager --version        # must print 1.10.0
+pipx install "sessionflow[all] @ git+https://github.com/HarryHeYu/sessionFlow.git@v1.11.0"
+voyager --version        # must print 1.11.0
 voyager demo             # seeds ~/.voyager/demo.db, separate from the real index
 voyager --db ~/.voyager/demo.db search "authentication"
 voyager --db ~/.voyager/demo.db show codex:demo-auth-01
@@ -281,7 +273,7 @@ real usage and long-term maintenance: [ROADMAP.md](ROADMAP.md)
 ([中文](ROADMAP.zh-CN.md)). The historical internal-phase list is archived at
 [archive/roadmap-legacy-continuity-engine.md](archive/roadmap-legacy-continuity-engine.md).
 
-Open maintenance topics beyond the published v1.10.0 release:
+Open maintenance topics beyond the published v1.11.0 release:
 
 1. **Dashboard whole-history search.** Today the page filters its snapshot. Real
    search needs either a generated search index or a small read-only localhost

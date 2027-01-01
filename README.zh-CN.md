@@ -19,14 +19,14 @@
 |---|---|
 | **是什么** | 在编码 Agent 已经写到磁盘上的会话历史之上，加一层本地索引 + 接续层。 |
 | **为什么用** | 你的历史分散在九种格式里。sessionFlow 让它变成一件可以检索、总结、导出、接续的东西——而且接续包里的每一条结论都标着它出自哪个事件，可以核对。 |
-| **安装** | `pipx install "sessionflow[all] @ git+https://github.com/HarryHeYu/sessionFlow.git@v1.10.0"` —— [详见](#安装) |
+| **安装** | `pipx install "sessionflow[all] @ git+https://github.com/HarryHeYu/sessionFlow.git@v1.11.0"` —— [详见](#安装) |
 | **2 分钟试用** | `voyager demo` —— 合成数据，不需要任何 Agent —— [快速上手](#快速上手) · [5 分钟上手指南](docs/QUICKSTART.md) |
 | **最短试用路径** | [五分钟试用](docs/TRY-SESSIONFLOW.md) —— 先跑合成 demo，再决定是否扫描真实历史 |
-| **当前版本** | [v1.10.0](https://github.com/HarryHeYu/sessionFlow/releases/tag/v1.10.0) · Python ≥ 3.10 · Windows / macOS / Linux |
+| **当前版本** | [v1.11.0](https://github.com/HarryHeYu/sessionFlow/releases/tag/v1.11.0) · Python ≥ 3.10 · Windows / macOS / Linux |
 | **已知限制** | Native resume **尚未**端到端验证 —— 见 [平台适配器](#平台适配器) |
 | **反馈** | [Issue 表单](https://github.com/HarryHeYu/sessionFlow/issues/new/choose) —— bug / provider 兼容 / 接续质量 / 功能建议 |
 
-> **当前正式版：** Core 1.10.0 已作为 `v1.10.0` Tag 发布，并附 wheel 与 sdist 资产。上面的安装命令安装的就是这个不可变 Tag。仍在开发中的改动位于 `main` 或候选分支，不会在此处被当作已发布版本。
+> **当前正式版：** Core 1.11.0 已作为 `v1.11.0` Tag 发布，并附 wheel 与 sdist 资产。上面的安装命令安装的就是这个不可变 Tag。仍在开发中的改动位于 `main` 或候选分支，不会在此处被当作已发布版本。
 
 ### 它主要解决三件事
 
@@ -62,11 +62,11 @@ sessionFlow 把它们归并成**一份本地索引**——纯本地运行，无�
 [docs/ROADMAP.zh-CN.md](docs/ROADMAP.zh-CN.md)，后续计划见
 [docs/POST-1.0.md](docs/POST-1.0.md)。
 
-## 共享历史 —— v1.11.0 候选版（尚未发布）
+## 共享历史 —— v1.11.0
 
-本地准备、**尚未发布**的 `v1.11.0` 候选版新增：
+已发布的 `v1.11.0` 版本新增：
 
-| 领域 | 候选版内容 | 边界 |
+| 领域 | v1.11.0 新增内容 | 边界 |
 |---|---|---|
 | 项目发现 | 只读 `voyager_projects`，按 Provider 汇总历史项目 | 不创建 Project / WorkThread、不返回正文、不自动注入 |
 | 共享时间线 | 同一 WorkThread 跨 Agent 原始事件、切换边界、游标分页、稳定事件身份 | 只读投影；重复 `seq` 保留并标注 |
@@ -75,7 +75,7 @@ sessionFlow 把它们归并成**一份本地索引**——纯本地运行，无�
 | OpenCode 原生导入 | **实验性**官方 `session import`，含导出回验、回滚与宿主确认身份 | 仅真实 CLI 已验证；GUI/TUI、点击、模型消费与回流未验证 |
 | Bridge | 增量 `sidebar_*` 与 `native_host_*` ops | Bridge schema 仍为 `1`，Plugin v1.5.0 兼容 |
 
-中文 VS Code 共享聊天面板与 Dashboard 仅作为**可选辅助功能**，不是核心接续入口，也不替代宿主原生侧栏。全部宿主与能力的 `REAL_HOST_VERIFIED` 仍为 `0`。Codex `thread/inject_items` 仅为源码级候选，**未实现**。在候选版获批并打 tag 前，正式安装 pin 保持 `v1.10.0`。详见 [releases/v1.11.0.md](docs/releases/v1.11.0.md)。
+中文 VS Code 共享聊天面板与 Dashboard 仅作为**可选辅助功能**，不是核心接续入口，也不替代宿主原生侧栏。全部宿主与能力的 `REAL_HOST_VERIFIED` 仍为 `0`。Codex `thread/inject_items` 仅为源码级候选，**未实现**。正式安装 pin 指向不可变的 `v1.11.0` tag。详见 [releases/v1.11.0.md](docs/releases/v1.11.0.md)。
 
 [English](README.md)
 
@@ -133,10 +133,10 @@ JSONL。你每天都在跨这些工具干活——Voyager 把这些历史变成*
 
 ```sh
 # 用 pipx 装成独立 CLI（推荐，不用折腾虚拟环境）
-pipx install "sessionflow[all] @ git+https://github.com/HarryHeYu/sessionFlow.git@v1.10.0"
+pipx install "sessionflow[all] @ git+https://github.com/HarryHeYu/sessionFlow.git@v1.11.0"
 
 # 或者用 pip 装到用户目录（Windows 上用 `python -m pip`，`pip` 常常不在 PATH 里）
-python -m pip install "sessionflow[all] @ git+https://github.com/HarryHeYu/sessionFlow.git@v1.10.0"
+python -m pip install "sessionflow[all] @ git+https://github.com/HarryHeYu/sessionFlow.git@v1.11.0"
 ```
 
 **Voyager 尚未发布到 PyPI。** PyPI 上的 `voyager` 是一个毫不相干的最近邻搜索库，
@@ -144,32 +144,32 @@ python -m pip install "sessionflow[all] @ git+https://github.com/HarryHeYu/sessi
 已选定的 PyPI 分发名是 `sessionflow`，见[分发契约](docs/distribution.md)；
 只有在正式包验证通过后，维护的安装命令才会切换。
 
-`@v1.10.0` 是当前已发布版本的 tag，重装才能装到同一份代码，已发布的插件报错
-信息里推荐的也是它；去掉 `@v1.10.0` 就是跟 `main` 走（其中可能含尚未发布的改动）。
+`@v1.11.0` 是当前已发布版本的 tag，重装才能装到同一份代码，已发布的插件报错
+信息里推荐的也是它；去掉 `@v1.11.0` 就是跟 `main` 走（其中可能含尚未发布的改动）。
 确认装到的版本：
 
 ```sh
-voyager --version        # 应当输出 1.10.0
+voyager --version        # 应当输出 1.11.0
 ```
 
 > **从 v1.2.0（或 v1.1.0）升级不需要迁移。** 索引原样读取：不改任何行，
 > 唯一区别是新版本给自己加了一个索引。回滚同样安全——v1.1.0 读同一个库，
 > 只是忽略那个多出来的索引。
 
-> **Core 1.10.0 是当前已发布版本**。它新增三个桌面宿主接入（Codex Desktop、
-> WorkBuddy Desktop、Antigravity）、持久化项目身份与默认关闭的项目线程、按
-> receiver 与原生会话隔离的跨 Agent 交付，以及交付正确性修复。Store schema
-> 有**增量**迁移，Bridge schema 仍为 `1`；插件 v1.5.0 仍功能兼容。
-> 改动清单见 `CHANGELOG.md` 的 `[1.10.0]` 与 `docs/releases/v1.10.0.md`；
-> 从 v1.9.0 升级前请阅读[升级与回滚限制](docs/QUICKSTART.md#upgrade-and-rollback-limits-v1100)，
+> **Core 1.11.0 是当前已发布版本**。它新增只读项目发现、带游标分页与稳定
+> 事件身份的共享历史、以官方导入记录为来源依据的副本隔离，以及**实验性**的
+> OpenCode 官方原生导入（仅真实 CLI 已验证；GUI/TUI、模型消费与回流未验证）。
+> Store schema **无破坏性迁移**，Bridge schema 仍为 `1`；插件 v1.5.0 仍功能
+> 兼容。改动清单见 `CHANGELOG.md` 的 `[1.11.0]` 与 `docs/releases/v1.11.0.md`；
+> 从 v1.10.0 升级前请阅读[升级与回滚限制](docs/QUICKSTART.md#upgrade-and-rollback-limits)，
 > 不要在同一数据库上混用新旧 Writer。
 
 `[all]` = DSH 支持（`zstandard`）+ MCP server（`mcp`），两者都是可选能力：
 
 ```sh
-pip install "sessionflow @ git+https://github.com/HarryHeYu/sessionFlow.git@v1.10.0"          # 核心
-pip install "sessionflow[dsh] @ git+https://github.com/HarryHeYu/sessionFlow.git@v1.10.0"     # + DSH
-pip install "sessionflow[mcp] @ git+https://github.com/HarryHeYu/sessionFlow.git@v1.10.0"     # + MCP server
+pip install "sessionflow @ git+https://github.com/HarryHeYu/sessionFlow.git@v1.11.0"          # 核心
+pip install "sessionflow[dsh] @ git+https://github.com/HarryHeYu/sessionFlow.git@v1.11.0"     # + DSH
+pip install "sessionflow[mcp] @ git+https://github.com/HarryHeYu/sessionFlow.git@v1.11.0"     # + MCP server
 ```
 
 想改 Voyager 本身：
@@ -570,7 +570,7 @@ Provider 的文件只读不改。Adapter 把各平台事件翻译成统一的 `S
 
 ## 桌面宿主接入 —— v1.10.0
 
-上文的 `v1.10.0` 正式版**不提供**已验证的桌面 zero-touch 旅程。它为三个桌面
+桌面宿主接入在 `v1.10.0` 落地；上文的 `v1.11.0` 正式版同样**不提供**已验证的桌面 zero-touch 旅程。它为三个桌面
 宿主提供最小接入：
 
 | 宿主 | 接入改动 | 方式 |
